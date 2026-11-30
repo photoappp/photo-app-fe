@@ -15,25 +15,25 @@ const EARTH_RADIUS_KM = 6371.0088;
 const LATITUDE_KM_PER_DEGREE = 110.574;
 const LONGITUDE_KM_PER_DEGREE_AT_EQUATOR = 111.32;
 
-/* 1도 셀 그리드 인덱스 — 앱 시작 비용을 피하기 위해 첫 호출 시 지연 구축 */
-let grids: Map<string, Map<string, CityRow[]>> | null = null;
+// Build and reuse each country's grid only when that country is queried.
+const grids = new Map<string, Map<string, CityRow[]>>();
 
-function ensureGrids(): Map<string, Map<string, CityRow[]>> {
-  if (grids) return grids;
-  grids = new Map();
-  for (const [country, rows] of Object.entries(catalog)) {
-    const grid = new Map<string, CityRow[]>();
-    for (const city of rows) {
-      const latitudeCell = Math.min(179, Math.max(0, Math.floor(city[2] + 90)));
-      const longitudeCell = ((Math.floor(city[3] + 180) % 360) + 360) % 360;
-      const key = `${latitudeCell}:${longitudeCell}`;
-      const bucket = grid.get(key);
-      if (bucket) bucket.push(city);
-      else grid.set(key, [city]);
-    }
-    grids.set(country, grid);
+function getCountryGrid(country: string): Map<string, CityRow[]> | undefined {
+  const cached = grids.get(country);
+  if (cached) return cached;
+  if (!Object.prototype.hasOwnProperty.call(catalog, country)) return undefined;
+
+  const grid = new Map<string, CityRow[]>();
+  for (const city of catalog[country]) {
+    const latitudeCell = Math.min(179, Math.max(0, Math.floor(city[2] + 90)));
+    const longitudeCell = ((Math.floor(city[3] + 180) % 360) + 360) % 360;
+    const key = `${latitudeCell}:${longitudeCell}`;
+    const bucket = grid.get(key);
+    if (bucket) bucket.push(city);
+    else grid.set(key, [city]);
   }
-  return grids;
+  grids.set(country, grid);
+  return grid;
 }
 
 function distanceKm(
@@ -70,7 +70,7 @@ export function approxCityForCoords(
   }
   const code = countryCode ?? lookupCountryCode(latitude, longitude);
   if (!code) return null;
-  const grid = ensureGrids().get(code);
+  const grid = getCountryGrid(code);
   if (!grid) return null;
 
   let nearest: CityRow | undefined;

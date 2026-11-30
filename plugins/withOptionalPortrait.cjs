@@ -4,8 +4,9 @@ module.exports = function withOptionalPortrait(config) {
   return withAndroidManifest(config, mod => {
     const { manifest } = mod.modResults;
     const optionalFeatures = ['android.hardware.screen.portrait'];
-    if (process.env.EXPO_PUBLIC_PICQLY_QA_APK === 'true' &&
-        process.env.EXPO_PUBLIC_USE_TEST_ADS === 'true') {
+    const qa = process.env.EXPO_PUBLIC_PICQLY_QA_APK === 'true' &&
+        process.env.EXPO_PUBLIC_USE_TEST_ADS === 'true';
+    if (qa || process.env.PICQLY_ANDROID_SIGNING_PROPERTIES) {
       // expo-network's ACCESS_WIFI_STATE permission implies Wi-Fi hardware.
       optionalFeatures.push('android.hardware.wifi');
     }

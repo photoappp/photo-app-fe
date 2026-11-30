@@ -63,6 +63,7 @@
       },
       "edgeToEdgeEnabled": true,
       "package": "com.photoapp.fe",
+      "versionCode": 32,
       "permissions": [
         "READ_MEDIA_IMAGES",
         "READ_MEDIA_VIDEO",

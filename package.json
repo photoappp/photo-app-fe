@@ -4,10 +4,6 @@
   "version": "1.0.0",
   "scripts": {
     "start": "expo start",
-    "android:clean": "rm -rf android && npx expo prebuild --platform android --clean",
-    "android:run": "npx expo run:android",
-    "ios:clean": "rm -rf ios && npx expo prebuild --platform ios --clean",
-    "ios:run": "npx expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
     "test": "node --test tests/*.test.cjs",

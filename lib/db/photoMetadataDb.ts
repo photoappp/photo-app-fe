@@ -17,12 +17,9 @@ let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 let initPromise: Promise<void> | null = null;
 /* 2026.04.15 동시 SQLite write 요청을 직렬화해 트랜잭션 충돌(cannot start transaction within a transaction)을 방지하기 위해 추가 by June */
 let writeQueue: Promise<void> = Promise.resolve();
-/* 2026.10.19 동일 조건의 COUNT를 매 페이지 조회마다 다시 돌리지 않도록 캐시.
-   쓰기가 일어나면 같은 큐 안에서 무효화한다(PicQly-T의 countCache와 동일 방식) by Claude */
-let countCache = new Map<string, number>();
-const invalidateCountCache = () => {
-  if (countCache.size > 0) countCache = new Map();
-};
+let queuedCountWrites = 0;
+// Share pending and completed counts until a photo metadata write is queued.
+let countCache = new Map<string, Promise<number>>();
 
 export type PhotoMetadataRow = {
   assetId: string;
@@ -110,13 +107,21 @@ const getDb = async () => {
 };
 
 /* 2026.04.15 쓰기 작업을 순차 실행해 rollback/start transaction 충돌 로그를 제거하기 위해 write queue 헬퍼를 추가 by June */
-const enqueueWrite = async <T>(task: () => Promise<T>) => {
-  /* 쓰기와 같은 큐에서 캐시를 무효화해, 부분 실패 포함 모든 변경이 반영되도록 함 */
-  invalidateCountCache();
+const enqueueWrite = async <T>(
+  task: () => Promise<T>,
+  scope: "photo-metadata" | "auxiliary" = "photo-metadata",
+) => {
+  if (scope === "photo-metadata") {
+    queuedCountWrites += 1;
+    if (countCache.size > 0) countCache = new Map();
+  }
   const run = writeQueue.then(task, task);
+  const finishWrite = () => {
+    if (scope === "photo-metadata") queuedCountWrites -= 1;
+  };
   writeQueue = run.then(
-    () => undefined,
-    () => undefined
+    finishWrite,
+    finishWrite
   );
   return run;
 };
@@ -509,7 +514,7 @@ export const upsertDisplayUriCacheRows = async (
         row.updatedAt
       );
     }
-  });
+  }, "auxiliary");
 };
 
 /* 2026.04.15 증분 동기화 재개 지점을 저장/복원해 전체 재탐색 빈도를 줄이기 위해 상태 조회 함수를 추가 by June */
@@ -520,11 +525,10 @@ export const getPhotoSyncState = async () => {
   const row = await db.getFirstAsync<{
     next_cursor: string | null;
     has_next_page: number;
-    last_synced_at: number | null;
     pass_started_at: number | null;
   }>(
     `
-    SELECT next_cursor, has_next_page, last_synced_at, pass_started_at
+    SELECT next_cursor, has_next_page, pass_started_at
     FROM photo_sync_state
     WHERE id = 1
     `
@@ -533,7 +537,6 @@ export const getPhotoSyncState = async () => {
   return {
     nextCursor: row?.next_cursor ?? null,
     hasNextPage: (row?.has_next_page ?? 1) === 1,
-    lastSyncedAt: row?.last_synced_at ?? null,
     passStartedAt: row?.pass_started_at ?? null,
   };
 };
@@ -566,7 +569,7 @@ export const updatePhotoSyncState = async (params: {
       params.passStartedAt,
       Date.now()
     );
-  });
+  }, "auxiliary");
 };
 
 /* 2026.10.04 기기 시간대 변경(여행/DST) 시 taken_minute를 캐시된 타임스탬프에서 일괄 재계산 — 라이브러리/네트워크 재조회 없음.
@@ -963,7 +966,7 @@ export const resetSyncStaging = async () => {
   const db = await getDb();
   await enqueueWrite(async () => {
     await db.execAsync(`DELETE FROM sync_seen;`);
-  });
+  }, "auxiliary");
 };
 
 export const stageSyncSeenIds = async (assetIds: string[]) => {
@@ -976,7 +979,7 @@ export const stageSyncSeenIds = async (assetIds: string[]) => {
       `INSERT OR IGNORE INTO sync_seen (asset_id) SELECT value FROM json_each(?)`,
       JSON.stringify(unique)
     );
-  });
+  }, "auxiliary");
 };
 
 export const markDeletedNotStaged = async () => {
@@ -1018,7 +1021,7 @@ export const setNativeSyncCheckpoint = async (checkpoint: string | null) => {
       checkpoint,
       Date.now()
     );
-  });
+  }, "auxiliary");
 };
 
 /* 2026.10.18 네이티브 델타가 알려준 삭제 자산을 즉시 soft-delete 처리 by Claude */
@@ -1160,32 +1163,50 @@ export const countPhotoMetadataByDateTime = async (params: {
   await initPhotoMetadataDb();
   const db = await getDb();
   const placeFilter = buildPlaceClause(params.place);
-  const cacheKey = JSON.stringify([params, placeFilter.sql]);
-  const cached = countCache.get(cacheKey);
-  if (cached !== undefined) return cached;
   const timeFilter = buildTimeClause(params);
+  const mediaKindHint = buildMediaKindIndexHint(params.mediaKinds);
+  const mediaKindClause = buildMediaKindClause(params.mediaKinds);
+  const args = [
+    params.dateStartMs,
+    params.dateEndNextMs,
+    ...timeFilter.args,
+    ...placeFilter.args,
+  ];
+  const cacheKey = JSON.stringify([
+    timeFilter.sql,
+    placeFilter.sql,
+    mediaKindHint,
+    mediaKindClause,
+    args,
+  ]);
 
-  const row = await db.getFirstAsync<{ count: number }>(
+  // A read during queued photo metadata writes cannot seed the stable cache.
+  const cache = queuedCountWrites === 0 ? countCache : null;
+  const cached = cache?.get(cacheKey);
+  if (cached) return cached;
+
+  const count = db.getFirstAsync<{ count: number }>(
     `
     SELECT COUNT(*) as count
     FROM photo_metadata
     /* 2026.11.16 Others/Screenshots 단독 선택 시 전용 인덱스 by yen */
-    ${buildMediaKindIndexHint(params.mediaKinds)}
+    ${mediaKindHint}
     WHERE is_deleted = 0
       AND taken_at IS NOT NULL
       AND taken_at >= ?
       AND taken_at < ?
       AND ${timeFilter.sql}
       ${placeFilter.sql}
-      ${buildMediaKindClause(params.mediaKinds)}
+      ${mediaKindClause}
     `,
-    params.dateStartMs,
-    params.dateEndNextMs,
-    ...timeFilter.args,
-    ...placeFilter.args
+    ...args
+  ).then(
+    (row) => row?.count ?? 0,
+    (error: unknown) => {
+      cache?.delete(cacheKey);
+      throw error;
+    }
   );
-
-  const total = row?.count ?? 0;
-  countCache.set(cacheKey, total);
-  return total;
+  cache?.set(cacheKey, count);
+  return count;
 };

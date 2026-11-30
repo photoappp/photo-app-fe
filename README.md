@@ -14,27 +14,29 @@ PicQly is an Expo SDK 54 and React Native app for searching the device photo lib
    npm run ios
    ```
 
-   For an already installed development build, use `npm start -- --dev-client`. The native photo-sync module and Google Mobile Ads require a native development build. The iOS project is checked in under `ios/`. Expo generates the Android project from `app.json` and `plugins/`, with the app-owned native photo-sync code under `modules/photo-sync/`. Rebuild the development client after native dependencies or config plugins change.
+   For an already installed development build, use `npm start -- --dev-client`. The native photo-sync module and Google Mobile Ads require a native development build. The iOS project is checked in under `ios/`. Expo generates the Android project from `app.json` and `plugins/`, with the app-owned native photo-sync code under `modules/photo-sync/`. Rebuild the development client after native dependencies or config plugins change. Preserve the checked-in iOS project when updating native dependencies.
 
-   The `npm run web` script starts Expo's browser server. The current app bundle fails on web because `react-native-image-viewing` only supplies Android and iOS implementations for `ImageItem`. Run the app on a device or emulator for functional previews and use a device to verify photo permissions, native sync, and ads.
+   `npm run web` starts Expo's browser server. The photo detail viewer requires the Android or iOS implementation of `ImageItem`, so use a native development build for a functional app preview. Verify photo permissions, native sync, and ads on a device.
 
 ## Configuration
 
 - Android package ID is `com.photoapp.fe`. The iOS bundle ID is `com.sunnyinnolab.phoview`.
-- Country and city filter options come from indexed places or available photos. The bundled Natural Earth data and its provenance are recorded under `lib/geo/`. Map tiles use CARTO.
+- Country and city filter options come from indexed places or available photos. Offline city lookup builds and reuses a grid for each country as it is queried. The bundled Natural Earth data and its provenance are recorded under `lib/geo/`. Map tiles use CARTO.
 - The photo map shades countries that contain a geotagged photo in the current map results. The shading uses bundled, simplified Natural Earth boundaries and stays below the photo markers. To regenerate `lib/geo/countries/map-outlines.json`, use Shapely 2.1.2 and run `python scripts/prepare-country-map-outlines.py <geojson>` with the source pinned in `lib/geo/countries/manifest.json`.
 - The app resolves its language before displaying the main screen. A valid saved choice takes precedence. With no saved choice, the app uses the device language or English for unsupported locales. Chinese detection checks the script subtag (`Hans` or `Hant`) before the region. An invalid or unreadable saved choice opens a recovery screen. **Continue with device language** applies to the current session and preserves the stored value.
+- The native splash stays visible for 1.5 seconds after language resolution. Startup uses the system text font.
 - The bundled catalog in [`constants/Translations.ts`](constants/Translations.ts) is the runtime source for English, Korean, Japanese, French, Spanish, Simplified Chinese, and Traditional Chinese. Keep the `Translations` tab in the [PicQly Data translation sheet](https://docs.google.com/spreadsheets/d/18jwCJssy7EI0TFb8hn6jKU2ywxJqrQTXZ19z1BSzMeo/edit#gid=0) in sync with the catalog.
 
 ## Home and filters
 
-- The home screen places the PicQly wordmark beside circular Play, Map, and Settings buttons. Play uses the accent gradient while the slideshow is active. The photo grid shows five photos per row, newest first. Swiping toward the bottom loads the next page of up to 30 photos into the same scrolling list. Photo details use a localized label when location is unavailable.
-- The footer scrolls with the photos. While another page loads, it shows a spinner and **Loading more photos...** above the confirmed total, when available. The total represents all matches for the active filters. While the total is unknown, **Counting photos…** is shown during a count query that takes at least 500 ms.
+- The home screen places the PicQly wordmark beside circular Play, Map, and Settings buttons. Play uses the accent gradient while the slideshow is active. The photo grid shows five photos per row, newest first. Swiping toward the bottom loads the next page of up to 30 photos into the same scrolling list. Pages from the photo index merge in display order and skip assets already in the list. Photo details use a localized label when location is unavailable.
+- The footer scrolls with the photos. While another page loads, it shows a spinner and **Loading more photos...** above the confirmed total, when available. The total represents all matches for the active filters. While the total is unknown, **Counting photos…** is shown during a count query that takes at least 500 ms. Identical count requests share one query while the photo index is stable. Cached counts are invalidated when a photo metadata write is queued.
+- On iOS, the grid reuses photo display URIs already in memory and checks the persisted cache for unresolved URIs. Photo-type prefetch runs on the idle, focused home screen and yields when the user starts scrolling or searching.
 - If photo access is denied, the home grid shows the localized permission notice and **Open Settings** below **No photos found**. In English, the notice spans two lines and emphasizes **photo access**. The visible settings button is 43.2 layout units high for a single-line label, with a minimum touch height of 48. The app checks access again on return to the foreground and reloads the grid when access is granted. The first system permission prompt is handled by Android or iOS.
 - **Photos**, **Screenshots**, and **Others** support multiple selections. At least one category stays selected, and selected categories have a rounded highlight. Each enabled date, time, or location row opens its selector. The rows show centered values, and each selector provides an option to clear its filter.
 - The date sheet stacks the start and end date wheels. Presets update the draft, **Search** applies it, and closing the sheet discards it. **Search** swaps the dates if the start is after the end. **Past Month** covers the last 30 days. **All Date** starts at the oldest available photo date.
 - The time sheet uses side-by-side 24-hour wheels and the same draft and **Search** behavior. An end time earlier than the start time extends the end date by one day on the first overnight search. The list, total count, and map use the same overnight window for each selected start date. For example, **20:00–02:00** includes the evening of each selected day and the following morning through 02:00. Returning to a same-day range, including **All Time**, removes the extra day.
-- The location selector lists indexed countries and cities in separate columns, with 15-point text for the title, column headings, and list items. Selected or pressed list items use the same light-blue highlight as the date and time wheels. **All Locations** selects all countries and cities in the draft and uses the same selected and unselected colors as **All Date**. **Search** applies the selection.
+- The location selector lists indexed countries and cities in separate columns, with 15-point text for the title, column headings, and list items. Selected or pressed list items use the same light-blue highlight as the date and time wheels. **All Locations** selects all countries and cities in the draft and uses the same selected and unselected colors as **All Date**. **Search** applies the selection. Android Back dismisses the open selector and discards the draft. Normal Back navigation resumes after the dismissal transition.
 - The date and time sheets share the same header spacing, 21-point wheel values, and 15-point preset labels. Each sheet highlights at most one preset in blue, including **All Date** or **All Time**. Presets use a neutral background when unselected. **Search** stays visible below the scrollable controls with padding beneath it. The blue-to-purple gradient darkens while pressed, and the disabled state uses a solid gray background with dark text. While **All Date** resolves the oldest photo date, **Search** keeps its current appearance and waits before accepting a tap.
 
 ## Advertising and Android QA
@@ -55,17 +57,34 @@ The Settings banner relies on SDK-managed refresh. The installed wrapper exposes
 
 The wrapper does not expose a native disposal API for individual rewarded instances or a terminal signal for a dismissal without an earned callback. The original reward callback stays eligible on that path. Native instance cleanup, long-session resource use, late reward delivery and Android navigation-bar visibility throughout ad playback and return require device verification.
 
+### Windows local Android builds
+
+Use PowerShell 7, the locked npm dependencies, a JDK compatible with the project's Gradle version, Android SDK Platform and Build Tools 36, Android command-line tools under `cmdline-tools/latest`, and NDK 27.1.12297006. Set `ANDROID_HOME` to the SDK. The build uses the existing `com.photoapp.fe` upload key in `C:/AndroidSigning/com.photoapp.fe`. The wrapper checks the key, alias, and public certificate before generating Android files. Keep the key and signing properties outside the checkout.
+
+```powershell
+./scripts/build-android.ps1 -Mode QA
+./scripts/build-android.ps1 -Mode APK
+./scripts/build-android.ps1 -Mode AAB -BundletoolJar dist/tools/bundletool-all-1.18.3.jar
+```
+
+The local build uses the Android version code recorded in `app.json`. EAS uses its configured remote version source. QA packages use the same test ads, normal UMP flow, and one-minute grant as the EAS QA profile. Local release modes require clean `main` matching `origin/main`, a live Android AdMob app ID in `app.json`, and the two live Android ad unit IDs in the PowerShell process environment. For AAB or combined builds, download [bundletool](https://github.com/google/bundletool/releases/tag/1.18.3) and pass its local JAR path. `-Mode Both` produces both release artifacts in one Gradle invocation.
+
+The wrapper builds with the installed Android toolchain and checks the package, certificate, SDK, hardware declarations, and native ABI alignment. It saves signed artifacts, build evidence, the Hermes source map, and applicable native symbols and R8 mappings in a separate `dist/picqly-android-local-*` directory per run. Google Play upload and store eligibility are separate.
+
 ## Checks
 
 - `npm run lint` runs Expo ESLint.
 - `npm test` runs the Node test suite for advertising profiles, reward duration and storage keys, live-ad preflight rejection, and mocked rewarded-ad lifecycle events. Lifecycle cases cover privacy recovery, exhausted loads, and late or duplicate earned callbacks.
-- Device checks cover native ad playback and UMP, language startup and manual recovery, and the date, time, and location sheets. Check that opening and closing the sheets keeps the main screen stable. In the map, check that country shading follows the filtered results and that photo markers remain tappable.
+- Device checks cover native ad playback and UMP, language startup and manual recovery, and the date, time, and location sheets. Opening and closing the sheets should keep the main screen stable. On Android, Back should close the open location selector without applying its draft. On the map, country shading should follow the filtered results and photo markers should remain tappable.
 - For overnight filtering, use photos before and after midnight to check both ends of the range. Confirm that repeating **Search** keeps the same end date and that the list, total, and map agree.
-- Use a filter that matches more than 30 photos and swipe through successive pages to check that scrolling continues with the current filter. Deny photo access, check the inline notice and **Open Settings** button, then grant access in Settings and verify that the grid reloads.
+- Use a filter that matches more than 30 photos and swipe through successive pages. Verify that the active filter and total stay correct and that the grid maintains newest-first order without duplicate assets. The `[PhotoLoad] db query range` log reports `pageQueryMs` and `countQueryMs` separately. A null `after` value identifies a first-page query.
+- Deny photo access, check the inline notice and **Open Settings** button, then grant access in Settings and verify that the grid reloads.
+
+The local Android QA APK from November 30, 2026 (`1.0.0 (32)`) was installed on a Galaxy M33 with Android 16. On that APK, successive swipes loaded up to 270 of 408 matching photos, and the Past Week and 06:00–11:59 filters together returned 27 photos. The device showed a test ad and granted the reward. The UMP form and exact expiry time were unverified. That APK predates the location selector Back update and the later performance changes. Those changes still need an Android device check and an iPhone check for iOS display URI caching.
 
 ## Project layout
 
 - `app/` contains Expo Router screens and layouts.
 - `components/` contains shared UI and app providers.
-- `lib/db/`, `lib/services/`, and `lib/geo/` contain the photo index, sync, and offline location lookup.
+- `lib/db/`, `lib/services/`, and `lib/geo/` contain the photo index, sync, and offline location lookup. `lib/photoList.ts` contains the photo ordering, deduplication, and page merge functions.
 - `modules/photo-sync/` contains the Android and iOS native photo-sync implementation.

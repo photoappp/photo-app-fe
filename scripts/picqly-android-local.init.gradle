@@ -1,0 +1,35 @@
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    project.pluginManager.withPlugin('com.android.application') {
+        def qa = System.getenv('EXPO_PUBLIC_PICQLY_QA_APK') == 'true'
+        def signing = new Properties()
+        def propertiesFile = new File(System.getenv('PICQLY_ANDROID_SIGNING_PROPERTIES'))
+        propertiesFile.withInputStream { signing.load(it) }
+        project.androidComponents.finalizeDsl { android ->
+            if (android.defaultConfig.applicationId != 'com.photoapp.fe' ||
+                android.compileSdk < 36 || android.defaultConfig.targetSdk < 36 ||
+                android.compileSdk < android.defaultConfig.targetSdk) {
+                throw new GradleException('Unexpected PicQly Android identity or SDK configuration.')
+            }
+            android.defaultConfig.versionCode = Integer.parseInt(System.getenv('PICQLY_ANDROID_VERSION_CODE'))
+            def upload = android.signingConfigs.create('picqlyUpload') {
+                storeFile = new File(signing.getProperty('storeFile'))
+                storePassword = signing.getProperty('storePassword')
+                keyAlias = signing.getProperty('keyAlias')
+                keyPassword = signing.getProperty('keyPassword')
+            }
+            android.buildTypes.release.signingConfig = upload
+            if (android.buildTypes.release.minifyEnabled == qa) {
+                throw new GradleException('Unexpected PicQly release minification for the selected profile.')
+            }
+            project.logger.lifecycle("PicQly Android compileSdk=" + android.compileSdk +
+                " targetSdk=" + android.defaultConfig.targetSdk + " ndk=" + android.ndkVersion)
+        }
+        // A QA bundle must never be reused for a live-ad build or vice versa.
+        project.tasks.matching { it.name == 'createBundleReleaseJsAndAssets' }.configureEach {
+            inputs.property('picqlyLocalAds', qa ? 'qa-test' : 'live')
+            inputs.property('picqlyAndroidBanner', System.getenv('EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID') ?: '')
+            inputs.property('picqlyAndroidRewarded', System.getenv('EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID') ?: '')
+        }
+    }
+}

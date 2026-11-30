@@ -11,8 +11,10 @@ import {
 } from "react";
 import {
   AppState,
+  BackHandler,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -443,6 +445,8 @@ export default function DateTimeFilter({
   } | null>(null);
   const closingTimeRef = useRef<{ start: number; end: number } | null>(null);
   const sheetTransitionLockUntilRef = useRef(0);
+  const locationSheetOpenRef = useRef(false);
+  const locationClosingUntilRef = useRef(0);
 
   const isSheetTransitionLocked = (type: string, action: string) => {
     const now = Date.now();
@@ -457,9 +461,11 @@ export default function DateTimeFilter({
     return false;
   };
 
-  const lockSheetTransition = () => {
-    sheetTransitionLockUntilRef.current = Date.now() + 350;
-  };
+  const lockSheetTransition = useCallback(() => {
+    const until = Date.now() + 350;
+    sheetTransitionLockUntilRef.current = until;
+    return until;
+  }, []);
 
   /* 2026.10.19 닫기는 아무것도 적용하지 않는다 — 시트를 열 때 찍어둔 스냅샷으로 값을 되돌리고 닫기만 한다.
      (이전에는 닫기가 flushPendingChange로 검색을 트리거했다) by Claude */
@@ -491,13 +497,30 @@ export default function DateTimeFilter({
     setTimeModalVisible(false);
   };
 
-  const closeLocationSheet = (source: string) => {
-    if (!locationModalVisible) return;
-    if (isSheetTransitionLocked("location", `close:${source}`)) return;
-    lockSheetTransition();
+  const closeLocationSheet = useCallback((source: string) => {
+    if (!locationSheetOpenRef.current) return;
+    locationSheetOpenRef.current = false;
+    locationClosingUntilRef.current = lockSheetTransition();
     console.log("[FilterSheet] close", { type: "location", source });
     setLocationModalVisible(false);
-  };
+  }, [lockSheetTransition]);
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    // The Modal handles Back once shown. The Activity may receive Back
+    // while the native dialog is opening or dismissing.
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        if (locationSheetOpenRef.current) {
+          closeLocationSheet("android-back");
+          return true;
+        }
+        return Date.now() < locationClosingUntilRef.current;
+      },
+    );
+    return () => subscription.remove();
+  }, [closeLocationSheet]);
 
   const openDateSheet = () => {
     console.log("[FilterTap] date", {
@@ -548,11 +571,12 @@ export default function DateTimeFilter({
   };
 
   const performOpenLocationSheet = () => {
-    if (locationModalVisible) return;
+    if (locationSheetOpenRef.current) return;
     if (isSheetTransitionLocked("location", "open")) return;
     lockSheetTransition();
     console.log("[FilterSheet] open", { type: "location" });
     amplitude.track("tap_location_filter", { screen_name: "home" });
+    locationSheetOpenRef.current = true;
     setLocationModalVisible(true);
   };
 
@@ -588,7 +612,7 @@ export default function DateTimeFilter({
   useEffect(() => {
     if (!locationModalVisible) return;
     const closeIfExpired = () => {
-      if (locationUnlockedUntil <= Date.now()) setLocationModalVisible(false);
+      if (locationUnlockedUntil <= Date.now()) closeLocationSheet("expired");
     };
     closeIfExpired();
     const timer = setTimeout(closeIfExpired, Math.max(0, locationUnlockedUntil - Date.now()));
@@ -599,7 +623,7 @@ export default function DateTimeFilter({
       clearTimeout(timer);
       subscription.remove();
     };
-  }, [locationModalVisible, locationUnlockedUntil]);
+  }, [closeLocationSheet, locationModalVisible, locationUnlockedUntil]);
 
   /* 2026.10.19 값이 바뀌면 디바운스 후 자동으로 onChange를 쏘던 effect를 제거했다 —
      시트를 닫는 것만으로 검색이 돌던 동작의 원인이었다. 지금은 Search 버튼과

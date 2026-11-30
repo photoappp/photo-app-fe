@@ -1,4 +1,3 @@
-import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
@@ -17,14 +16,11 @@ import { UserDataProvider } from '@/components/context/UserDataContext';
 void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
-  const [loaded] = useFonts({
-    SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
-  });
   const [languageResolved, setLanguageResolved] = useState(false);
   const onLanguageResolved = useCallback(() => setLanguageResolved(true), []);
 
   useEffect(() => {
-    if (!loaded || !languageResolved) return;
+    if (!languageResolved) return;
 
     /* 2026.05.12 앱 시작 시 스플래시를 1.5초 유지 후 숨기도록 지연 처리 by June */
     const timer = setTimeout(() => {
@@ -32,17 +28,12 @@ export default function RootLayout() {
     }, 1500);
 
     return () => clearTimeout(timer);
-  }, [loaded, languageResolved]);
+  }, [languageResolved]);
 
   useEffect(() => {
     /* 2026.11.25 동의 확인(필요한 지역만 폼 표시) → 광고 요청 가능할 때만 SDK 초기화 by yen */
     void initializeAdsWithConsent();
   }, []);
-
-  if (!loaded) {
-    // Async font loading only occurs in development.
-    return null;
-  }
 
   return (
 		<UserDataProvider>
