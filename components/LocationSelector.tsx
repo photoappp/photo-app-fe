@@ -3,8 +3,7 @@ import ICON_CLOSE from "@/assets/icons/ic_close.svg";
 import { Colors } from "@/constants/Colors";
 import { Photo } from "@/types/Photo";
 import { LinearGradient } from "expo-linear-gradient";
-// 2026-03-04 added forwardRef, useImperativeHandle, useState for reset by yen
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -32,11 +31,6 @@ type CountryBlock = {
 type LocationMap = {
   [country: string]: CountryBlock;
 };
-// 2026-03-04 to reset location selection by yen
-export interface LocationSelectorHandle {
-  handleReset: () => void;
-}
-
 type Props = {
   visible: boolean;
   onClose: () => void;
@@ -59,10 +53,8 @@ type Props = {
      - true(또는 미지정) 면 동작 수행, false 면 동작 취소 */
   onGate?: () => Promise<boolean>;
 };
-// 2026-03-04 to to push reset function to parent with forwardRef by yen
-const LocationSelector = forwardRef<LocationSelectorHandle, Props>(
-  (
-    {
+export default function LocationSelector(props: Props) {
+    const {
       photos,
       visible,
       onClose,
@@ -73,9 +65,7 @@ const LocationSelector = forwardRef<LocationSelectorHandle, Props>(
       searching = false,
       onSelectionChange,
       onGate,
-    },
-    ref,
-  ) => {
+    } = props;
     // const [visible, setVisible] = useState(false);
     const [allCountries, setAllCountries] = useState<string[]>([]);
     const [allCities, setAllCities] = useState<string[]>([]);
@@ -374,28 +364,8 @@ const LocationSelector = forwardRef<LocationSelectorHandle, Props>(
       t,
     ]);
 
-    const handleReset = () => {
-      hasCommittedSelectionRef.current = true;
-      setSelectedCountries([]);
-      setSelectedCities([]);
-      setTempCities([]);
-      setTempCountries([]);
-
-      onSelectionChange?.({
-        countries: [],
-        cities: [],
-        // 2026-05-12: 리셋 시 라벨도 통일된 'All Locations'로 표시되도록 변경 by yen
-        locationLabel: t("allLocations"),
-      });
-    };
-    // 2026-03-04 to reset location selection by yen
-    useImperativeHandle(ref, () => ({
-      handleReset,
-    }));
-
     /* 2026.10.19 'All Locations' 버튼용 — 초안(temp)만 전체 선택으로 바꾼다.
-       applyCurrentSelection이 '전체 선택'을 필터 해제(빈 배열)로 환산하므로,
-       이 상태에서 Search를 누르면 기존 리셋과 같은 결과가 된다 by Claude */
+       applyCurrentSelection이 '전체 선택'을 필터 해제(빈 배열)로 환산한다 by Claude */
     const selectAllPlacesDraft = () => {
       setTempCountries(allCountries);
       setTempCities(allCities);
@@ -664,8 +634,7 @@ const LocationSelector = forwardRef<LocationSelectorHandle, Props>(
         </Pressable>
       </Modal>
     );
-  },
-);
+}
 const styles = StyleSheet.create({
   modalContainer: {
     backgroundColor: "white",
@@ -732,11 +701,6 @@ const styles = StyleSheet.create({
     paddingLeft: 8,
     paddingBottom: 8,
   },
-  button: {
-    fontWeight: "500",
-    fontSize: 16,
-    color: "#2B7FFF",
-  },
   buttonContainer: {
     paddingHorizontal: 15,
     paddingVertical: 10,
@@ -776,7 +740,3 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
 });
-// 2026-03-04 to add forwardRef for reset location selection by yen
-LocationSelector.displayName = "LocationSelector";
-
-export default LocationSelector;

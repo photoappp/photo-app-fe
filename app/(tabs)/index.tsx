@@ -1,7 +1,6 @@
 import DateTimeFilter from "@/components/DateTimeFilter";
 /* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 import MediaKindSegment from "@/components/MediaKindSegment";
-// import AsyncWorkDebugOverlay from "@/components/debug/AsyncWorkDebugOverlay";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
 import ShowOnMap from "@/components/ShowOnMap";
 import { Photo } from "@/types/Photo";
@@ -34,6 +33,12 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import Svg, {
+  Defs,
+  LinearGradient as SvgLinearGradient,
+  Stop,
+  Text as SvgText,
+} from "react-native-svg";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
 import { Text } from "@/components/FixedText";
 import { Edges, SafeAreaView } from "react-native-safe-area-context";
@@ -62,7 +67,6 @@ import {
   queryPhotoMapPointsByDateTime,
   getDisplayUriCacheBySourceUris,
   getOldestPhotoTakenAt,
-  getPhotoMetadataCount,
   /* 2026.11.16 목록 조회 시 전체 COUNT 대신 존재 여부만 확인 by yen */
   hasPhotoMetadata,
   getPhotoSyncState,
@@ -203,10 +207,6 @@ const imageWidth = Math.floor(
   (usableWidth - numColumns * imageMargin * 2) / numColumns,
 );
 /* 2026.05.28 iOS ph:// 썸네일을 한 번에 대량 변환하면 메모리 피크가 커져 앱이 종료될 수 있어 화면 근처 항목만 작은 묶음으로 처리하기 위한 상수 by June */
-const IOS_THUMBNAIL_RESOLVE_INITIAL_LIMIT = 30;
-const IOS_THUMBNAIL_RESOLVE_LOOKAHEAD = 20;
-const IOS_THUMBNAIL_RESOLVE_BATCH_SIZE = 5;
-const IOS_THUMBNAIL_RESOLVE_BATCH_DELAY_MS = 80;
 const DISPLAY_URI_CACHE_MAX = 300;
 const THUMBNAIL_BLOCKING_TARGET_COUNT = 20;
 const SLIDESHOW_PREP_TIMEOUT_MS = 1200;
@@ -282,13 +282,7 @@ const withLocationIgnoredForScreenshots = (filter: FilterState): FilterState =>
   !isLocationApplicableForMediaKinds(filter.mediaKinds)
     ? { ...filter, countries: [], cities: [] }
     : filter;
-type PhotoDataSource =
-  | "idle"
-  | "db"
-  | "medialibrary"
-  | "medialibrary-fallback"
-  | "permission-denied"
-  | "skipped";
+type PhotoLoadStartSource = "idle" | "medialibrary";
 
 type LocationSearchEntryPoint = "location-filter" | "map";
 type LocationSearchWorkflowStatus =
@@ -438,19 +432,6 @@ export default function HomeScreen() {
     loaded: number;
     total: number | null;
   }>({ loaded: 0, total: null });
-  /* 2026.04.22 지오코딩/사진 인덱싱 진행상태를 로딩 박스에 노출하기 위해 UI 표시용 상태를 추가 by June */
-  const [indexingProgress, setIndexingProgress] = useState<{
-    photoIndexed: number;
-    isPhotoIndexing: boolean;
-    geocodeCached: number;
-    geocodePending: number;
-  }>({
-    photoIndexed: 0,
-    isPhotoIndexing: true,
-    geocodeCached: 0,
-    geocodePending: 0,
-  });
-
   /* 2026.05.06 썸네일 선노출 이후 위치 팔로업 작업의 중복 실행을 막기 위해 in-flight ref를 추가 by June */
   /* 2026.05.06 기본 화면 위치 팔로업이 겹쳐 돌며 state 갱신 순서가 꼬이지 않도록 단일 실행 가드를 두기 위해 추가 by June */
   const locationFollowUpInFlightRef = useRef(false);
@@ -474,10 +455,6 @@ export default function HomeScreen() {
   const [viewerVisible, setViewerVisible] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [viewerPhotoUris, setViewerPhotoUris] = useState<string[]>([]);
-  /* 2026.05.12 지도 진입 상세에서는 공통 상세뷰를 재사용하되 슬라이드쇼 버튼만 숨기기 위해 진입 소스를 상태로 분리 by June */
-  const [viewerEntryPoint, setViewerEntryPoint] = useState<"home" | "map">(
-    "home",
-  );
   /* 2026.04.22 썸네일 리스트는 경량 URI를 유지하고 상세 뷰어에서만 고해상도 URI를 점진 교체하기 위해 뷰어 전용 URI 맵 상태를 추가 by June */
   const [viewerDetailUriMap, setViewerDetailUriMap] = useState<
     Record<string, string>
@@ -486,37 +463,12 @@ export default function HomeScreen() {
   const [displayUriMap, setDisplayUriMap] = useState<Record<string, string>>(
     {},
   );
-  /* 2026.05.28 iOS 썸네일 URI 변환 중에도 로딩 안내/딤처리를 표시하고 중복 터치를 막기 위한 상태 by June */
-  const [thumbnailResolving, setThumbnailResolving] = useState(false);
   /* 2026.06.02 실제 썸네일 이미지가 화면에 그려질 때까지 로딩 딤처리를 유지하기 위해 초기 배치 ready 상태를 추적 by June */
   const [thumbnailReadyByUri, setThumbnailReadyByUri] = useState<
     Record<string, true>
   >({});
-  /* 2026.05.28 displayUriMap 변경으로 변환 effect가 반복 취소되지 않도록 최신 캐시를 ref로 보관 by June */
-  const displayUriMapRef = useRef<Record<string, string>>({});
   const thumbnailReadyByUriRef = useRef<Record<string, true>>({});
-  const thumbnailResolveRunIdRef = useRef(0);
-  const [thumbnailResolveRunId, setThumbnailResolveRunId] = useState(0);
-  const [thumbnailResolveLimit, setThumbnailResolveLimit] = useState(
-    IOS_THUMBNAIL_RESOLVE_INITIAL_LIMIT,
-  );
   const thumbnailSkeletonAnim = useRef(new Animated.Value(0)).current;
-  const thumbnailViewabilityConfigRef = useRef({
-    itemVisiblePercentThreshold: 10,
-  });
-  const thumbnailViewableItemsChangedRef = useRef(
-    ({ viewableItems }: { viewableItems: Array<{ index: number | null }> }) => {
-      const maxVisibleIndex = viewableItems.reduce((max, item) => {
-        if (typeof item.index !== "number") return max;
-        return Math.max(max, item.index);
-      }, -1);
-
-      if (maxVisibleIndex < 0) return;
-      setThumbnailResolveLimit((prev) =>
-        Math.max(prev, maxVisibleIndex + 1 + IOS_THUMBNAIL_RESOLVE_LOOKAHEAD),
-      );
-    },
-  );
 
   /** 2026.03.26 By June - 사진 목록/페이지네이션 관련 */
   const [initialLoading, setInitialLoading] = useState(false);
@@ -528,13 +480,7 @@ export default function HomeScreen() {
   /* 2026.05.28 사진 로딩/필터 변경 요청이 서로 덮어쓰지 않도록 최신 요청 ID와 pending reload를 추적 by June */
   const photoLoadRequestIdRef = useRef(0);
   const pendingReloadRef = useRef(false);
-  const [photoLoadRequestId, setPhotoLoadRequestId] = useState(0);
   const [pendingReloadVisible, setPendingReloadVisible] = useState(false);
-  const [currentDataSource, setCurrentDataSource] =
-    useState<PhotoDataSource>("idle");
-  const [dbIndexComplete, setDbIndexComplete] = useState(false);
-  const [staleRequestSkipCount, setStaleRequestSkipCount] = useState(0);
-  const [asyncWarnings, setAsyncWarnings] = useState<string[]>([]);
   const [visibleLocationPreparing, setVisibleLocationPreparing] = useState(false);
   const visibleLocationPreparationPromiseRef = useRef<Promise<void> | null>(null);
   const lastAutoAppendContentLengthRef = useRef(-1);
@@ -671,9 +617,6 @@ export default function HomeScreen() {
 
   /* 2026.04.22 빈 상태 문구를 다국어로 표시하기 위해 하드코딩 문자열을 번역 키 기반으로 교체 by June */
   const EMPTY_DEFAULT_MESSAGE = "noPhotosFound";
-  const EMPTY_DEFAULT_DESC = t(
-    "tryExpandingFilters",
-  );
 
   const [filter, setFilter] = useState<FilterState>({
     dateStart: defaultRangeStart,
@@ -783,8 +726,6 @@ export default function HomeScreen() {
   const [locationFilterOpenToken, setLocationFilterOpenToken] = useState(0);
   const [mapOpenToken, setMapOpenToken] = useState(0);
   const [locationSearchProgressPercent, setLocationSearchProgressPercent] =
-    useState(0);
-  const [locationSearchProgressChecked, setLocationSearchProgressChecked] =
     useState(0);
   const [locationSearchProgressTotal, setLocationSearchProgressTotal] =
     useState(0);
@@ -1272,7 +1213,6 @@ export default function HomeScreen() {
     clearLocationSearchCompletionTimer();
     locationSearchPhaseShownAtRef.current = Date.now();
     setLocationSearchProgressPercent(0);
-    setLocationSearchProgressChecked(0);
     setLocationSearchProgressTotal(0);
     setLocationSearchEstimatedSeconds(0);
     setLocationSearchPhaseText(locationSearchPhaseLabels.preparing);
@@ -1449,11 +1389,9 @@ export default function HomeScreen() {
 
   /* 2026.05.28 오래 걸리는 비동기 사진 로딩 요청이 최신 화면을 덮어쓰지 않도록 requestId 기반 가드 추가 by June */
   const beginPhotoLoad = useCallback(
-    (source: PhotoDataSource, currentFilter: FilterState) => {
+    (source: PhotoLoadStartSource, currentFilter: FilterState) => {
       const requestId = photoLoadRequestIdRef.current + 1;
       photoLoadRequestIdRef.current = requestId;
-      setPhotoLoadRequestId(requestId);
-      setCurrentDataSource(source);
       console.log("[PhotoLoad] start", {
         requestId,
         source,
@@ -1475,11 +1413,6 @@ export default function HomeScreen() {
         current: photoLoadRequestIdRef.current,
         stage,
       });
-      setStaleRequestSkipCount((prev) => prev + 1);
-      setAsyncWarnings((prev) => [
-        `stale photo load skipped: ${stage}`,
-        ...prev,
-      ].slice(0, 5));
     },
     [],
   );
@@ -1522,7 +1455,6 @@ export default function HomeScreen() {
       const next = Object.fromEntries(
         [...fallbackEntries, ...keptEntries].slice(-DISPLAY_URI_CACHE_MAX),
       );
-      displayUriMapRef.current = next;
       console.log("[Cache] displayUriMap size", {
         previous: Object.keys(prev).length,
         next: Object.keys(next).length,
@@ -1556,7 +1488,6 @@ export default function HomeScreen() {
             next[row.sourceUri] = row.displayUri;
             resolvedUriCacheRef.current.set(row.sourceUri, row.displayUri);
           }
-          displayUriMapRef.current = next;
           console.log("[Cache] displayUri persistent hit", {
             scope,
             requested: sourceUris.length,
@@ -1726,27 +1657,6 @@ export default function HomeScreen() {
     });
   }, []);
 
-  /* 2026.04.22 로딩 프로그레스바에 인덱싱 진행 상태를 표시하기 위해 DB 카운트를 수집하는 함수를 추가 by June */
-  const refreshIndexingProgress = useCallback(async () => {
-    try {
-      /* 2026.10.19 지오코드 캐시/큐는 더 이상 사용하지 않으므로 집계 쿼리에서 제외 by Claude */
-      const [photoIndexed, photoSyncState] = await Promise.all([
-        getPhotoMetadataCount(),
-        getPhotoSyncState(),
-      ]);
-
-      setIndexingProgress({
-        photoIndexed,
-        isPhotoIndexing: photoSyncState.hasNextPage,
-        geocodeCached: 0,
-        geocodePending: 0,
-      });
-    } catch (err) {
-      /* 2026.04.22 진행 상태 조회 실패가 메인 로딩 흐름을 막지 않도록 로그만 남기고 무시하기 위해 추가 by June */
-      console.log("refreshIndexingProgress error:", err);
-    }
-  }, []);
-
   /* 2026.04.22 날짜 필터 대상 전체 건수와 현재 표출 건수를 함께 표시하기 위해 필터 기준 progress 계산 함수를 추가 by June */
   const refreshFilterProgress = useCallback(
     async (currentFilter: FilterState, loadedCount: number) => {
@@ -1761,13 +1671,6 @@ export default function HomeScreen() {
     },
     [],
   );
-
-  /* 2026.06.02 초기 진입 체감 속도 우선 정책으로 자동 백그라운드 인덱싱은 시작하지 않고,
-     현재 화면에서 실제로 본 페이지들만 fetchAssetsPage 경로를 통해 점진 캐싱하도록 조정 by June */
-  useEffect(() => {
-    /* 2026.04.22 화면 진입 시 인덱싱 상태를 즉시 표시하기 위해 초기 진행 상태 조회를 함께 실행 by June */
-    void refreshIndexingProgress();
-  }, [refreshIndexingProgress]);
 
   useEffect(() => {
     return () => {
@@ -1786,7 +1689,6 @@ export default function HomeScreen() {
     stopSlideshow();
     setViewerVisible(false);
     setViewerPhotoUris([]);
-    setViewerEntryPoint("home");
   }, [stopSlideshow]);
 
   const pauseSlideshowToDetail = useCallback(() => {
@@ -2291,9 +2193,6 @@ export default function HomeScreen() {
         /* 2026.11.11 진행 모달이 숨겨져 있어 100% 애니메이션(최대 0.9초)은 대기만 늘리므로 생략 by yen */
         if (runToken !== locationSearchRunTokenRef.current) return;
 
-        setLocationSearchProgressChecked(
-          locationSearchProgressTotal || currentSearchTargetCount,
-        );
         setLocationSearchProgressPercent(100);
         void showLocationSearchPhaseText(locationSearchPhaseLabels.apply);
         locationSearchResumeSignatureRef.current = null;
@@ -2312,8 +2211,6 @@ export default function HomeScreen() {
     [
       clearLocationSearchCompletionTimer,
       currentDateTimeFilterSignature,
-      currentSearchTargetCount,
-      locationSearchProgressTotal,
       locationSearchPhaseLabels.apply,
       openDeferredLocationFeature,
       resetLocationSearchProgress,
@@ -3042,10 +2939,6 @@ export default function HomeScreen() {
   }
 
   useEffect(() => {
-    displayUriMapRef.current = displayUriMap;
-  }, [displayUriMap]);
-
-  useEffect(() => {
     thumbnailReadyByUriRef.current = thumbnailReadyByUri;
   }, [thumbnailReadyByUri]);
 
@@ -3142,10 +3035,6 @@ export default function HomeScreen() {
   }, []);
 
   useEffect(() => {
-    setThumbnailResolveLimit(IOS_THUMBNAIL_RESOLVE_INITIAL_LIMIT);
-  }, [filter.dateStart, filter.dateEnd, filter.timeStart, filter.timeEnd, filter.countries, filter.cities]);
-
-  useEffect(() => {
     const loop = Animated.loop(
       Animated.timing(thumbnailSkeletonAnim, {
         toValue: 1,
@@ -3172,123 +3061,6 @@ export default function HomeScreen() {
       }),
     [thumbnailSkeletonAnim],
   );
-
-  useEffect(() => {
-    /* 2026.10.18 그리드가 ph://를 직접 렌더하므로 사전 해상(getAssetInfoAsync) 파이프라인을 중단.
-       이 루프가 사진당 네이티브 호출 + iCloud 원본 다운로드를 유발해 iOS 첫 화면 지연의 주원인이었음.
-       뷰어 전용 고해상도 해상(resolveViewerDetailUri)은 그대로 유지 by Claude */
-    setThumbnailResolving(false);
-    if (true) return;
-
-    // eslint-disable-next-line no-unreachable
-    const targets = photos
-      .slice(0, thumbnailResolveLimit)
-      .map((p) => p.uri)
-      .filter(
-        (uri) => uri.startsWith("ph://") && !displayUriMapRef.current[uri],
-      );
-
-    if (targets.length === 0) {
-      setThumbnailResolving(false);
-      return;
-    }
-
-    let cancelled = false;
-    const runId = thumbnailResolveRunIdRef.current + 1;
-    thumbnailResolveRunIdRef.current = runId;
-    setThumbnailResolveRunId(runId);
-    setThumbnailResolving(true);
-    console.log("[Thumbnail] queue", {
-      runId,
-      total: targets.length,
-      cached: Object.keys(displayUriMapRef.current).length,
-      limit: thumbnailResolveLimit,
-    });
-
-    void (async () => {
-      try {
-        for (
-          let i = 0;
-          i < targets.length;
-          i += IOS_THUMBNAIL_RESOLVE_BATCH_SIZE
-        ) {
-          if (cancelled || thumbnailResolveRunIdRef.current !== runId) {
-            console.log("[Thumbnail] skipped stale request", {
-              runId,
-              current: thumbnailResolveRunIdRef.current,
-              start: i,
-            });
-            return;
-          }
-
-          const batch = targets.slice(
-            i,
-            i + IOS_THUMBNAIL_RESOLVE_BATCH_SIZE,
-          );
-          console.log("[Thumbnail] batch start", {
-            runId,
-            start: i,
-            size: batch.length,
-          });
-          const pairs = await Promise.all(
-            batch.map(
-              async (uri) => [uri, await resolveDisplayUri(uri)] as const,
-            ),
-          );
-
-          if (cancelled || thumbnailResolveRunIdRef.current !== runId) {
-            console.log("[Thumbnail] skipped stale request", {
-              runId,
-              current: thumbnailResolveRunIdRef.current,
-              start: i,
-            });
-            return;
-          }
-
-          setDisplayUriMap((prev) => {
-            let changed = false;
-            const next = { ...prev };
-            for (const [sourceUri, resolvedUri] of pairs) {
-              if (
-                !next[sourceUri] &&
-                resolvedUri &&
-                resolvedUri !== sourceUri
-              ) {
-                next[sourceUri] = resolvedUri;
-                changed = true;
-              }
-            }
-            if (changed) displayUriMapRef.current = next;
-            if (changed) {
-              console.log("[Cache] displayUriMap size", {
-                size: Object.keys(next).length,
-              });
-            }
-            return changed ? next : prev;
-          });
-          console.log("[Thumbnail] batch done", {
-            runId,
-            start: i,
-            resolved: pairs.length,
-          });
-
-          if (i + IOS_THUMBNAIL_RESOLVE_BATCH_SIZE < targets.length) {
-            await new Promise((resolve) =>
-              setTimeout(resolve, IOS_THUMBNAIL_RESOLVE_BATCH_DELAY_MS),
-            );
-          }
-        }
-      } finally {
-        if (!cancelled && thumbnailResolveRunIdRef.current === runId) {
-          setThumbnailResolving(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [photos, resolveDisplayUri, thumbnailResolveLimit]);
 
   /* 2026.06.02 초기/필터 로드 직후 자동 위치 보강은 사용자가 요청하지 않은 추가 작업이라 비활성화.
      위치 정보는 위치 필터 적용, 지도 진입, 썸네일 탭 같은 명시적 액션에서만 확장되도록 유지 by June */
@@ -3323,6 +3095,7 @@ export default function HomeScreen() {
         country: row.countryCode
           ? (countryDisplayName(row.countryCode) ?? undefined)
           : undefined,
+        countryCode: row.countryCode ?? undefined,
         city: row.city ?? undefined,
         cityApprox: row.cityApprox ?? undefined,
         /* 2026.11.04 사진/스크린샷 세그먼트 필터용 by yen */
@@ -3415,7 +3188,6 @@ export default function HomeScreen() {
       /* 2026.04.22 인덱싱 완료 여부를 함께 확인해 DB 단독 신뢰 여부를 결정하기 위해 동기화 상태 조회 추가 by June */
       /* 2026.11.16 동기화 상태는 위에서 함께 조회 by yen */
       const isIndexComplete = !syncState.hasNextPage;
-      setDbIndexComplete(isIndexComplete);
       /* 2026.11.08 인덱싱 중 조회한 결과는 판별이 덜 된 상태 — 인덱싱 완료 후 새로 고침 대상으로 표시 by yen */
       if (!isIndexComplete) listLoadedWhileIndexingRef.current = true;
       const queryDateStartMs = dayStartMs(currentFilter.dateStart);
@@ -3822,7 +3594,6 @@ export default function HomeScreen() {
       }
 
       const gapPhotos: Photo[] = [];
-      let gapSource: "db" | "medialibrary" = "db";
 
       for (const gap of missingIntervals) {
         if (gap.startMs >= gap.endMs) continue;
@@ -3841,9 +3612,6 @@ export default function HomeScreen() {
         if (gapResult.aborted) {
           return true;
         }
-        if (gapResult.source === "medialibrary") {
-          gapSource = "medialibrary";
-        }
         gapPhotos.push(...gapResult.photos);
       }
 
@@ -3854,7 +3622,6 @@ export default function HomeScreen() {
       const nextVisible = deriveVisiblePhotos(nextBase, currentFilter);
 
       await showLocationSearchPhaseText(locationSearchPhaseLabels.thumbnail);
-      setCurrentDataSource(gapSource);
       setPhotosAll(nextBase);
       setPhotos(nextVisible);
       photosAllRef.current = nextBase;
@@ -3911,7 +3678,6 @@ export default function HomeScreen() {
         const nextVisible = deriveVisiblePhotos(nextBase, currentFilter);
 
         await showLocationSearchPhaseText(locationSearchPhaseLabels.apply);
-        setCurrentDataSource("db");
         setPhotosAll(nextBase);
         setPhotos(nextVisible);
         photosAllRef.current = nextBase;
@@ -4242,7 +4008,6 @@ export default function HomeScreen() {
     const ok = await ensurePhotoPermission();
     if (!ok) {
       initialLoadPath = "permission_denied";
-      setCurrentDataSource("permission-denied");
       requestInFlightRef.current = false;
       initialLoadStartedRef.current = false;
       /* 2026.04.22 권한 거부 케이스도 계측에 포함해 초기 로드 실패 원인 비율을 확인하기 위해 로그를 추가 by June */
@@ -4276,7 +4041,6 @@ export default function HomeScreen() {
 
       if (initialDbResult.usedDb && initialDbResult.photos.length > 0) {
         initialLoadPath = "db";
-        setCurrentDataSource("db");
         initialBase = initialDbResult.photos.slice(0, INITIAL_TARGET_COUNT);
         nextHasPage =
           initialDbResult.dbHasMore || !initialDbResult.isIndexComplete;
@@ -4289,7 +4053,6 @@ export default function HomeScreen() {
         );
       } else {
         initialLoadPath = "medialibrary";
-        setCurrentDataSource("medialibrary");
         const result = await collectPhotosForTarget({
           currentFilter: initialFilterForLoad,
           targetCount: INITIAL_TARGET_COUNT,
@@ -4416,12 +4179,6 @@ export default function HomeScreen() {
         pending: true,
         filter: formatFilterForLog(currentFilter),
       });
-      setAsyncWarnings((prev) =>
-        ["filter reload queued while previous request is running", ...prev].slice(
-          0,
-          5,
-        ),
-      );
       return;
     }
 
@@ -4448,9 +4205,6 @@ export default function HomeScreen() {
     setEmptyMessage(null);
     setAppendLoading(false);
     setBackgroundLoading(false);
-    setThumbnailResolving(false);
-    thumbnailResolveRunIdRef.current += 1;
-    setThumbnailResolveRunId(thumbnailResolveRunIdRef.current);
     /* 2026.04.22 필터 변경 시 이전 상세 URI 캐시를 비워 누적 메모리 증가를 방지하기 위해 초기화 추가 by June */
     setViewerDetailUriMap({});
     /* 2026.04.22 필터 재검색 시작 시 progress를 초기화해 이전 필터 값이 남아 혼동되는 것을 방지하기 위해 추가 by June */
@@ -4501,7 +4255,6 @@ export default function HomeScreen() {
         : await tryApplyIncrementalDateRangeReload(currentFilter);
       if (incrementalApplied) {
         reloadPath = "db";
-        setCurrentDataSource("db");
         await showLocationSearchPhaseText(locationSearchPhaseLabels.apply);
         /* 2026.11.08 인덱싱 중(이 경로는 인덱스 미완성일 때만 탐) Photos/Screenshots가 비면 빈 안내 대신 DB 재확인 대기 by yen */
         if (
@@ -4533,7 +4286,6 @@ export default function HomeScreen() {
 
       if (dbResult.usedDb && dbResult.photos.length > 0) {
         reloadPath = "db";
-        setCurrentDataSource("db");
         sortedBase = dbResult.photos.slice(0, FILTER_RESET_TARGET_COUNT);
         await showLocationSearchPhaseText(locationSearchPhaseLabels.sort);
         nextHasPage = dbResult.dbHasMore || !dbResult.isIndexComplete;
@@ -4550,7 +4302,6 @@ export default function HomeScreen() {
         );
       } else {
         reloadPath = "medialibrary";
-        setCurrentDataSource("medialibrary");
         await showLocationSearchPhaseText(locationSearchPhaseLabels.target);
         const result = await collectPhotosForTarget({
           currentFilter,
@@ -4743,7 +4494,6 @@ export default function HomeScreen() {
         }
 
         if (fetchedPhotos.length === 0) {
-          setCurrentDataSource("medialibrary");
           const result = await collectPhotosForTarget({
             currentFilter,
             targetCount: APPEND_TARGET_COUNT,
@@ -4760,8 +4510,6 @@ export default function HomeScreen() {
           nextCursor = result.endCursor;
           nextHasPage = result.hasNextPage;
           dbDateTimePagingRef.current = { enabled: false, after: null };
-        } else {
-          setCurrentDataSource("db");
         }
 
         const mergedBase = dedupePhotosByUri([
@@ -5481,7 +5229,6 @@ export default function HomeScreen() {
       swipe_count_ref.current = 0;
       swipe_threshold_fired_ref.current = false;
 
-      setViewerEntryPoint("home");
       setViewerPhotoUris(photosRef.current.map((photo) => photo.uri));
       setViewerIndex(index);
       setViewerVisible(true);
@@ -5560,7 +5307,7 @@ export default function HomeScreen() {
       : currentViewerPhoto?.country
         ? currentViewerPhoto.country
         : !currentViewerPhoto?.location
-          ? "No location info"
+          ? t("noLocationInfo")
           : t("loadingLocationInfo");
 
   const handleViewerShare = useCallback(async () => {
@@ -6400,7 +6147,7 @@ export default function HomeScreen() {
       filterLoading,
       appendLoading,
       backgroundLoading,
-      thumbnailResolving,
+      thumbnailResolving: false,
       hasPendingDisplayThumbnails,
       hasPendingVisibleThumbnailPaint,
       didInitialLoad,
@@ -6417,7 +6164,6 @@ export default function HomeScreen() {
     isMainInteractionBlocked,
     mainInteractionBlockReason,
     photos.length,
-    thumbnailResolving,
   ]);
 
   useEffect(() => {
@@ -6429,7 +6175,7 @@ export default function HomeScreen() {
       filterLoading,
       appendLoading,
       backgroundLoading,
-      thumbnailResolving,
+      thumbnailResolving: false,
       hasPendingDisplayThumbnails,
       hasPendingVisibleThumbnailPaint,
       isScanning,
@@ -6446,7 +6192,6 @@ export default function HomeScreen() {
     isMainInteractionBlocked,
     isScanning,
     mainInteractionBlockReason,
-    thumbnailResolving,
   ]);
 
   useEffect(() => {
@@ -6499,9 +6244,16 @@ export default function HomeScreen() {
     viewerVisible,
   ]);
 
+  const isLoadingMorePhotos = appendLoading || backgroundLoading;
+  const loadedPhotoCount = progress.loaded.toLocaleString(language);
+  const resultCount =
+    progress.total !== null && progress.total !== progress.loaded
+      ? `${loadedPhotoCount} / ${progress.total.toLocaleString(language)}`
+      : loadedPhotoCount;
+
   return (
     <LinearGradient
-      colors={["#E8F2FF", "#F9F3FF"]} // 연한 하늘색 + 약간 보라 느낌
+      colors={["#EFF4FF", "#F7F8FC"]}
       style={styles.screen}
     >
       <SafeAreaView style={{ flex: 1 }} edges={safeAreaEdges}>
@@ -6509,61 +6261,90 @@ export default function HomeScreen() {
           <View style={styles.topArea}>
             {/* 상단버튼영역 수정 2026.03.18 by June START */}
             <View style={styles.topButtonsRow}>
-              {/* 왼쪽 여백 */}
-              <View style={styles.topLeftSpace} />
-
+              <View
+                style={styles.homeTitle}
+                accessible
+                accessibilityRole="header"
+                accessibilityLabel="PicQly"
+              >
+                <Svg width="100%" height={48} viewBox="0 0 112 48" preserveAspectRatio="xMinYMid meet">
+                  <Defs>
+                    <SvgLinearGradient
+                      id="homeTitleGradient"
+                      x1={0}
+                      y1={0}
+                      x2={92}
+                      y2={0}
+                      gradientUnits="userSpaceOnUse"
+                    >
+                      <Stop offset="0%" stopColor="#0047E8" />
+                      <Stop offset="100%" stopColor="#673ADC" />
+                    </SvgLinearGradient>
+                  </Defs>
+                  <SvgText x={0} y={33} fontSize={29} fontWeight={800} fill="url(#homeTitleGradient)">
+                    PicQly
+                  </SvgText>
+                </Svg>
+              </View>
               {/* 오른쪽 버튼 그룹 */}
               <View style={styles.topButtonsGroup}>
                 {/* Play 버튼 */}
                 <TouchableOpacity
-                  style={styles.playButtonSlot}
+                  style={[styles.topButtonSlot, !slideshowOn && styles.topButtonNeutral]}
                   onPress={() =>
                     slideshowOn ? handleCloseSlideshow() : handleSlideshow()
                   }
                   activeOpacity={0.9}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: slideshowOn }}
+                  accessibilityLabel={t(slideshowOn ? "filterClose" : "play")}
                 >
-                  <LinearGradient
-                    colors={["#2B7FFF", "#AD46FF"]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
-                    style={styles.playButtonBg}
-                  >
-                    <IconPlay width={18} height={18} />
-                  </LinearGradient>
+                  {slideshowOn ? (
+                    <LinearGradient
+                      colors={["#2B7FFF", "#AD46FF"]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 0 }}
+                      style={styles.playButtonBg}
+                    >
+                      <IconPlay width={18} height={18} color="#FFF" />
+                    </LinearGradient>
+                  ) : (
+                    <IconPlay width={18} height={18} color="#314158" />
+                  )}
                 </TouchableOpacity>
 
                 {/* Map 버튼 */}
-                <TouchableOpacity
-                  style={styles.mapButtonSlot}
-                  activeOpacity={0.9}
-                >
-                  <ShowOnMap
-                    /* 2026.11.11 그리드에 로드된 사진 대신 DB에서 조회한 현재 필터의 좌표 보유 사진 전체 by yen */
-                    images={mapPhotos}
-                    /* 2026.06.23 [포인트2] 지도를 열기 전에 리워드 팝업(메인 화면 위)을 먼저 표시.
-                       광고를 보면 지도 열기 진행, 닫으면 지도 미오픈(앱은 계속 정상 이용) — Modal 중첩 프리즈 방지 by yen */
-                    onOpenRequest={async () => {
-                      const signal = rewardRoute.current?.signal;
-                      if (!signal || !(await requestRewardAccess("map", signal)) || signal.aborted) {
-                        return false;
-                      }
-                      await loadMapPhotos();
-                      return !signal.aborted && requestLocationFeatureOpen("map");
-                    }}
-                    openToken={mapOpenToken}
-                    /* 2026.11.11 마커는 DB 조회로 바로 준비되므로 사진별 보강 대기 문구를 띄우지 않음 by yen */
-                    preparingLocations={false}
-                    preparingMessage={t("preparingMapMarkers")}
-                  />
-                </TouchableOpacity>
+                <ShowOnMap
+                  /* 2026.11.11 그리드에 로드된 사진 대신 DB에서 조회한 현재 필터의 좌표 보유 사진 전체 by yen */
+                  images={mapPhotos}
+                  /* 2026.06.23 [포인트2] 지도를 열기 전에 리워드 팝업(메인 화면 위)을 먼저 표시.
+                     광고를 보면 지도 열기 진행, 닫으면 지도 미오픈(앱은 계속 정상 이용) — Modal 중첩 프리즈 방지 by yen */
+                  onOpenRequest={async () => {
+                    const signal = rewardRoute.current?.signal;
+                    if (!signal || !(await requestRewardAccess("map", signal)) || signal.aborted) {
+                      return false;
+                    }
+                    await loadMapPhotos();
+                    return !signal.aborted && requestLocationFeatureOpen("map");
+                  }}
+                  openToken={mapOpenToken}
+                  /* 2026.11.11 마커는 DB 조회로 바로 준비되므로 사진별 보강 대기 문구를 띄우지 않음 by yen */
+                  preparingLocations={false}
+                  preparingMessage={t("preparingMapMarkers")}
+                />
 
                 {/* Settings 버튼 */}
                 <TouchableOpacity
                   onPress={() => router.push("/settings")}
                   activeOpacity={0.7}
-                  style={styles.settingsButtonSlot}
+                  style={[styles.topButtonSlot, styles.topButtonNeutral]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("settings")}
                 >
-                  <Ionicons name="settings-outline" size={20} color="#374151" />
+                  <Image
+                    source={require("../../assets/icons/icon_config_DT_xxhdpi.png")}
+                    style={styles.settingsIcon}
+                  />
                 </TouchableOpacity>
               </View>
             </View>
@@ -6593,10 +6374,6 @@ export default function HomeScreen() {
                 maxToRenderPerBatch={20}
                 windowSize={7}
                 removeClippedSubviews
-                onViewableItemsChanged={
-                  thumbnailViewableItemsChangedRef.current
-                }
-                viewabilityConfig={thumbnailViewabilityConfigRef.current}
                 refreshing={refreshing} // 2026.03.03 June 추가
                 onRefresh={onRefresh} // 2026.03.03 June 추가
                 contentContainerStyle={{
@@ -6635,11 +6412,6 @@ export default function HomeScreen() {
                       <Text style={styles.emptyTitle}>
                         {t(emptyMessage ?? EMPTY_DEFAULT_MESSAGE)}
                       </Text>
-                      {emptyMessage !== "noRecent3YearsPhotos" ? (
-                        <Text style={styles.emptyDesc}>
-                          {EMPTY_DEFAULT_DESC}
-                        </Text>
-                      ) : null}
                     </View>
                   ) : null
                 }
@@ -6649,28 +6421,23 @@ export default function HomeScreen() {
                   handleAutoLoadMoreOnScroll();
                 }}
                 ListFooterComponent={
-                  /* 2026.11.08 Photos/Screenshots 대기 중에는 '모두 로드됨' 문구를 숨김 by yen */
                   !initialLoading && !filterLoading && !mediaKindIndexWaiting ? (
-                    <View style={{ paddingVertical: 12, alignItems: "center" }}>
-                      {appendLoading || backgroundLoading ? (
+                    <View style={{ paddingTop: 12, paddingBottom: 7, alignItems: "center" }}>
+                      {isLoadingMorePhotos && (
                         <View style={{ alignItems: "center", gap: 8 }}>
                           <ActivityIndicator />
                           <Text style={styles.loadingSubText}>
                             {t("loadingMorePhotos")}
                           </Text>
                         </View>
-                      ) : (
-                        <Text style={styles.loadingSubText}>
-                          {t(
-                            "allFilteredPhotosLoaded",
-                          )}
-                        </Text>
                       )}
-                      <Text style={styles.loadMoreProgressText}>
-                        {/* 2026.04.22 필터 기준 표출/총 건수 안내 위치를 로딩 오버레이에서 하단 CTA 영역으로 이동해 사용자가 현재 로드 진행을 항상 확인할 수 있도록 수정 by June */}
-                        {progress.total !== null
-                          ? `${t("filteredPhotos")}: ${progress.loaded.toLocaleString(language)} / ${progress.total.toLocaleString(language)}`
-                          : `${t("filteredPhotos")}: ${progress.loaded.toLocaleString(language)}`}
+                      <Text
+                        style={[
+                          styles.loadMoreProgressText,
+                          isLoadingMorePhotos && styles.loadMoreProgressSpacing,
+                        ]}
+                      >
+                        {t("filteredPhotos").replace("{count}", resultCount)}
                       </Text>
                     </View>
                   ) : null
@@ -6987,24 +6754,6 @@ export default function HomeScreen() {
           </View>
         </Modal>
 
-        {/* <AsyncWorkDebugOverlay
-          dbIndexComplete={dbIndexComplete}
-          indexedPhotoCount={indexingProgress.photoIndexed}
-          currentFilterPhotoCount={progress.total}
-          photosLength={photos.length}
-          photosAllLength={photosAll.length}
-          displayUriMapSize={Object.keys(displayUriMap).length}
-          thumbnailResolving={thumbnailResolving}
-          thumbnailResolveRunId={thumbnailResolveRunId}
-          photoLoadRequestId={photoLoadRequestId}
-          currentDataSource={currentDataSource}
-          hasNextPage={hasNextPage}
-          appendLoading={appendLoading}
-          backgroundLoading={backgroundLoading}
-          pendingReload={pendingReloadVisible}
-          staleRequestSkipCount={staleRequestSkipCount}
-          warnings={asyncWarnings}
-        /> */}
       </SafeAreaView>
     </LinearGradient>
   );
@@ -7194,9 +6943,12 @@ const styles = StyleSheet.create({
     color: "#374151",
   },
   loadMoreProgressText: {
-    marginTop: 8,
-    fontSize: 12,
+    fontSize: 11.5,
     color: "#374151",
+    textAlign: "center",
+  },
+  loadMoreProgressSpacing: {
+    marginTop: 8,
   },
 
 
@@ -7210,13 +6962,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "700",
     color: "#111",
-    marginBottom: 6,
-  },
-  emptyDesc: {
-    fontSize: 13,
-    color: "#666",
     textAlign: "center",
-    lineHeight: 18,
   },
 
 
@@ -7224,54 +6970,49 @@ const styles = StyleSheet.create({
   topButtonsRow: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
     marginBottom: 16,
     width: "100%",
   },
 
-  topLeftSpace: {
-    flex: 3, // 30%
+  homeTitle: {
+    width: 112,
+    flexShrink: 1,
   },
 
   topButtonsGroup: {
-    flex: 7, // 70%
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: 8,
   },
 
-  playButtonSlot: {
-    flex: 3, // 30
-    height: 38,
-    marginRight: 5,
-    justifyContent: "center",
-  },
-
-  mapButtonSlot: {
-    flex: 3, // 30
-    height: 38,
-    marginLeft: 0,
-    marginRight: 5,
-    justifyContent: "center",
-  },
-
-  settingsButtonSlot: {
-    flex: 1, // 10
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: "#FFFFFF",
+  topButtonSlot: {
+    width: 48,
+    height: 48,
     alignItems: "center",
     justifyContent: "center",
+  },
+
+  topButtonNeutral: {
+    borderRadius: 24,
+    backgroundColor: "#FFFFFF",
     shadowColor: "#000",
     shadowOpacity: 0.12,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 8 },
   },
 
+  settingsIcon: {
+    width: 24,
+    height: 24,
+    tintColor: "#000000",
+  },
 
   playButtonBg: {
     width: "100%",
     height: "100%",
-    borderRadius: 16,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     shadowColor: "#2563EB",

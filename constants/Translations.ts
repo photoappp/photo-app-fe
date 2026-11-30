@@ -33,7 +33,6 @@ export const TRANSLATIONS = {
 		filterWheelHour: "Hour",
 		filterWheelMinute: "Minute",
 		filterClose: "Close",
-		filterTimeZone: "Date/time zone: {zone}",
 		/* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 		mediaKindAll: 'All',
 		mediaKindPhotos: 'Photos',
@@ -107,9 +106,9 @@ export const TRANSLATIONS = {
 			all: "All",
 			/* 2026.04.22 홈/뷰어 공용 UI 문구를 다국어 처리하기 위해 번역 키를 확장 by June */
 			noPhotosFound: "No photos found",
-			tryExpandingFilters: "Try expanding the filters.",
 			noDateInfo: "No date info",
 			loadingLocationInfo: "Loading location info...",
+			noLocationInfo: "No location info",
 			permissionRequiredTitle: "Permission Required",
 			photoPermissionRequired: "Photo access permission is required.",
 			photoPermissionSettingsMessage:
@@ -157,11 +156,10 @@ export const TRANSLATIONS = {
 		locationSearchSearchPromptHint:
 			"Try narrowing the year/month, time, and location filters. This reduces the search range and can shorten the sorting time.",
 		/* 2026.04.22 날짜 필터 로딩 프로그레스에 표출/총 건수 라벨을 표시하기 위해 번역 키를 추가 by June */
-		filteredPhotos: "Filtered photos",
+		filteredPhotos: "Matching photos: {count}",
 			/* 2026.04.22 하단 명시적 append UX를 위해 더 불러오기/로딩/완료 안내 문구 키를 추가 by June */
 			loadMorePhotos: "Load more photos",
 			loadingMorePhotos: "Loading more photos...",
-			allFilteredPhotosLoaded: "All filtered photos are loaded",
 			photoIndexing: "Photo indexing",
 			syncing: "syncing",
 			complete: "complete",
@@ -172,9 +170,9 @@ export const TRANSLATIONS = {
 	ko: {
 		/* 2026.11.08 Android 날짜 시트 시작/종료 라벨 by yen */
 		noPhotosFound: "사진을 찾을 수 없어요",
-		tryExpandingFilters: "검색 범위를 넓혀 보세요.",
 		noDateInfo: "날짜 정보 없음",
 		loadingLocationInfo: "위치 정보를 불러오는 중…",
+		noLocationInfo: "위치 정보 없음",
 		permissionRequiredTitle: "권한 필요",
 		photoPermissionRequired: "사진 접근 권한이 필요합니다.",
 		photoPermissionSettingsMessage: "사진을 표시하려면 설정에서 사진 접근을 허용해 주세요.",
@@ -189,10 +187,9 @@ export const TRANSLATIONS = {
 		shareFailedMessage: "사진을 공유하지 못했습니다.",
 		sharePhotoMessagePrefix: "이 사진을 봐 주세요!",
 		loadingPhotos: "사진을 불러오는 중…",
-		filteredPhotos: "검색 결과",
+		filteredPhotos: "검색 결과: {count}장",
 		loadMorePhotos: "사진 더 불러오기",
 		loadingMorePhotos: "사진을 더 불러오는 중…",
-		allFilteredPhotosLoaded: "검색 결과를 모두 불러왔어요",
 		photoIndexing: "사진 색인",
 		syncing: "동기화 중",
 		complete: "완료",
@@ -229,7 +226,6 @@ export const TRANSLATIONS = {
 		filterWheelHour: "시",
 		filterWheelMinute: "분",
 		filterClose: "닫기",
-		filterTimeZone: "날짜/시간대: {zone}",
 		/* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 		mediaKindAll: '전체',
 		mediaKindPhotos: '사진',
@@ -335,9 +331,9 @@ export const TRANSLATIONS = {
 	ja: {
 		/* 2026.11.08 Android 날짜 시트 시작/종료 라벨 by yen */
 		noPhotosFound: "写真が見つかりません",
-		tryExpandingFilters: "検索条件を広げてみてください。",
 		noDateInfo: "日付情報なし",
 		loadingLocationInfo: "位置情報を読み込み中…",
+		noLocationInfo: "位置情報なし",
 		permissionRequiredTitle: "権限が必要です",
 		photoPermissionRequired: "写真へのアクセス許可が必要です。",
 		photoPermissionSettingsMessage: "写真を表示するには、設定で写真へのアクセスを許可してください。",
@@ -354,10 +350,9 @@ export const TRANSLATIONS = {
 		loadingPhotos: "写真を読み込み中…",
 		locationListFilling: "位置情報を整理中…",
 		othersNoLocation: "その他（位置情報なし）",
-		filteredPhotos: "絞り込み結果",
+		filteredPhotos: "検索結果：{count}枚",
 		loadMorePhotos: "写真をさらに読み込む",
 		loadingMorePhotos: "さらに写真を読み込み中…",
-		allFilteredPhotosLoaded: "絞り込み結果をすべて読み込みました",
 		photoIndexing: "写真のインデックス作成",
 		syncing: "同期中",
 		complete: "完了",
@@ -394,7 +389,6 @@ export const TRANSLATIONS = {
 		filterWheelHour: "時",
 		filterWheelMinute: "分",
 		filterClose: "閉じる",
-		filterTimeZone: "日付と時刻のタイムゾーン: {zone}",
 		/* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 		mediaKindAll: 'すべて',
 		mediaKindPhotos: '写真',
@@ -498,9 +492,9 @@ export const TRANSLATIONS = {
 	'zh-Hant': { // 기존 ChineseTraditional
 		/* 2026.11.08 Android 날짜 시트 시작/종료 라벨 by yen */
 		noPhotosFound: "找不到照片",
-		tryExpandingFilters: "請試著放寬篩選條件。",
 		noDateInfo: "沒有日期資訊",
 		loadingLocationInfo: "正在載入位置資訊…",
+		noLocationInfo: "沒有位置資訊",
 		permissionRequiredTitle: "需要權限",
 		photoPermissionRequired: "需要照片存取權限。",
 		photoPermissionSettingsMessage: "若要顯示照片，請在設定中允許存取照片。",
@@ -517,10 +511,9 @@ export const TRANSLATIONS = {
 		loadingPhotos: "正在載入照片…",
 		locationListFilling: "正在整理位置資訊…",
 		othersNoLocation: "其他（沒有位置資訊）",
-		filteredPhotos: "篩選結果",
+		filteredPhotos: "篩選結果：{count} 張",
 		loadMorePhotos: "載入更多照片",
 		loadingMorePhotos: "正在載入更多照片…",
-		allFilteredPhotosLoaded: "已載入全部篩選結果",
 		photoIndexing: "照片索引",
 		syncing: "正在同步",
 		complete: "完成",
@@ -557,7 +550,6 @@ export const TRANSLATIONS = {
 		filterWheelHour: "小時",
 		filterWheelMinute: "分鐘",
 		filterClose: "關閉",
-		filterTimeZone: "日期和時間的時區：{zone}",
 		/* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 		mediaKindAll: '全部',
 		mediaKindPhotos: '照片',
@@ -661,9 +653,9 @@ export const TRANSLATIONS = {
 	'zh-Hans': { // 기존 ChineseSimplified
 		/* 2026.11.08 Android 날짜 시트 시작/종료 라벨 by yen */
 		noPhotosFound: "未找到照片",
-		tryExpandingFilters: "请尝试放宽筛选条件。",
 		noDateInfo: "无日期信息",
 		loadingLocationInfo: "正在加载位置信息…",
+		noLocationInfo: "无位置信息",
 		permissionRequiredTitle: "需要权限",
 		photoPermissionRequired: "需要照片访问权限。",
 		photoPermissionSettingsMessage: "要显示照片，请在设置中允许访问照片。",
@@ -680,10 +672,9 @@ export const TRANSLATIONS = {
 		loadingPhotos: "正在加载照片…",
 		locationListFilling: "正在整理位置信息…",
 		othersNoLocation: "其他（无位置信息）",
-		filteredPhotos: "筛选结果",
+		filteredPhotos: "筛选结果：{count} 张",
 		loadMorePhotos: "加载更多照片",
 		loadingMorePhotos: "正在加载更多照片…",
-		allFilteredPhotosLoaded: "已加载全部筛选结果",
 		photoIndexing: "照片索引",
 		syncing: "正在同步",
 		complete: "完成",
@@ -720,7 +711,6 @@ export const TRANSLATIONS = {
 		filterWheelHour: "小时",
 		filterWheelMinute: "分钟",
 		filterClose: "关闭",
-		filterTimeZone: "日期和时间的时区：{zone}",
 		/* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 		mediaKindAll: '全部',
 		mediaKindPhotos: '照片',
@@ -824,9 +814,9 @@ export const TRANSLATIONS = {
 	fr: {
 		/* 2026.11.08 Android 날짜 시트 시작/종료 라벨 by yen */
 		noPhotosFound: "Aucune photo trouvée",
-		tryExpandingFilters: "Essayez d’élargir les critères de recherche.",
 		noDateInfo: "Date inconnue",
 		loadingLocationInfo: "Chargement des informations de localisation…",
+		noLocationInfo: "Aucune information de localisation",
 		permissionRequiredTitle: "Autorisation requise",
 		photoPermissionRequired: "L’accès aux photos est requis.",
 		photoPermissionSettingsMessage: "Pour afficher les photos, autorisez leur accès dans les réglages.",
@@ -843,10 +833,9 @@ export const TRANSLATIONS = {
 		loadingPhotos: "Chargement des photos…",
 		locationListFilling: "Organisation des informations de localisation…",
 		othersNoLocation: "Autres (sans localisation)",
-		filteredPhotos: "Photos filtrées",
+		filteredPhotos: "Photos correspondantes : {count}",
 		loadMorePhotos: "Charger plus de photos",
 		loadingMorePhotos: "Chargement de photos supplémentaires…",
-		allFilteredPhotosLoaded: "Toutes les photos filtrées sont chargées",
 		photoIndexing: "Indexation des photos",
 		syncing: "synchronisation",
 		complete: "terminé",
@@ -883,7 +872,6 @@ export const TRANSLATIONS = {
 		filterWheelHour: "Heure",
 		filterWheelMinute: "Minute",
 		filterClose: "Fermer",
-		filterTimeZone: "Fuseau horaire : {zone}",
 		/* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 		mediaKindAll: 'Tout',
 		mediaKindPhotos: 'Photos',
@@ -987,9 +975,9 @@ export const TRANSLATIONS = {
 	es: {
 		/* 2026.11.08 Android 날짜 시트 시작/종료 라벨 by yen */
 		noPhotosFound: "No se encontraron fotos",
-		tryExpandingFilters: "Prueba a ampliar los filtros.",
 		noDateInfo: "Sin información de fecha",
 		loadingLocationInfo: "Cargando información de ubicación…",
+		noLocationInfo: "Sin información de ubicación",
 		permissionRequiredTitle: "Se requiere permiso",
 		photoPermissionRequired: "Se requiere acceso a las fotos.",
 		photoPermissionSettingsMessage: "Para mostrar las fotos, permite el acceso en Ajustes.",
@@ -1006,10 +994,9 @@ export const TRANSLATIONS = {
 		loadingPhotos: "Cargando fotos…",
 		locationListFilling: "Organizando la información de ubicación…",
 		othersNoLocation: "Otras (sin ubicación)",
-		filteredPhotos: "Fotos filtradas",
+		filteredPhotos: "Fotos encontradas: {count}",
 		loadMorePhotos: "Cargar más fotos",
 		loadingMorePhotos: "Cargando más fotos…",
-		allFilteredPhotosLoaded: "Se cargaron todas las fotos filtradas",
 		photoIndexing: "Indexación de fotos",
 		syncing: "sincronizando",
 		complete: "completado",
@@ -1046,7 +1033,6 @@ export const TRANSLATIONS = {
 		filterWheelHour: "Hora",
 		filterWheelMinute: "Minuto",
 		filterClose: "Cerrar",
-		filterTimeZone: "Zona horaria: {zone}",
 		/* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 		mediaKindAll: 'Todo',
 		mediaKindPhotos: 'Fotos',
@@ -1150,7 +1136,7 @@ export const TRANSLATIONS = {
 } as const;
 
 /* 2026.04.22 지원 언어 목록을 단일 원천으로 관리해 언어 컨텍스트/번역 훅에서 동일 기준을 사용하도록 추가 by June */
-export const SUPPORTED_LANGUAGES = Object.keys(TRANSLATIONS) as Array<keyof typeof TRANSLATIONS>;
+const SUPPORTED_LANGUAGES = Object.keys(TRANSLATIONS) as Array<keyof typeof TRANSLATIONS>;
 /* 2026.04.22 언어 타입을 상수에서 추론해 문자열 오타로 인한 런타임 fallback을 줄이기 위해 타입을 추가 by June */
 export type SupportedLanguage = keyof typeof TRANSLATIONS;
 /* 2026.04.22 번역 키 타입을 공통 노출해 컴포넌트에서 안전한 key 접근을 보장하기 위해 타입을 추가 by June */

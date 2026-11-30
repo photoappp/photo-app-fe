@@ -1,22 +1,22 @@
 // DateTimeFilter.tsx
-import { Ionicons } from "@expo/vector-icons";
 import { Photo } from "@/types/Photo";
 import { LinearGradient } from "expo-linear-gradient";
 import {
   type ReactNode,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import {
   AppState,
   Modal,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
   //Button, FlatList, PermissionsAndroid,
-  TouchableOpacity,
   View,
 } from "react-native";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
@@ -24,7 +24,7 @@ import { Text } from "@/components/FixedText";
 import { DateFilterWheels, TimeFilterWheels } from "./DateTimeFilterWheels";
 // 2026-03-03 추가: LocationSelector 컴포넌트 import by yen
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import LocationSelector, { LocationSelectorHandle } from "./LocationSelector";
+import LocationSelector from "./LocationSelector";
 
 import { useI18n } from "@/components/context/useI18n";
 
@@ -40,9 +40,8 @@ const fmtDate = (d: Date) =>
   `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
 const fmtTime = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 
-/* 2026.10.19 Search 버튼은 'All Dates'/'All Times' 프리셋과 같은 그라데이션 디자인을 쓴다 by Claude */
-const SEARCH_GRADIENT = ["#2B7FFF", "#AD46FF"] as const;
-const SEARCH_GRADIENT_DISABLED = ["#A9C4EC", "#CBB6E8"] as const;
+const SEARCH_GRADIENT = ["#064AD9", "#713CDD"] as const;
+const SEARCH_GRADIENT_PRESSED = ["#0439A8", "#5729B5"] as const;
 
 const today = new Date();
 const recent31DaysStart = new Date(
@@ -101,6 +100,7 @@ const PRESETS: TimePreset[] = [
   { label: "12:00–17:59", s: 12 * 60, e: 18 * 60 - 1 }, // 12:00 – 17:59
   { label: "18:00–23:59", s: 18 * 60, e: 24 * 60 - 1 }, // 18:00 – 23:59
 ];
+const ALL_TIME_PRESET = { s: 0, e: 1439 };
 
 type DatePreset = {
   key:
@@ -174,23 +174,42 @@ const DATE_PRESETS: DatePreset[] = [
   },
 ];
 
-function FilterReset({ label }: { label: string }) {
-  return (
-    <LinearGradient colors={SEARCH_GRADIENT} style={styles.resetBadge}>
-      <Ionicons name="refresh" size={16} color="#FFF" />
-      <Text style={styles.resetBadgeText}>{label}</Text>
-    </LinearGradient>
-  );
-}
+const RELATIVE_DATE_PRESETS = DATE_PRESETS.filter(preset => preset.key !== "all_times");
 
-function FilterSheet({ visible, title, closeLabel, onClose, children }: {
+const FILTER_SHEET_GAP = 10;
+
+function FilterSheet({ visible, title, closeLabel, onClose, children, footer }: {
   visible: boolean;
   title: string;
   closeLabel: string;
   onClose: (source: string) => void;
   children: ReactNode;
+  footer: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  const horizontalPadding = {
+    paddingLeft: Math.max(14, insets.left),
+    paddingRight: Math.max(14, insets.right),
+  };
+  const scrollRef = useRef<ScrollView>(null);
+  const scrollMetrics = useRef({ contentHeight: 0, viewportHeight: 0, offset: 0, dragStart: 0 });
+  const footerDrag = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, { dx, dy }) => {
+      const { contentHeight, viewportHeight } = scrollMetrics.current;
+      return viewportHeight > 0 && contentHeight > viewportHeight &&
+        Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx);
+    },
+    onPanResponderGrant: () => {
+      scrollMetrics.current.dragStart = scrollMetrics.current.offset;
+    },
+    onPanResponderMove: (_, { dy }) => {
+      const { contentHeight, viewportHeight, dragStart } = scrollMetrics.current;
+      const maxOffset = Math.max(0, contentHeight - viewportHeight);
+      const y = Math.max(0, Math.min(maxOffset, dragStart - dy));
+      scrollRef.current?.scrollTo({ y, animated: false });
+    },
+  }), []);
+
   return (
     <Modal visible={visible} transparent animationType="slide"
       onRequestClose={() => onClose("request")}>
@@ -202,15 +221,22 @@ function FilterSheet({ visible, title, closeLabel, onClose, children }: {
         />
         <View style={styles.sheet} accessibilityViewIsModal>
           <ScrollView
+            ref={scrollRef}
             style={styles.sheetScroll}
             bounces={false}
             nestedScrollEnabled
             showsVerticalScrollIndicator={false}
-            contentContainerStyle={[styles.sheetContent, {
-              paddingBottom: Math.max(14, insets.bottom),
-              paddingLeft: Math.max(14, insets.left),
-              paddingRight: Math.max(14, insets.right),
-            }]}
+            onLayout={event => {
+              scrollMetrics.current.viewportHeight = event.nativeEvent.layout.height;
+            }}
+            onContentSizeChange={(_, height) => {
+              scrollMetrics.current.contentHeight = height;
+            }}
+            onScroll={event => {
+              scrollMetrics.current.offset = event.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={16}
+            contentContainerStyle={[styles.sheetContent, horizontalPadding]}
           >
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>{title}</Text>
@@ -225,36 +251,100 @@ function FilterSheet({ visible, title, closeLabel, onClose, children }: {
             </View>
             {children}
           </ScrollView>
+          <View
+            style={[
+              styles.sheetFooter,
+              horizontalPadding,
+              { paddingBottom: Math.max(14, insets.bottom + 8) },
+            ]}
+            {...footerDrag.panHandlers}
+          >
+            {footer}
+          </View>
         </View>
       </View>
     </Modal>
   );
 }
 
-function FilterButton({ label, onPress, disabled = false, paired = false }: {
+function FilterButton({ label, onPress, disabled = false, paired = false, selected }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
   paired?: boolean;
+  selected?: boolean;
 }) {
+  const labelElement = (
+    <Text style={[
+      styles.presetTxt,
+      selected === false && styles.presetIdleText,
+      disabled && styles.searchDisabledText,
+    ]}>
+      {label}
+    </Text>
+  );
+
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled }}
+      accessibilityState={{ disabled, selected }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [
-        styles.presetBtn, paired && styles.pairedBtn, pressed && styles.presetPressed,
-      ]}
+      style={[styles.presetBtn, paired && styles.pairedBtn]}
     >
-      <LinearGradient
-        colors={disabled ? SEARCH_GRADIENT_DISABLED : SEARCH_GRADIENT}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 0 }}
-        style={styles.rangeBtnGradient}
-      >
-        <Text style={styles.presetTxt}>{label}</Text>
-      </LinearGradient>
+      {({ pressed }) => selected === undefined && !disabled ? (
+        <LinearGradient
+          colors={pressed ? SEARCH_GRADIENT_PRESSED : SEARCH_GRADIENT}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={styles.filterButtonBody}
+        >
+          {labelElement}
+        </LinearGradient>
+      ) : (
+        <View
+          style={[
+            styles.filterButtonBody,
+            disabled ? styles.searchDisabled : selected ? styles.presetSelected : styles.presetIdle,
+            pressed && !disabled && (selected ? styles.presetSelectedPressed : styles.presetIdlePressed),
+          ]}
+        >
+          {labelElement}
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+function FilterRow({ icon, label, value, onPress, disabled = false }: {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      style={styles.filterRow}
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={`${label}, ${value}`}
+      accessibilityState={{ disabled }}
+    >
+      {({ pressed }) => (
+        <>
+          {icon}
+          <View style={[
+            styles.filterCard,
+            disabled && styles.filterCardNoShadow,
+            pressed && !disabled && styles.filterCardPressed,
+          ]}>
+            <Text style={styles.filterValue} numberOfLines={1}>{value}</Text>
+            {disabled && <View style={styles.disabledCardOverlay} />}
+          </View>
+        </>
+      )}
     </Pressable>
   );
 }
@@ -304,12 +394,13 @@ export default function DateTimeFilter({
   const [timeModalVisible, setTimeModalVisible] = useState(false);
   const [locationModalVisible, setLocationModalVisible] = useState(false);
   // 2026-03-04 추가: LocationSelector에 전달할 ref by yen
-  const locationRef = useRef<LocationSelectorHandle>(null);
   const [wheelResetKey, setWheelResetKey] = useState(0);
   const [wheelsScrolling, setWheelsScrolling] = useState(false);
   const scrollingFields = useRef(new Set<string>());
   const datePresetRevisionRef = useRef(0);
   const [datePresetPending, setDatePresetPending] = useState(false);
+  const chosenDatePresetRef = useRef<DatePreset["key"] | undefined>(undefined);
+  const allDatesRangeRef = useRef<{ start: Date; end: Date } | undefined>(undefined);
 
   const cancelDatePreset = useCallback(() => {
     datePresetRevisionRef.current += 1;
@@ -338,14 +429,20 @@ export default function DateTimeFilter({
      Search를 누르면 초안을 확정해 onChange로 올리고, 닫기(X/배경/백버튼)는 스냅샷으로 되돌린다.
      기존 디바운스 자동 emit(DEBOUNCE_MS/debounceTimerRef/bypassDebounceRef)은 '닫기=검색'이었기 때문에
      전부 제거했다 — Search만이 검색의 유일한 트리거 (PicQly-T와 동일) by Claude */
-  const dateDraftSnapshotRef = useRef<{ dateStart: Date; dateEnd: Date } | null>(
-    null,
-  );
+  const dateDraftSnapshotRef = useRef<{
+    dateStart: Date;
+    dateEnd: Date;
+    presetKey?: DatePreset["key"];
+  } | null>(null);
   const timeDraftSnapshotRef = useRef<{
     timeStart: number;
     timeEnd: number;
   } | null>(null);
-  const closingDateRef = useRef<{ start: Date; end: Date } | null>(null);
+  const closingDateRef = useRef<{
+    start: Date;
+    end: Date;
+    presetKey?: DatePreset["key"];
+  } | null>(null);
   const closingTimeRef = useRef<{ start: number; end: number } | null>(null);
   const sheetTransitionLockUntilRef = useRef(0);
 
@@ -372,7 +469,8 @@ export default function DateTimeFilter({
     const snapshot = dateDraftSnapshotRef.current;
     if (!dateModalVisible || !snapshot) return;
     dateDraftSnapshotRef.current = null;
-    closingDateRef.current = { start: dateStart, end: dateEnd };
+    closingDateRef.current = { start: dateStart, end: dateEnd, presetKey: chosenDatePresetRef.current };
+    chosenDatePresetRef.current = snapshot.presetKey;
     lockSheetTransition();
     console.log("[FilterSheet] close", { type: "date", source, applied: false });
     setDateStart(snapshot.dateStart);
@@ -423,7 +521,7 @@ export default function DateTimeFilter({
     console.log("[FilterSheet] open", { type: "date" });
     amplitude.track("tap_date_filter", { screen_name: "home" });
     /* 2026.10.19 되돌리기용 스냅샷 — 닫기로 빠져나가면 이 값으로 복원 by Claude */
-    dateDraftSnapshotRef.current = { dateStart, dateEnd };
+    dateDraftSnapshotRef.current = { dateStart, dateEnd, presetKey: chosenDatePresetRef.current };
     setDateModalVisible(true);
   };
 
@@ -602,8 +700,14 @@ export default function DateTimeFilter({
     });
 
     /* 2026.10.19 프리셋은 초안만 바꾼다 — 검색은 Search 버튼에서만 (PicQly-T와 동일) by Claude */
-    setDateStart(clampToToday(start, now));
-    setDateEnd(clampToToday(end, now));
+    const nextStart = clampToToday(start, now);
+    const nextEnd = clampToToday(end, now);
+    if (key === "all_times") {
+      allDatesRangeRef.current = { start: nextStart, end: nextEnd };
+    }
+    chosenDatePresetRef.current = key;
+    setDateStart(nextStart);
+    setDateEnd(nextEnd);
   };
 
   const applyTimePreset = (s: number, e: number) => {
@@ -708,13 +812,31 @@ export default function DateTimeFilter({
   };
 
   const currentDay = clampToToday(new Date());
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const timeZoneLabel = timeZone ? t("filterTimeZone").replace("{zone}", timeZone) : undefined;
   // iOS can keep the sheet mounted through the native dismissal animation.
   const sheetDate = dateModalVisible ? null : closingDateRef.current;
   const sheetTime = timeModalVisible ? null : closingTimeRef.current;
   const visibleDateStart = sheetDate?.start ?? dateStart;
   const visibleDateEnd = sheetDate?.end ?? dateEnd;
+  const visibleTimeStart = sheetTime?.start ?? timeStart;
+  const visibleTimeEnd = sheetTime?.end ?? timeEnd;
+  const matchesTimeRange = ({ s, e }: { s: number; e: number }) =>
+    s === visibleTimeStart && e === visibleTimeEnd;
+  const selectedTimePreset = matchesTimeRange(ALL_TIME_PRESET)
+    ? ALL_TIME_PRESET
+    : PRESETS.find(matchesTimeRange);
+  const draftStartDay = fmtDate(visibleDateStart);
+  const draftEndDay = fmtDate(visibleDateEnd);
+  const matchesDraft = ({ start, end }: { start: Date; end: Date }) =>
+    fmtDate(start) === draftStartDay && fmtDate(end) === draftEndDay;
+  const relativePreset = RELATIVE_DATE_PRESETS.find(preset =>
+    matchesDraft(preset.getRange(currentDay))
+  );
+  const chosenDatePreset = sheetDate ? sheetDate.presetKey : chosenDatePresetRef.current;
+  const allDatesRange = allDatesRangeRef.current;
+  const matchesAllDates = allDatesRange !== undefined && matchesDraft(allDatesRange);
+  const shouldSelectAllDates =
+    datePresetPending || (matchesAllDates && (chosenDatePreset === "all_times" || !relativePreset));
+  const selectedDatePreset = shouldSelectAllDates ? "all_times" : relativePreset?.key;
 
   /* 2026.10.19 Search 버튼 — 시트 안의 초안을 확정해 검색을 돌린다. 검색의 유일한 트리거 by Claude */
   const isDateRangeInvalid =
@@ -729,7 +851,7 @@ export default function DateTimeFilter({
     lockSheetTransition();
     /* 되돌릴 대상이 없어지므로 스냅샷을 비운다 — 이후 닫기에서 복원되지 않도록 */
     dateDraftSnapshotRef.current = null;
-    closingDateRef.current = { start: dateStart, end: dateEnd };
+    closingDateRef.current = { start: dateStart, end: dateEnd, presetKey: chosenDatePresetRef.current };
     cancelDatePreset();
     resetWheels();
     setDateModalVisible(false);
@@ -747,156 +869,31 @@ export default function DateTimeFilter({
     emitChange({ dateStart, dateEnd, timeStart, timeEnd });
   };
 
-  // 날짜, 시간 초기화 버튼
-  // const resetProcess = () => {
-
-  // };
-
   /* 2026.04.15 렌더링 반복 시 콘솔 스팸으로 실제 에러 분석이 어려워져 ICON_DATE 디버그 로그를 제거 by June */
 
   return (
     <View>
       {/* 하단 고정 필터 패널 */}
       <View style={styles.filterPanel}>
-        {/* Date row */}
-        <View style={styles.filterRow}>
-          <TouchableOpacity
-            style={styles.filterIcon}
-            activeOpacity={0.8}
-            onPress={openDateSheet}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <ICON_DATE width={50} height={50} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={openDateSheet}
-            activeOpacity={0.8}
-            style={styles.filterCard}
-          >
-            <Text style={styles.filterValue} numberOfLines={1}>
-              {dateLabel}
-            </Text>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={t("reset")}
-              hitSlop={{ top: 10, bottom: 10 }}
-              onPress={() => {
-                /* 2026.10.19 칩의 초기화 버튼은 시트 밖이라 Search가 없으므로 즉시 적용 —
-                   emitChange에 새 값을 직접 넘긴다(이전엔 state 갱신 전 값이 올라갔다) by Claude */
-                /* 2026.11.08 앱 시작 시점의 오늘을 쓰면 자정을 넘긴 뒤 초기화 시 어제까지로 설정됐음 — 누른 시점 기준으로 계산 by yen */
-                const resetEnd = new Date();
-                const resetStart = new Date(
-                  resetEnd.getFullYear(),
-                  resetEnd.getMonth(),
-                  resetEnd.getDate() - 30,
-                );
-                setDateStart(resetStart);
-                setDateEnd(resetEnd);
-                emitChange({
-                  dateStart: resetStart,
-                  dateEnd: resetEnd,
-                  timeStart,
-                  timeEnd,
-                });
-              }}
-            >
-              <FilterReset label={t("reset")} />
-            </TouchableOpacity>
-          </TouchableOpacity>
-        </View>
-
-        {/* Time row */}
-        <View style={styles.filterRow}>
-          <TouchableOpacity
-            style={styles.filterIcon}
-            activeOpacity={0.8}
-            onPress={openTimeSheet}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <ICON_TIME width={50} height={50} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={openTimeSheet}
-            activeOpacity={0.8}
-            style={styles.filterCard}
-          >
-            <Text style={styles.filterValue} numberOfLines={1}>
-              {timeLabel}
-            </Text>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={t("reset")}
-              hitSlop={{ top: 10, bottom: 10 }}
-              onPress={() => {
-                /* 2026.10.19 칩의 초기화 버튼은 즉시 적용 — 위 날짜 초기화와 동일 정책 by Claude */
-                setTimeStart(0);
-                setTimeEnd(1439);
-                emitChange({
-                  dateStart,
-                  dateEnd,
-                  timeStart: 0,
-                  timeEnd: 1439,
-                });
-              }}
-            >
-              <FilterReset label={t("reset")} />
-            </TouchableOpacity>
-          </TouchableOpacity>
-        </View>
-        {/* 하단 고정 필터 패널 END */}
-
-        {/* Location row */}
-        {/* 2026.11.04 Screenshots 선택 중에는 회색 처리하고 탭을 막음(선택값은 유지) by yen */}
-        <View
-          style={styles.filterRow}
-          pointerEvents={locationDisabled ? "none" : "auto"}
-          accessibilityState={{ disabled: locationDisabled }}
-        >
-          {/* 2026.03.03 아이콘 버튼 클릭 시에도 바텀시트 표출되도록 수정 June */}
-          <TouchableOpacity
-            style={styles.filterIcon}
-            activeOpacity={0.8}
-            onPress={openLocationSheet}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <ICON_LOCATION width={50} height={50} />
-            {/* 2026.11.04 반투명 opacity 대신 회색 레이어로 아이콘 전체를 덮어 비활성 표시 by yen */}
-            {locationDisabled ? (
-              <View style={[styles.disabledOverlay, styles.disabledIconOverlay]} />
-            ) : null}
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={openLocationSheet}
-            activeOpacity={0.8}
-            /* 2026.11.04 비활성 시 그림자 제거 — Android에서 그림자 있는 뷰가 회색 박스 테두리로 보이던 문제 by yen */
-            style={[styles.filterCard, locationDisabled && styles.filterCardNoShadow]}
-          >
-            <View style={styles.filterValueArea}>
-              <Text style={styles.filterValue} numberOfLines={1}>
-                {/* 2026.04.22 선택 위치가 없을 때 현재 언어의 기본 라벨을 표시하도록 fallback을 적용 by June */}
-                {/* 2026-05-12: 'Anywhere' 표기를 폐기하고 'All Locations' 하나로 통일 by yen */}
-                {locationLabel || t("allLocations")}
-              </Text>
-              {/* 2026-02-21 location reset function trigger added by yen*/}
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel={t("reset")}
-                hitSlop={{ top: 10, bottom: 10 }}
-                onPress={() => {
-                  locationRef.current?.handleReset();
-                }}
-              >
-                <View style={styles.filterIcon}>
-                  <FilterReset label={t("reset")} />
-                </View>
-              </TouchableOpacity>
-            </View>
-            {/* 2026.11.04 입력 박스(라벨/Reset 포함) 전체를 회색 레이어로 덮어 비활성 표시 by yen */}
-            {locationDisabled ? (
-              <View style={[styles.disabledOverlay, styles.disabledCardOverlay]} />
-            ) : null}
-          </TouchableOpacity>
-        </View>
+        <FilterRow
+          icon={<ICON_DATE width={50} height={50} />}
+          label={t("selectDate")}
+          value={dateLabel}
+          onPress={openDateSheet}
+        />
+        <FilterRow
+          icon={<ICON_TIME width={50} height={50} />}
+          label={t("selectTime")}
+          value={timeLabel}
+          onPress={openTimeSheet}
+        />
+        <FilterRow
+          icon={<ICON_LOCATION width={50} height={50} />}
+          label={t("selectLocation")}
+          value={locationLabel || t("allLocations")}
+          onPress={openLocationSheet}
+          disabled={locationDisabled}
+        />
       </View>
 
       <FilterSheet
@@ -904,6 +901,18 @@ export default function DateTimeFilter({
         title={t("selectDate")}
         closeLabel={t("filterClose")}
         onClose={closeDateSheet}
+        footer={
+          <>
+            {isDateRangeInvalid && (
+              <Text style={styles.searchHintTxt}>{t("invalidDateRange")}</Text>
+            )}
+            <FilterButton
+              label={t(searching ? "searching" : "search")}
+              disabled={isDateSearchDisabled}
+              onPress={runDateSearch}
+            />
+          </>
+        }
       >
         <DateFilterWheels
           boundary="start"
@@ -931,19 +940,22 @@ export default function DateTimeFilter({
         />
         {[0, 2, 4].map(index => (
           <View key={index} style={styles.sheetRow}>
-            {DATE_PRESETS.slice(index, index + 2).map(preset => (
-              <FilterButton paired key={preset.key} label={t(preset.key)}
-                onPress={() => void applyDatePreset(preset.key)} />
+            {RELATIVE_DATE_PRESETS.slice(index, index + 2).map(preset => (
+              <FilterButton
+                paired
+                key={preset.key}
+                label={t(preset.key)}
+                selected={selectedDatePreset === preset.key}
+                onPress={() => void applyDatePreset(preset.key)}
+              />
             ))}
           </View>
         ))}
-        <FilterButton label={t("all_times")} onPress={() => void applyDatePreset("all_times")} />
-        {isDateRangeInvalid && (
-          <Text style={styles.searchHintTxt}>{t("invalidDateRange")}</Text>
-        )}
-        <FilterButton label={t(searching ? "searching" : "search")}
-          disabled={isDateSearchDisabled} onPress={runDateSearch} />
-        {timeZoneLabel && <Text style={styles.timeZone}>{timeZoneLabel}</Text>}
+        <FilterButton
+          label={t("all_times")}
+          selected={selectedDatePreset === "all_times"}
+          onPress={() => void applyDatePreset("all_times")}
+        />
       </FilterSheet>
 
       <FilterSheet
@@ -951,43 +963,56 @@ export default function DateTimeFilter({
         title={t("selectTime")}
         closeLabel={t("filterClose")}
         onClose={closeTimeSheet}
+        footer={
+          <FilterButton
+            label={t(searching ? "searching" : "search")}
+            disabled={isSearchDisabled}
+            onPress={runTimeSearch}
+          />
+        }
       >
         <View style={styles.sheetRow}>
-          <TimeFilterWheels boundary="start" value={sheetTime?.start ?? timeStart} onChange={onChangeTimeStartSafe}
+          <TimeFilterWheels boundary="start" value={visibleTimeStart} onChange={onChangeTimeStartSafe}
             onWheelScrolling={onWheelScrolling} resetKey={wheelResetKey} />
-          <TimeFilterWheels boundary="end" value={sheetTime?.end ?? timeEnd} onChange={onChangeTimeEndSafe}
+          <TimeFilterWheels boundary="end" value={visibleTimeEnd} onChange={onChangeTimeEndSafe}
             onWheelScrolling={onWheelScrolling} resetKey={wheelResetKey} />
         </View>
         {[0, 2].map(index => (
           <View key={index} style={styles.sheetRow}>
             {PRESETS.slice(index, index + 2).map(preset => (
-              <FilterButton paired key={preset.label} label={preset.label} onPress={() => {
-                amplitude.track("tap_time_favorite", {
-                  screen_name: "home",
-                  preset_label: preset.label,
-                  time_start_min: preset.s,
-                  time_end_min: preset.e,
-                });
-                applyTimePreset(preset.s, preset.e);
-              }} />
+              <FilterButton
+                paired
+                key={preset.label}
+                label={preset.label}
+                selected={selectedTimePreset === preset}
+                onPress={() => {
+                  amplitude.track("tap_time_favorite", {
+                    screen_name: "home",
+                    preset_label: preset.label,
+                    time_start_min: preset.s,
+                    time_end_min: preset.e,
+                  });
+                  applyTimePreset(preset.s, preset.e);
+                }}
+              />
             ))}
           </View>
         ))}
-        <FilterButton label={t("all_day")} onPress={() => {
-          amplitude.track("tap_time_favorite", {
-            screen_name: "home",
-            preset_label: "all_day",
-            time_start_min: 0,
-            time_end_min: 1439,
-          });
-          applyTimePreset(0, 1439);
-        }} />
-        <FilterButton label={t(searching ? "searching" : "search")}
-          disabled={isSearchDisabled} onPress={runTimeSearch} />
-        {timeZoneLabel && <Text style={styles.timeZone}>{timeZoneLabel}</Text>}
+        <FilterButton
+          label={t("all_day")}
+          selected={selectedTimePreset === ALL_TIME_PRESET}
+          onPress={() => {
+            amplitude.track("tap_time_favorite", {
+              screen_name: "home",
+              preset_label: "all_day",
+              time_start_min: ALL_TIME_PRESET.s,
+              time_end_min: ALL_TIME_PRESET.e,
+            });
+            applyTimePreset(ALL_TIME_PRESET.s, ALL_TIME_PRESET.e);
+          }}
+        />
       </FilterSheet>
       <LocationSelector
-        ref={locationRef}
         visible={locationModalVisible}
         onClose={() => closeLocationSheet("selector")}
         onSelectionChange={({ countries, cities, locationLabel }) => {
@@ -1011,29 +1036,27 @@ const styles = StyleSheet.create({
   filterCard: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
     backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "#E2E8F2",
     paddingHorizontal: 14,
-    //paddingVertical: 10,
     height: 50,
     borderRadius: 12,
-    // 그림자
-    elevation: 3,
+    elevation: 1,
     shadowColor: "#000",
-    shadowOpacity: 0.12,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 4,
-    flex: 1, // ← 레이블 옆에서 가능한 공간을 전부 차지함
-    marginLeft: 12,
+    shadowOpacity: 0.06,
+    shadowOffset: { width: 0, height: 1 },
+    shadowRadius: 3,
+    flex: 1,
   },
-  filterIcon: {
-    alignItems: "center",
-    justifyContent: "center",
+  filterCardPressed: {
+    backgroundColor: "#F0F4FF",
   },
   filterValue: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: "#000",
     flex: 1,
+    textAlign: "center",
   },
   filterPanel: {
     //borderTopWidth: 1,
@@ -1046,36 +1069,18 @@ const styles = StyleSheet.create({
   filterRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: 12,
     marginBottom: 12,
   },
-  /* 2026.11.04 Location 행 비활성 표시 — 아이콘/입력 박스 위에 회색 레이어를 덮음 by yen */
-  disabledOverlay: {
+  disabledCardOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "rgba(229, 231, 235, 0.85)",
-  },
-  disabledIconOverlay: {
-    borderRadius: 13,
-  },
-  disabledCardOverlay: {
     borderRadius: 12,
   },
   filterCardNoShadow: {
     elevation: 0,
     shadowOpacity: 0,
   },
-  filterValueArea: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-
-  resetBadge: {
-    flexDirection: "row", alignItems: "center", gap: 4, minHeight: 28,
-    paddingHorizontal: 6, paddingVertical: 4, borderRadius: 6, marginLeft: 4, maxWidth: 130,
-  },
-  resetBadgeText: { flexShrink: 1, color: "#FFF", fontSize: 11, fontWeight: "700" },
   modalBackdrop: {
     flex: 1,
     justifyContent: "flex-end",
@@ -1093,16 +1098,30 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   sheetScroll: { flexGrow: 0, flexShrink: 1 },
-  sheetContent: { paddingHorizontal: 14, paddingTop: 8, gap: 10 },
-  sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  sheetTitle: { flex: 1, fontWeight: "700", fontSize: 20, color: "#273247" },
+  sheetContent: { paddingHorizontal: 14, paddingTop: 8, gap: FILTER_SHEET_GAP },
+  sheetFooter: { flexShrink: 0, paddingTop: FILTER_SHEET_GAP, gap: FILTER_SHEET_GAP },
+  sheetHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    // Cancel the content gap after the header while keeping the close hit area.
+    marginBottom: -FILTER_SHEET_GAP,
+  },
+  sheetTitle: { flex: 1, fontWeight: "700", fontSize: 20, color: "#273247", top: 3 },
   sheetClose: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   sheetRow: { flexDirection: "row", gap: 10 },
   presetBtn: { minWidth: 0, borderRadius: 15 },
   pairedBtn: { flex: 1 },
-  presetPressed: { opacity: 0.8 },
   presetTxt: { textAlign: "center", fontSize: 15, fontWeight: "600", color: "#FFF" },
-  rangeBtnGradient: {
+  presetSelected: { backgroundColor: "#064AD9" },
+  presetSelectedPressed: { backgroundColor: "#0439A8" },
+  presetIdle: { backgroundColor: "#F2F4F8" },
+  presetIdlePressed: { backgroundColor: "#E7EEFF" },
+  presetIdleText: { color: "#344054" },
+  searchDisabled: { backgroundColor: "#E7ECF5" },
+  searchDisabledText: { color: "#475569" },
+  filterButtonBody: {
     flexGrow: 1,
     minHeight: 48,
     paddingVertical: 10,
@@ -1111,7 +1130,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  timeZone: { marginTop: 3, color: "#778399", fontSize: 11 },
   searchHintTxt: {
     marginTop: 8,
     textAlign: "center",

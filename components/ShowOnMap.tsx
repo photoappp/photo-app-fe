@@ -24,6 +24,8 @@ import * as MediaLibrary from "expo-media-library";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 /* 2026.11.27 사진 공유는 공용 함수(캐시 복사 후 공유)로 처리 by yen */
 import { sharePhoto } from "@/lib/share/sharePhoto";
+import { lookupCountryCode } from "@/lib/geo/countryLookup";
+import type { Photo } from "@/types/Photo";
 
 /* 2026.10.25 키가 비어 있으면 지도 전체가 'API KEY REQUIRED' 타일로 덮이는데 원인이 보이지 않아
    한참 헤매게 된다. 번들에 키가 들어갔는지 즉시 확인할 수 있도록 1회 경고 by Claude */
@@ -34,19 +36,6 @@ if (!CARTO_API_KEY) {
   );
 }
 
-type Photo = {
-  uri: string;
-  assetId?: string;
-  takenAt?: number | null; // 있으면 쓰고, 아니면 빼도 됨
-
-  //localUri: string;
-  city?: string;
-  country?: string;
-  location?: {
-    latitude: string | number;
-    longitude: string | number;
-  } | null; // 데이터 없는 경우를 위해 null 추가
-};
 type Props = {
   //images: Image[];
   images: Photo[];
@@ -80,6 +69,8 @@ const MAP_MARKER_DETAIL_ZOOM = 15.0;
 const MAP_MARKER_THUMBNAIL_LOW_BUDGET = 8;
 const MAP_MARKER_THUMBNAIL_MID_BUDGET = 12;
 const MAP_MARKER_THUMBNAIL_HIGH_BUDGET = 16;
+// Keep each WebView script evaluation bounded even when photos span the globe.
+const COUNTRY_OUTLINE_CHUNK_SIZE = 100_000;
 
 type ViewportBounds = {
   north: number;
@@ -514,7 +505,7 @@ export default function MapView({
       .map((img) => {
         const lat = img.location ? Number(img.location.latitude) : "";
         const lng = img.location ? Number(img.location.longitude) : "";
-        return `${img.uri}|${lat}|${lng}`;
+        return `${img.uri}|${lat}|${lng}|${img.countryCode ?? ""}`;
       })
       .join("||");
   }, [images]);
@@ -610,6 +601,7 @@ export default function MapView({
               longitude,
               city: img.city,
               country: img.country,
+              countryCode: img.countryCode || lookupCountryCode(latitude, longitude),
               takenAt: img.takenAt ?? null,
             };
           })
@@ -756,6 +748,36 @@ export default function MapView({
     }
   }, [coordSignature, coordinatesReady, displayMarkers, visible, webViewLoaded]);
 
+  const highlightedCountryCodes = useMemo(() => {
+    const codes = new Set<string>();
+    for (const { countryCode } of coordinates) {
+      if (countryCode && countryCode !== "XX") codes.add(countryCode);
+    }
+    return [...codes].sort().join(",");
+  }, [coordinates]);
+
+  useEffect(() => {
+    const webView = webViewRef.current;
+    if (!visible || !coordinatesReady || !webViewLoaded || !webView) return;
+
+    let countries: string[][][] = [];
+    if (highlightedCountryCodes) {
+      const outlines = require("@/lib/geo/countries/map-outlines.json") as Record<string, string[][] | undefined>;
+      countries = highlightedCountryCodes.split(",")
+        .map((code) => outlines[code])
+        .filter((outline) => outline !== undefined);
+    }
+    const payload = JSON.stringify(countries);
+    for (let offset = 0; offset < payload.length; offset += COUNTRY_OUTLINE_CHUNK_SIZE) {
+      const end = offset + COUNTRY_OUTLINE_CHUNK_SIZE;
+      const chunk = JSON.stringify(payload.slice(offset, end));
+      webView.injectJavaScript(`
+        window.setPhotoCountryOutlines?.(${chunk}, ${offset === 0}, ${end >= payload.length});
+        true;
+      `);
+    }
+  }, [coordinatesReady, highlightedCountryCodes, visible, webViewLoaded]);
+
   const html = `
       <!DOCTYPE html>
       <html>
@@ -884,6 +906,56 @@ export default function MapView({
           const map = L.map('map').setView([0,0], 2);
           let markerLayer = L.layerGroup().addTo(map);
           let hasInitialFit = false;
+          const countryPane = map.createPane('photoCountries');
+          countryPane.style.zIndex = 350;
+          countryPane.style.pointerEvents = 'none';
+          const countryRenderer = L.canvas({ pane: 'photoCountries' });
+          const countryLayer = L.layerGroup().addTo(map);
+          let countryOutlineChunks = [];
+
+          function decodeOutline(encoded) {
+            const points = [];
+            let index = 0;
+            let latitude = 0;
+            let longitude = 0;
+            function readDelta() {
+              let value = 0;
+              let shift = 0;
+              let byte;
+              do {
+                byte = encoded.charCodeAt(index++) - 63;
+                value |= (byte & 31) << shift;
+                shift += 5;
+              } while (byte >= 32);
+              return value & 1 ? ~(value >> 1) : value >> 1;
+            }
+            while (index < encoded.length) {
+              latitude += readDelta();
+              longitude += readDelta();
+              points.push([latitude / 10000, longitude / 10000]);
+            }
+            return points;
+          }
+
+          window.setPhotoCountryOutlines = (chunk, first, last) => {
+            if (first) countryOutlineChunks = [];
+            countryOutlineChunks.push(chunk);
+            if (!last) return;
+            const countries = JSON.parse(countryOutlineChunks.join(''));
+            countryOutlineChunks = [];
+            countryLayer.clearLayers();
+            for (const polygons of countries) {
+              L.polygon(polygons.map((rings) => rings.map(decodeOutline)), {
+                renderer: countryRenderer,
+                pane: 'photoCountries',
+                interactive: false,
+                color: '#064AD9',
+                weight: 1,
+                opacity: 0.55,
+                fillOpacity: 0.19,
+              }).addTo(countryLayer);
+            }
+          };
 
           // 2026-03-18 CartoDB Voyager tiles (more colorful, works on both iOS and Android)
           /* 2026.10.25 CARTO가 2025년부터 키를 요구한다. 키 없이 요청하면 'API KEY REQUIRED'가
@@ -1162,11 +1234,14 @@ export default function MapView({
 
   return (
     <View>
-      <TouchableOpacity onPress={() => void openMap()} activeOpacity={0.8}>
-          {/* Map button 변경 2026.03.18 by June */}
-          <View style={styles.mapButtonBg}>
-            <IconMapPin width={18} height={18} />
-          </View>
+      <TouchableOpacity
+        style={styles.mapButtonBg}
+        onPress={() => void openMap()}
+        activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel={t("map")}
+      >
+        <IconMapPin width={18} height={18} />
       </TouchableOpacity>
       <Modal visible={visible} animationType="slide">
         <View style={styles.container}>
@@ -1299,9 +1374,9 @@ const styles = StyleSheet.create({
   },
   /* Map button 변경에 따른 CSS 추가 2026.03.18 by June */
   mapButtonBg: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 16,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: "#FFFFFF",
     alignItems: 'center',
     justifyContent: 'center',

@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native"
 import { Text } from "@/components/FixedText";
 
 const ROW_HEIGHT = Platform.OS === "android" ? 48 : 44;
+const SECONDARY_TEXT_COLOR = "#626F84";
 
 type Props = {
   label: string;
@@ -123,7 +124,7 @@ export default function FilterWheel({
 
 const styles = StyleSheet.create({
   column: { flex: 1, minWidth: 0 },
-  caption: { color: "#778296", fontSize: 12, marginBottom: 4, textAlign: "center" },
+  caption: { color: SECONDARY_TEXT_COLOR, fontSize: 12, marginBottom: 4, textAlign: "center" },
   track: { height: ROW_HEIGHT * 3, overflow: "hidden", borderRadius: 12, backgroundColor: "#F8FAFC" },
   selection: {
     position: "absolute", top: ROW_HEIGHT, left: 0, right: 0,
@@ -131,6 +132,6 @@ const styles = StyleSheet.create({
   },
   rows: { paddingVertical: ROW_HEIGHT },
   item: { height: ROW_HEIGHT, justifyContent: "center" },
-  value: { textAlign: "center", fontSize: 22, color: "#929CAF", fontVariant: ["tabular-nums"] },
+  value: { fontSize: 21, textAlign: "center", color: SECONDARY_TEXT_COLOR, fontVariant: ["tabular-nums"] },
   selectedValue: { color: "#23304B", fontWeight: "700" },
 });

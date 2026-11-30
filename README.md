@@ -20,16 +20,23 @@ PicQly is an Expo SDK 54 and React Native app for searching the device photo lib
 
 - Android package ID is `com.photoapp.fe`. The iOS bundle ID is `com.sunnyinnolab.phoview`.
 - Country and city filter options come from indexed places or available photos. The bundled Natural Earth data and its provenance are recorded under `lib/geo/`. Map tiles use CARTO.
+- The photo map shades countries that contain a geotagged photo in the current map results. The shading uses bundled, simplified Natural Earth boundaries and stays below the photo markers. To regenerate `lib/geo/countries/map-outlines.json`, use Shapely 2.1.2 and run `python scripts/prepare-country-map-outlines.py <geojson>` with the source pinned in `lib/geo/countries/manifest.json`.
 - The app resolves its language before displaying the main screen. A valid saved choice takes precedence. With no saved choice, the app uses the device language or English for unsupported locales. Chinese detection checks the script subtag (`Hans` or `Hant`) before the region. An invalid or unreadable saved choice opens a recovery screen. **Continue with device language** applies to the current session and preserves the stored value.
-- The bundled catalog in [`constants/Translations.ts`](constants/Translations.ts) contains 150 keys across English, Korean, Japanese, French, Spanish, Simplified Chinese, and Traditional Chinese. The [PicQly Data translation sheet](https://docs.google.com/spreadsheets/d/18jwCJssy7EI0TFb8hn6jKU2ywxJqrQTXZ19z1BSzMeo/edit#gid=0) mirrors those keys in the `Translations` tab. Update the catalog and sheet together. The app reads the bundled catalog at runtime.
-- The date sheet has stacked start and end month, day, and year wheels. The time sheet has side-by-side start and end hour and minute wheels in 24-hour format. Presets update the draft, **Search** applies it, and closing the sheet discards it. Both sheets show the device time zone when available. The past-month preset covers the last 30 days, and times must form a range within one day. The separate location selector uses indexed countries and cities. Home filter reset buttons and search status messages use the active app language.
+- The bundled catalog in [`constants/Translations.ts`](constants/Translations.ts) is the runtime source for English, Korean, Japanese, French, Spanish, Simplified Chinese, and Traditional Chinese. Keep the `Translations` tab in the [PicQly Data translation sheet](https://docs.google.com/spreadsheets/d/18jwCJssy7EI0TFb8hn6jKU2ywxJqrQTXZ19z1BSzMeo/edit#gid=0) in sync with the catalog.
+
+## Home and filters
+
+- The home screen places the PicQly wordmark beside circular Play, Map, and Settings buttons. Play uses the accent gradient while the slideshow is active. The photo card shows the matching count on one localized line. Photo details use a localized label when location is unavailable.
+- **Photos**, **Screenshots**, and **Others** can be selected together, with at least one category selected. Each enabled date, time, or location row is one button with a pressed highlight and a centered value.
+- The date sheet has stacked start and end month, day, and year wheels. The time sheet has side-by-side start and end hour and minute wheels in 24-hour format. Presets update the draft, **Search** applies it, and closing the sheet discards it. The past-month preset covers the last 30 days, and times must form a range within one day. The separate location selector uses indexed countries and cities. Tap anywhere on an enabled home filter row to open its selector. The selectors provide **All dates**, **All time**, and **All Locations** to clear the corresponding restriction.
+- The date and time sheets share the same header spacing and 21-point wheel values. Wheel captions and neighboring values use a darker gray for contrast. Each sheet highlights at most one preset, including **All dates** or **All time**. With no matching range, every preset is unselected. **Search** stays visible below the scrollable controls, with padding beneath it. It uses a blue-to-purple gradient when enabled and a solid gray background with dark text when disabled.
 
 ## Advertising and Android QA
 
 Location, map, and extended photo search share a two-hour grant issued when the ads SDK confirms that the user earned the reward. UMP checks consent at startup. When Google requires a privacy-options entry, it is shown in Settings.
 
 - The `development` and `preview` profiles use Google test ad units.
-- The `android-qa-apk` profile is for signed Android APKs with official test units and a separate, 60-second earned grant. It keeps the standard popup copy and uses normal UMP behavior. Building it requires access to the configured EAS project and its existing Android signing credentials. Check actual ad playback and reward expiry on the device.
+- The `android-qa-apk` profile builds a signed APK with official test ad units, normal UMP behavior, and a separate 60-second earned grant. It keeps the standard popup copy and declares Wi-Fi hardware optional for that APK. Run `eas build --platform android --profile android-qa-apk` with access to the configured EAS project and its existing signing credentials. Check actual ad playback and reward expiry on the device.
 - The `production` and `store` profiles require live ads. Replace the sample AdMob app IDs in `app.json` and match the iOS ID in `ios/PicQly/Info.plist`. For Android, set `EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID` and `EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID`. For iOS, set `EXPO_PUBLIC_ADMOB_IOS_BANNER_ID` and `EXPO_PUBLIC_ADMOB_IOS_REWARDED_ID`. The build preflight rejects missing or sample live values.
 
 The rewarded controller checks consent, foreground state, and connectivity before requesting an ad. **Watch Ad** closes the popup and dispatches a single show request on the next frame after the overlay is removed. The controller prepares the next ad on `OPENED` when eligible and promotes that slot on `CLOSED` with its request state and retry deadline intact. The popup displays localized preparation and load failure messages. After the third failed load, manual retry starts a new load cycle. Watching the reloaded ad requires a new **Watch Ad** tap.
@@ -45,8 +52,8 @@ The wrapper does not expose a native disposal API for individual rewarded instan
 ## Checks
 
 - `npm run lint` runs Expo ESLint.
-- `npm test` covers advertising profiles, reward duration and storage, live-ad preflight rejection, and mocked rewarded lifecycle events. The lifecycle cases cover privacy recovery, stale and duplicate callbacks, exhausted loads, and closing before an earned event.
-- Before handoff, verify native ad playback and UMP, language startup and manual recovery, and the date, time, and location sheets on devices. Check transitions through the popup and back to the app.
+- `npm test` runs the Node test suite for advertising profiles, reward duration and storage keys, live-ad preflight rejection, and mocked rewarded-ad lifecycle events. Lifecycle cases cover privacy recovery, exhausted loads, and late or duplicate earned callbacks.
+- Device checks cover native ad playback and UMP, language startup and manual recovery, and the date, time, and location sheets. Check that opening and closing the sheets keeps the main screen stable. In the map, check that country shading follows the filtered results and that photo markers remain tappable.
 
 ## Project layout
 

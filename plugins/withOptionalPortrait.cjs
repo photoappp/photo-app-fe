@@ -3,12 +3,19 @@ const { withAndroidManifest } = require('expo/config-plugins');
 module.exports = function withOptionalPortrait(config) {
   return withAndroidManifest(config, mod => {
     const { manifest } = mod.modResults;
-    const name = 'android.hardware.screen.portrait';
+    const optionalFeatures = ['android.hardware.screen.portrait'];
+    if (process.env.EXPO_PUBLIC_PICQLY_QA_APK === 'true' &&
+        process.env.EXPO_PUBLIC_USE_TEST_ADS === 'true') {
+      // expo-network's ACCESS_WIFI_STATE permission implies Wi-Fi hardware.
+      optionalFeatures.push('android.hardware.wifi');
+    }
     const features = manifest['uses-feature'] ?? [];
-    const current = features.find(feature => feature.$['android:name'] === name);
     manifest['uses-feature'] = [
-      ...features.filter(feature => feature.$['android:name'] !== name),
-      { ...current, $: { ...current?.$, 'android:name': name, 'android:required': 'false' } },
+      ...features.filter(feature => !optionalFeatures.includes(feature.$['android:name'])),
+      ...optionalFeatures.map(name => {
+        const current = features.find(feature => feature.$['android:name'] === name);
+        return { ...current, $: { ...current?.$, 'android:name': name, 'android:required': 'false' } };
+      }),
     ];
     return mod;
   });

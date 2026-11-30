@@ -82,7 +82,7 @@ export default function PhotoDetailViewer({
                   {primaryButtonMode === "pause" ? (
                     <Text style={styles.pauseTxt}>Ⅱ</Text>
                   ) : (
-                    <IconPlay width={18} height={18} />
+                    <IconPlay width={18} height={18} color="#FFF" />
                   )}
                 </LinearGradient>
               </TouchableOpacity>
