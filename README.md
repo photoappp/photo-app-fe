@@ -14,7 +14,9 @@ PicQly is an Expo SDK 54 and React Native app for searching the device photo lib
    npm run ios
    ```
 
-   For an already installed development build, use `npm start -- --dev-client`. The native photo-sync module and Google Mobile Ads require a native development build. The iOS project is checked in under `ios/`. Expo generates the Android project from `app.json` and `plugins/`, with the app-owned native photo-sync code under `modules/photo-sync/`. Rebuild the development client after native dependencies or config plugins change. Use `npm run web` for a browser preview and a device for photo permissions, native sync, and ads.
+   For an already installed development build, use `npm start -- --dev-client`. The native photo-sync module and Google Mobile Ads require a native development build. The iOS project is checked in under `ios/`. Expo generates the Android project from `app.json` and `plugins/`, with the app-owned native photo-sync code under `modules/photo-sync/`. Rebuild the development client after native dependencies or config plugins change.
+
+   The `npm run web` script starts Expo's browser server. The current app bundle fails on web because `react-native-image-viewing` only supplies Android and iOS implementations for `ImageItem`. Run the app on a device or emulator for functional previews and use a device to verify photo permissions, native sync, and ads.
 
 ## Configuration
 
@@ -26,11 +28,13 @@ PicQly is an Expo SDK 54 and React Native app for searching the device photo lib
 
 ## Home and filters
 
-- The home screen places the PicQly wordmark beside circular Play, Map, and Settings buttons. Play uses the accent gradient while the slideshow is active. The photo grid loads 30 photos per page and shows the confirmed total for the active filters on one localized line. While the total is unknown, that line shows **Counting photos…** only during a count query that takes at least 500 ms. Photo details use a localized label when location is unavailable.
+- The home screen places the PicQly wordmark beside circular Play, Map, and Settings buttons. Play uses the accent gradient while the slideshow is active. The photo grid shows five photos per row, newest first. Swiping toward the bottom loads the next page of up to 30 photos into the same scrolling list. Photo details use a localized label when location is unavailable.
+- The footer scrolls with the photos. While another page loads, it shows a spinner and **Loading more photos...** above the confirmed total, when available. The total represents all matches for the active filters. While the total is unknown, **Counting photos…** is shown during a count query that takes at least 500 ms.
+- If photo access is denied, the home grid shows the localized permission notice and **Open Settings** below **No photos found**. In English, the notice spans two lines and emphasizes **photo access**. The visible settings button is 43.2 layout units high for a single-line label, with a minimum touch height of 48. The app checks access again on return to the foreground and reloads the grid when access is granted. The first system permission prompt is handled by Android or iOS.
 - **Photos**, **Screenshots**, and **Others** support multiple selections. At least one category stays selected, and selected categories have a rounded highlight. Each enabled date, time, or location row opens its selector. The rows show centered values, and each selector provides an option to clear its filter.
 - The date sheet stacks the start and end date wheels. Presets update the draft, **Search** applies it, and closing the sheet discards it. **Search** swaps the dates if the start is after the end. **Past Month** covers the last 30 days. **All Date** starts at the oldest available photo date.
 - The time sheet uses side-by-side 24-hour wheels and the same draft and **Search** behavior. An end time earlier than the start time extends the end date by one day on the first overnight search. The list, total count, and map use the same overnight window for each selected start date. For example, **20:00–02:00** includes the evening of each selected day and the following morning through 02:00. Returning to a same-day range, including **All Time**, removes the extra day.
-- The location selector lists indexed countries and cities in separate columns, with 15-point text for the title, column headings, and list items. **All Locations** clears the location restriction.
+- The location selector lists indexed countries and cities in separate columns, with 15-point text for the title, column headings, and list items. Selected or pressed list items use the same light-blue highlight as the date and time wheels. **All Locations** selects all countries and cities in the draft and uses the same selected and unselected colors as **All Date**. **Search** applies the selection.
 - The date and time sheets share the same header spacing, 21-point wheel values, and 15-point preset labels. Each sheet highlights at most one preset in blue, including **All Date** or **All Time**. Presets use a neutral background when unselected. **Search** stays visible below the scrollable controls with padding beneath it. The blue-to-purple gradient darkens while pressed, and the disabled state uses a solid gray background with dark text. While **All Date** resolves the oldest photo date, **Search** keeps its current appearance and waits before accepting a tap.
 
 ## Advertising and Android QA
@@ -57,6 +61,7 @@ The wrapper does not expose a native disposal API for individual rewarded instan
 - `npm test` runs the Node test suite for advertising profiles, reward duration and storage keys, live-ad preflight rejection, and mocked rewarded-ad lifecycle events. Lifecycle cases cover privacy recovery, exhausted loads, and late or duplicate earned callbacks.
 - Device checks cover native ad playback and UMP, language startup and manual recovery, and the date, time, and location sheets. Check that opening and closing the sheets keeps the main screen stable. In the map, check that country shading follows the filtered results and that photo markers remain tappable.
 - For overnight filtering, use photos before and after midnight to check both ends of the range. Confirm that repeating **Search** keeps the same end date and that the list, total, and map agree.
+- Use a filter that matches more than 30 photos and swipe through successive pages to check that scrolling continues with the current filter. Deny photo access, check the inline notice and **Open Settings** button, then grant access in Settings and verify that the grid reloads.
 
 ## Project layout
 

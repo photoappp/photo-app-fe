@@ -21,7 +21,6 @@ import {
   Animated,
   AppState,
   AppStateStatus,
-  Button,
   Dimensions,
   Easing,
   FlatList,
@@ -426,6 +425,7 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
 
 /* 2026.10.12 고정 크기 그리드이므로 getItemLayout으로 측정 비용을 제거 by Claude */
 const GRID_ROW_HEIGHT = imageWidth + imageMargin * 2;
+const GRID_END_THRESHOLD = 0.4;
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -448,7 +448,6 @@ export default function HomeScreen() {
 
 
   const [error] = useState<string | null>(null);
-  const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [isScanning] = useState(false);
   const [matchingPhotoCount, setMatchingPhotoCount] = useState<MatchingPhotoCount | null>(null);
   const matchingPhotoCountRef = useRef<MatchingPhotoCount | null>(null);
@@ -501,6 +500,7 @@ export default function HomeScreen() {
   const [backgroundLoading, setBackgroundLoading] = useState(false);
   const [emptyMessage, setEmptyMessage] = useState<TranslationKey | null>(null);
   const [didInitialLoad, setDidInitialLoad] = useState(false);
+  const [hasPhotoAccess, setHasPhotoAccess] = useState<boolean | null>(null);
   const requestInFlightRef = useRef(false);
   const initialLoadStartedRef = useRef(false);
   /* 2026.05.28 사진 로딩/필터 변경 요청이 서로 덮어쓰지 않도록 최신 요청 ID와 pending reload를 추적 by June */
@@ -509,7 +509,7 @@ export default function HomeScreen() {
   const [pendingReloadVisible, setPendingReloadVisible] = useState(false);
   const [visibleLocationPreparing, setVisibleLocationPreparing] = useState(false);
   const visibleLocationPreparationPromiseRef = useRef<Promise<void> | null>(null);
-  const lastAutoAppendContentLengthRef = useRef(-1);
+  const lastAutoAppendPageRef = useRef<string | null>(null);
   const photoGridListRef = useRef<FlatList<Photo> | null>(null);
   const photoGridScrollOffsetRef = useRef(0);
   /* 2026.04.22 날짜/시간 DB 경로에서도 스크롤 append를 지원하기 위해 현재 DB 페이지네이션 오프셋/활성 상태를 ref로 관리하도록 추가 by June */
@@ -3889,7 +3889,7 @@ export default function HomeScreen() {
   /* 2026.05.26 Android에서 사진 EXIF GPS를 읽기 위한 권한을 한 번만 요청 by yen
      (2026.10.19 온라인 역지오코딩 제거로 foreground 위치 권한은 더 이상 필요하지 않아 요청을 삭제 —
       좌표→국가/도시는 모두 오프라인 데이터로 처리한다 by Claude) */
-  const ensureLocationPermissionOnce = async () => {
+  const ensureLocationPermissionOnce = useCallback(async () => {
     if (locationPermissionAskedRef.current) return;
     locationPermissionAskedRef.current = true;
     try {
@@ -3907,20 +3907,18 @@ export default function HomeScreen() {
     } catch {
       // 권한 요청 실패는 무시 — 위치 필터만 비어 있고 사진 로딩에는 영향 없음
     }
-  };
+  }, []);
 
   /** 사진 접근 권한 처리 */
-  const ensurePhotoPermission = async () => {
-    const { status, canAskAgain } = await MediaLibrary.getPermissionsAsync();
+  const ensurePhotoPermission = useCallback(async (requestOnFirstUse = false) => {
+    try {
+      let permission = await MediaLibrary.getPermissionsAsync();
+      if (requestOnFirstUse && permission.status === "undetermined" && permission.canAskAgain) {
+        permission = await MediaLibrary.requestPermissionsAsync(false);
+      }
+      setHasPhotoAccess(permission.granted);
+      if (!permission.granted) return false;
 
-    let hasPerm = status === "granted";
-
-    if (!hasPerm && canAskAgain) {
-      const req = await MediaLibrary.requestPermissionsAsync(false);
-      hasPerm = req.status === "granted";
-    }
-
-    if (hasPerm) {
       /* 2026.05.26 Android는 사진 EXIF GPS 접근에 ACCESS_MEDIA_LOCATION이 필요 — 사진 권한 획득 후
          일회성으로 요청한다. iOS는 불필요하므로 건너뜀. 사용자가 거부해도 사진 로딩은 그대로 동작하며
          위치 필터만 빈 상태로 유지됨 by yen */
@@ -3928,37 +3926,11 @@ export default function HomeScreen() {
         await ensureLocationPermissionOnce();
       }
       return true;
+    } catch (error) {
+      console.log("photo permission check failed", error);
+      return false;
     }
-
-    if (!canAskAgain) {
-      /* 2026.04.22 권한 거부 안내 알럿을 다국어로 통일해 언어 설정과 사용자 안내 문구를 일치시키기 위해 수정 by June */
-      Alert.alert(
-        t("permissionRequiredTitle"),
-        t(
-          "photoPermissionSettingsMessage",
-        ),
-        [
-          { text: t("cancel"), style: "cancel" },
-          {
-            text: t("goToSettings"),
-            onPress: () => {
-              Linking.openSettings().catch(() => {
-                console.log("openSettings failed");
-              });
-            },
-          },
-        ],
-      );
-    } else {
-      /* 2026.04.22 재요청 가능 상태의 권한 알럿도 다국어 처리해 언어별 UX 일관성을 유지하기 위해 수정 by June */
-      Alert.alert(
-        t("permissionRequiredTitle"),
-        t("photoPermissionRequired"),
-      );
-    }
-
-    return false;
-  };
+  }, [ensureLocationPermissionOnce]);
 
   /** 목표 개수 확보까지 반복 fetch 처리 */
   const collectPhotosForTarget = useCallback(async ({
@@ -4078,7 +4050,7 @@ export default function HomeScreen() {
     };
     const requestId = beginPhotoLoad("idle", initialFilterForLoad);
 
-    const ok = await ensurePhotoPermission();
+    const ok = await ensurePhotoPermission(true);
     if (!ok) {
       initialLoadPath = "permission_denied";
       requestInFlightRef.current = false;
@@ -4209,10 +4181,10 @@ export default function HomeScreen() {
     /* 2026.04.15 loadMorePhotos 선언 순서와의 순환 참조를 피하기 위해 의존성 배열에서 제외하고 기존 동작과 동일하게 후속 로딩을 유지하도록 수정 by June */
   }, [
     beginPhotoLoad,
-    buildBaseDateTimeFilter,
     collectPhotosForTarget,
     dedupePhotosByUri,
     deriveVisiblePhotos,
+    ensurePhotoPermission,
     hydratePersistedDisplayUriCache,
     isLatestPhotoLoad,
     markLoadedBaseRange,
@@ -4468,6 +4440,7 @@ export default function HomeScreen() {
     buildBaseDateTimeFilter,
     formatFilterForLog,
       deriveVisiblePhotos,
+      ensurePhotoPermission,
       hydratePersistedDisplayUriCache,
       isLatestPhotoLoad,
       markLoadedBaseRange,
@@ -4508,6 +4481,8 @@ export default function HomeScreen() {
         if (!hasNextPage) return;
 
         requestId = beginPhotoLoad("medialibrary", currentFilter);
+        requestInFlightRef.current = true;
+        acquiredInFlight = true;
 
         const ok = await ensurePhotoPermission();
         if (!ok) {
@@ -4522,9 +4497,6 @@ export default function HomeScreen() {
           );
           return;
         }
-
-        requestInFlightRef.current = true;
-        acquiredInFlight = true;
 
         if (mode === "append") {
           setAppendLoading(true);
@@ -4547,6 +4519,10 @@ export default function HomeScreen() {
             APPEND_TARGET_COUNT,
             dbDateTimePagingRef.current.after,
           );
+          if (!isLatestPhotoLoad(requestId)) {
+            skipStalePhotoLoad(requestId, `${mode} db page`);
+            return;
+          }
 
           if (dbResult.usedDb) {
             sourceLabel = "db";
@@ -4555,7 +4531,7 @@ export default function HomeScreen() {
             nextHasPage = dbResult.dbHasMore || !dbResult.isIndexComplete;
             dbDateTimePagingRef.current = {
               enabled: true,
-              after: dbResult.nextAfter,
+              after: dbResult.nextAfter ?? dbDateTimePagingRef.current.after,
             };
             setLocationSearchTargetTotalCount(
               dbResult.totalCount > 0 ? dbResult.totalCount : null,
@@ -4568,7 +4544,7 @@ export default function HomeScreen() {
           }
         }
 
-        if (fetchedPhotos.length === 0) {
+        if (sourceLabel === "medialibrary") {
           const result = await collectPhotosForTarget({
             currentFilter,
             targetCount: APPEND_TARGET_COUNT,
@@ -4660,6 +4636,7 @@ export default function HomeScreen() {
       endCursor,
       filter,
       deriveVisiblePhotos,
+      ensurePhotoPermission,
       filterLoading,
       hasNextPage,
       hydratePersistedDisplayUriCache,
@@ -4762,9 +4739,29 @@ export default function HomeScreen() {
 
   /** 초기 진입 이펙트 추가 2026.03.26 By June */
   useEffect(() => {
-    if (didInitialLoad) return;
+    if (didInitialLoad || hasPhotoAccess === false) return;
     void loadInitialPhotos();
-  }, [didInitialLoad, loadInitialPhotos]);
+  }, [didInitialLoad, hasPhotoAccess, loadInitialPhotos]);
+
+  // Returning from system Settings can change access without remounting Home.
+  useEffect(() => {
+    if (hasPhotoAccess === null) return;
+    let active = true;
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") return;
+      void MediaLibrary.getPermissionsAsync()
+        .then(({ granted }) => {
+          if (!active || granted === hasPhotoAccess) return;
+          setHasPhotoAccess(granted);
+          if (granted && didInitialLoad) void reloadPhotosForFilterRef.current();
+        })
+        .catch((error) => console.log("photo permission refresh failed", error));
+    });
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [didInitialLoad, hasPhotoAccess]);
 
   /* 2026.09.02 메타데이터 인덱싱 완료 후 geocode 큐를 소모하는 드레인 루프 — 같은 pause 규칙, 스로틀 백오프, 큐 소진 시 종료.
      시딩은 인덱스 완성 시 1회. 취소 플래그는 메타데이터 루프와 공유(언마운트 시 함께 중단) by Claude */
@@ -5114,13 +5111,14 @@ export default function HomeScreen() {
   }, [runMetadataSyncLoop]);
 
   useEffect(() => {
-    if (!didInitialLoad) return;
+    if (!didInitialLoad || hasPhotoAccess !== true) return;
     startBackgroundMetadataSync();
     void refreshSearchWorkEstimate(filterRef.current);
     void resolveFirstPageCities();
     void refreshDbPlaceOptions();
   }, [
     didInitialLoad,
+    hasPhotoAccess,
     startBackgroundMetadataSync,
     refreshSearchWorkEstimate,
     resolveFirstPageCities,
@@ -5129,13 +5127,14 @@ export default function HomeScreen() {
 
   useEffect(() => {
     /* 2026.09.02 초기 로드가 지연/중단돼도 인덱싱이 시작되도록 10초 후 fallback 시작을 보장 by Claude */
+    if (hasPhotoAccess !== true) return;
     const timer = setTimeout(() => {
       startBackgroundMetadataSync();
     }, BACKGROUND_SYNC_FALLBACK_START_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [startBackgroundMetadataSync]);
+  }, [hasPhotoAccess, startBackgroundMetadataSync]);
 
   useEffect(() => {
     /* 2026.09.02 취소 플래그는 언마운트 시에만 설정 — 의존성 변화로 cleanup이 재실행되며
@@ -5248,8 +5247,8 @@ export default function HomeScreen() {
   }, [pendingReloadVisible]);
 
   useEffect(() => {
-    lastAutoAppendContentLengthRef.current = -1;
-  }, [dateTimeFilterSignature, locationFilterSignature]);
+    lastAutoAppendPageRef.current = null;
+  }, [activeMatchingFilterKey]);
 
   useEffect(() => {
     if (!didMountFilterEffectRef.current) {
@@ -6111,9 +6110,22 @@ export default function HomeScreen() {
   const pendingAutoAppendRef = useRef(false);
 
   const handleAutoLoadMoreOnScroll = useCallback(() => {
-    if (!hasNextPage) return;
-    /* 2026.11.11 이전엔 바쁜 상태에서 요청을 그냥 버렸고, 아래 '같은 길이' 기록이 먼저 남아
-       그 뒤의 탭/스크롤도 계속 무시되어 하단 버튼이 먹통이 됐음. 바쁘면 대기열에 넣고 기록하지 않음 by yen */
+    if (hasPhotoAccess === false || !hasNextPage) {
+      pendingAutoAppendRef.current = false;
+      return;
+    }
+    const paging = dbDateTimePagingRef.current;
+    const pageKey = JSON.stringify([
+      matchingFilterKey(filterRef.current),
+      paging.enabled ? "db" : "library",
+      paging.enabled ? paging.after : endCursor,
+    ]);
+    if (lastAutoAppendPageRef.current === pageKey) {
+      pendingAutoAppendRef.current = false;
+      return;
+    }
+
+    // Keep a request made during another load pending until the grid is ready.
     if (
       refreshing ||
       filterLoading ||
@@ -6130,20 +6142,20 @@ export default function HomeScreen() {
     }
 
     pendingAutoAppendRef.current = false;
-    const contentLength = photosAllRef.current.length;
-    if (contentLength <= 0) return;
-    if (lastAutoAppendContentLengthRef.current === contentLength) return;
-
-    lastAutoAppendContentLengthRef.current = contentLength;
+    if (photosAllRef.current.length === 0) return;
+    lastAutoAppendPageRef.current = pageKey;
     void loadMorePhotos({ mode: "append" });
   }, [
     appendLoading,
     backgroundLoading,
+    endCursor,
     filterLoading,
+    hasPhotoAccess,
     hasNextPage,
     initialLoading,
     loadMorePhotos,
     locationSearchWorkflowStatus,
+    matchingFilterKey,
     refreshing,
   ]);
 
@@ -6179,10 +6191,9 @@ export default function HomeScreen() {
       offset: photoGridScrollOffsetRef.current + screenHeight * 0.72,
       animated: true,
     });
-    /* 2026.11.11 버튼은 사용자가 직접 누른 것이므로 '같은 길이' 기록과 관계없이 항상 다음 페이지를 시도 by yen */
-    lastAutoAppendContentLengthRef.current = -1;
+    lastAutoAppendPageRef.current = null;
     void handleAutoLoadMoreOnScroll();
-  }, [handleAutoLoadMoreOnScroll, screenHeight]);
+  }, [handleAutoLoadMoreOnScroll]);
 
   const edges = ["bottom", "left", "right"];
   if (Platform.OS === "ios") {
@@ -6194,12 +6205,15 @@ export default function HomeScreen() {
   const hasPendingVisibleThumbnailPaint =
     thumbnailBlockingUris.length > 0 &&
     thumbnailBlockingUris.some((uri) => !thumbnailReadyByUri[uri]);
-  const isMainInteractionBlocked = !didInitialLoad || initialLoading;
-  const mainInteractionBlockReason = !didInitialLoad
-    ? "didInitialLoad=false"
-    : initialLoading
-      ? "initialLoading=true"
-      : "";
+  const photoPermissionDenied = hasPhotoAccess === false;
+  const isMainInteractionBlocked = photoPermissionDenied || !didInitialLoad || initialLoading;
+  const mainInteractionBlockReason = photoPermissionDenied
+    ? "photoPermissionDenied=true"
+    : !didInitialLoad
+      ? "didInitialLoad=false"
+      : initialLoading
+        ? "initialLoading=true"
+        : "";
   /* 2026.05.28 위치 인덱싱/필터 갱신 중 위치 바텀시트에 아직 목록이 완성되지 않았음을 안내하기 위한 준비 상태 by June */
   const isLocationListPreparing =
     !didInitialLoad ||
@@ -6362,7 +6376,7 @@ export default function HomeScreen() {
     viewerVisible,
   ]);
 
-  const showResultFooter = !initialLoading && !filterLoading && !mediaKindIndexWaiting;
+  const showResultFooter = !photoPermissionDenied && !initialLoading && !filterLoading && !mediaKindIndexWaiting;
   const isLoadingMorePhotos = showResultFooter && (appendLoading || backgroundLoading);
   const matchingTotal = showResultFooter &&
     matchingPhotoCount?.filterKey === activeMatchingFilterKey &&
@@ -6371,7 +6385,7 @@ export default function HomeScreen() {
     : null;
   const matchingSummary = matchingTotal !== null
     ? t("filteredPhotos").replace("{count}", matchingTotal.toLocaleString(language))
-    : slowMatchingCountKey === activeMatchingFilterKey ? t("countingPhotos") : null;
+    : !photoPermissionDenied && slowMatchingCountKey === activeMatchingFilterKey ? t("countingPhotos") : null;
 
   return (
     <LinearGradient
@@ -6413,6 +6427,7 @@ export default function HomeScreen() {
                 {/* Play 버튼 */}
                 <TouchableOpacity
                   style={[styles.topButtonSlot, !slideshowOn && styles.topButtonNeutral]}
+                  disabled={photoPermissionDenied}
                   onPress={() =>
                     slideshowOn ? handleCloseSlideshow() : handleSlideshow()
                   }
@@ -6442,6 +6457,7 @@ export default function HomeScreen() {
                   /* 2026.06.23 [포인트2] 지도를 열기 전에 리워드 팝업(메인 화면 위)을 먼저 표시.
                      광고를 보면 지도 열기 진행, 닫으면 지도 미오픈(앱은 계속 정상 이용) — Modal 중첩 프리즈 방지 by yen */
                   onOpenRequest={async () => {
+                    if (photoPermissionDenied) return false;
                     const signal = rewardRoute.current?.signal;
                     if (!signal || !(await requestRewardAccess("map", signal)) || signal.aborted) {
                       return false;
@@ -6479,7 +6495,7 @@ export default function HomeScreen() {
                   photoGridListRef.current = ref;
                 }}
                 style={{ flex: 1 }} // 리스트가 남은 세로 공간을 다 차지
-                data={photos}
+                data={photoPermissionDenied ? [] : photos}
                 numColumns={numColumns}
                 /* 2026.04.22 index key 사용 시 append/재정렬 구간에서 셀 재생성이 과도해져 스크롤 안정성이 저하될 수 있어 URI 우선 key로 변경 by June */
                 /* 2026.10.12 index를 키에서 제외 — 정렬/삽입 시 전체 셀이 remount되던 문제 방지 by Claude */
@@ -6489,7 +6505,7 @@ export default function HomeScreen() {
                 /* 2026.10.12 고정 크기 그리드이므로 측정 없이 레이아웃 계산 by Claude */
                 getItemLayout={(_data, index) => ({
                   length: GRID_ROW_HEIGHT,
-                  offset: GRID_ROW_HEIGHT * Math.floor(index / numColumns),
+                  offset: GRID_ROW_HEIGHT * index,
                   index,
                 })}
                 initialNumToRender={25}
@@ -6497,7 +6513,7 @@ export default function HomeScreen() {
                 windowSize={7}
                 removeClippedSubviews
                 refreshing={refreshing} // 2026.03.03 June 추가
-                onRefresh={onRefresh} // 2026.03.03 June 추가
+                onRefresh={photoPermissionDenied ? undefined : onRefresh}
                 contentContainerStyle={{
                   paddingHorizontal: horizontalPadding,
                   padding: 8,
@@ -6506,8 +6522,31 @@ export default function HomeScreen() {
                   borderRadius: 10,
                 }}
                 ListEmptyComponent={
-                  /* 2026.11.08 인덱싱 중 Photos/Screenshots 대기 표시 — 빈 안내 대신 로딩 by yen */
-                  mediaKindIndexWaiting ? (
+                  photoPermissionDenied ? (
+                    <View style={styles.emptyWrap}>
+                      <Text style={styles.emptyTitle}>{t(EMPTY_DEFAULT_MESSAGE)}</Text>
+                      <Text style={styles.photoPermissionMessage}>
+                        {t("photoPermissionSettingsMessage").split(/(photo access)/).map((part, index) =>
+                          part === "photo access" ? (
+                            <Text key={index} style={styles.photoPermissionEmphasis}>{part}</Text>
+                          ) : part,
+                        )}
+                      </Text>
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        style={styles.photoPermissionSettingsButton}
+                        onPress={() => {
+                          void Linking.openSettings().catch((error) =>
+                            console.log("openSettings failed", error),
+                          );
+                        }}
+                      >
+                        <View style={styles.photoPermissionSettingsButtonBody}>
+                          <Text style={styles.photoPermissionSettingsText}>{t("goToSettings")}</Text>
+                        </View>
+                      </TouchableOpacity>
+                    </View>
+                  ) : mediaKindIndexWaiting ? (
                     <View style={styles.emptyWrap}>
                       <ActivityIndicator />
                       <Text style={styles.loadingSubText}>
@@ -6537,11 +6576,8 @@ export default function HomeScreen() {
                     </View>
                   ) : null
                 }
-                onEndReachedThreshold={0.4}
-                onEndReached={() => {
-                  /* 2026.06.09 로드모어 버튼을 제거하고 사용자가 실제로 하단까지 스크롤한 시점에만 다음 30장을 이어서 로드하도록 변경 by June */
-                  handleAutoLoadMoreOnScroll();
-                }}
+                onEndReachedThreshold={GRID_END_THRESHOLD}
+                onEndReached={handleAutoLoadMoreOnScroll}
                 ListFooterComponent={
                   isLoadingMorePhotos || matchingSummary !== null ? (
                     <View style={{ paddingTop: 12, paddingBottom: 7, alignItems: "center" }}>
@@ -6564,18 +6600,21 @@ export default function HomeScreen() {
                     </View>
                   ) : null
                 }
-                /* 2026.04.22 자동 무한스크롤 관련 상태 제거에 맞춰 onLayout/onContentSizeChange 기반 보조 로직을 정리해 렌더 비용을 줄이기 위해 제거 by June */
-                onScroll={({ nativeEvent }) => {
-                  const y = nativeEvent.contentOffset.y;
-                  photoGridScrollOffsetRef.current = Math.max(0, y);
-                  /* 2026.04.22 상단 당김(y<=-60) 구간은 onRefresh와 역할이 겹치고 append 경쟁으로 앱 크래시를 유발해 해당 경로를 비활성화 by June */
-                  if (y <= -60) {
-                    return;
+                onScrollBeginDrag={() => {
+                  if (!requestInFlightRef.current) lastAutoAppendPageRef.current = null;
+                }}
+                onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+                  const previousY = photoGridScrollOffsetRef.current;
+                  const y = Math.max(0, contentOffset.y);
+                  photoGridScrollOffsetRef.current = y;
+                  const distanceFromEnd = contentSize.height - layoutMeasurement.height - y;
+                  if (y > previousY && distanceFromEnd <= layoutMeasurement.height * GRID_END_THRESHOLD) {
+                    handleAutoLoadMoreOnScroll();
                   }
                 }}
                 scrollEventThrottle={16}
               />
-              {!initialLoading && !filterLoading && hasNextPage ? (
+              {!photoPermissionDenied && !initialLoading && !filterLoading && hasNextPage ? (
                 <TouchableOpacity
                   style={styles.scrollDownHintButton}
                   activeOpacity={0.9}
@@ -6587,31 +6626,11 @@ export default function HomeScreen() {
               {/* 썸네일 그리드 END */}
               {/** 2026.10.19 로딩 오버레이 제거 — 로딩/필터/썸네일 상태로 전체 화면을 덮고
                    입력을 막던 팝업을 더 이상 띄우지 않는다. 사진은 준비되는 대로 그리드에 나타난다 by Claude */}
-              {error ? (
+              {error && !photoPermissionDenied ? (
                 <View style={styles.centerContainer}>
                   <Text style={styles.errorText}>{error}</Text>
                 </View>
-              ) : (
-                <>
-                  <Modal visible={!!selectedImage} animationType="slide">
-                    <Image
-                      source={{ uri: selectedImage || "" }}
-                      style={{
-                        flex: 1,
-                        width: "100%",
-                        height: "100%",
-                        resizeMode: "contain",
-                      }}
-                    />
-                    <View style={{ position: "absolute", top: 40, left: 20 }}>
-                      <Button
-                        title={t("filterClose")}
-                        onPress={() => setSelectedImage(null)}
-                      />
-                    </View>
-                  </Modal>
-                </>
-              )}
+              ) : null}
               {/** Progress bar END */}
             </View>
           </View>
@@ -6642,6 +6661,7 @@ export default function HomeScreen() {
               geocodePendingCount={geocodeQueuePending}
               availablePlaces={dbPlaceOptions}
               onOpenLocationRequest={async () => {
+                if (photoPermissionDenied) return false;
                 const signal = rewardRoute.current?.signal;
                 return !!signal && (await requestRewardAccess("location", signal)) &&
                   !signal.aborted && requestLocationFeatureOpen("location-filter");
@@ -6797,26 +6817,8 @@ export default function HomeScreen() {
           </View>
         </Modal>
 
-        {/* 전체화면 이미지 뷰어 (핀치줌/스와이프)
-      <ImageViewing
-        //images={photos.map(p => ({ uri: p.uri }))}
-        onImageIndexChange={(i: number) => {
-          viewerIndexRef.current = i;  // 화면 재렌더 없이 최신 index만 기억
-        }}
-        images={viewerImages}
-        imageIndex={viewerIndex}
-        visible={viewerVisible}
-        onRequestClose={closeViewer}
-        //onImageIndexChange={(i: number) => setViewerIndex(i)} // ← 추가
-        // 선택: 상단 닫기버튼(간단한 헤더)
-        HeaderComponent={Header}
-        // 선택: 바닥 여백(제스처 충돌 완화)
-        backgroundColor="rgba(0,0,0,0.98)"
-        swipeToCloseEnabled={false} // ← 스와이프 제스처가 터치 선점하는 것 방지
-        doubleTapToZoomEnabled
-      /> */}
         <PhotoDetailViewer
-          visible={viewerVisible || slideshowVisible}
+          visible={!photoPermissionDenied && (viewerVisible || slideshowVisible)}
           images={viewerImages}
           imageIndex={viewerIndex}
           onRequestClose={closeViewer}
@@ -6862,7 +6864,7 @@ export default function HomeScreen() {
           onPressDelete={handleViewerDelete}
         />
 
-        <Modal visible={slideshowPreparing} animationType="fade" transparent>
+        <Modal visible={!photoPermissionDenied && slideshowPreparing} animationType="fade" transparent>
           <View style={styles.mapPreparingOverlay}>
             <View style={styles.mapPreparingCard}>
               <ActivityIndicator size="large" color="#ffffff" />
@@ -7084,6 +7086,35 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "700",
     color: "#111",
+    textAlign: "center",
+  },
+  photoPermissionMessage: {
+    marginTop: 16,
+    fontSize: 14,
+    color: "#344054",
+    textAlign: "center",
+  },
+  photoPermissionEmphasis: {
+    fontWeight: "700",
+  },
+  photoPermissionSettingsButton: {
+    marginTop: 12,
+    minHeight: 48,
+    justifyContent: "center",
+  },
+  photoPermissionSettingsButtonBody: {
+    minHeight: 43.2,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: "#064AD9",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  photoPermissionSettingsText: {
+    color: "#FFF",
+    fontSize: 15,
+    fontWeight: "600",
     textAlign: "center",
   },
 

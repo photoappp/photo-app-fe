@@ -6,6 +6,14 @@
 const tintColorLight = '#0a7ea4';
 const tintColorDark = '#fff';
 
+export const filterPresetColors = {
+  selected: '#064AD9',
+  selectedPressed: '#0439A8',
+  idle: '#F2F4F8',
+  idlePressed: '#E7EEFF',
+  idleText: '#344054',
+};
+
 export const Colors = {
   light: {
     text: '#11181C',

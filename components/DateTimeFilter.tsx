@@ -32,6 +32,7 @@ import ICON_DATE from "@/assets/icons/ic_date.svg";
 import ICON_LOCATION from "@/assets/icons/ic_location.svg";
 import ICON_TIME from "@/assets/icons/ic_time.svg";
 import { clampToToday, shiftMonthsClamped } from "@/components/dateUtil";
+import { filterPresetColors } from "@/constants/Colors";
 import { shiftLocalDay } from "@/lib/photoDateTime";
 import * as amplitude from "@amplitude/analytics-react-native";
 
@@ -1081,11 +1082,11 @@ const styles = StyleSheet.create({
   presetBtn: { minWidth: 0, borderRadius: 15 },
   pairedBtn: { flex: 1 },
   presetTxt: { textAlign: "center", fontSize: 15, fontWeight: "600", color: "#FFF" },
-  presetSelected: { backgroundColor: "#064AD9" },
-  presetSelectedPressed: { backgroundColor: "#0439A8" },
-  presetIdle: { backgroundColor: "#F2F4F8" },
-  presetIdlePressed: { backgroundColor: "#E7EEFF" },
-  presetIdleText: { color: "#344054" },
+  presetSelected: { backgroundColor: filterPresetColors.selected },
+  presetSelectedPressed: { backgroundColor: filterPresetColors.selectedPressed },
+  presetIdle: { backgroundColor: filterPresetColors.idle },
+  presetIdlePressed: { backgroundColor: filterPresetColors.idlePressed },
+  presetIdleText: { color: filterPresetColors.idleText },
   searchDisabled: { backgroundColor: "#E7ECF5" },
   searchDisabledText: { color: "#475569" },
   filterButtonBody: {

@@ -1,6 +1,6 @@
 // 2026-03-04 change to close icon by yen
 import ICON_CLOSE from "@/assets/icons/ic_close.svg";
-import { Colors } from "@/constants/Colors";
+import { Colors, filterPresetColors } from "@/constants/Colors";
 import { Photo } from "@/types/Photo";
 import { LinearGradient } from "expo-linear-gradient";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,6 +20,9 @@ import { useI18n } from "@/components/context/useI18n";
 /* 2026.06.23 [포인트3] 메뉴 내부 버튼 게이트 팝업을 이 Modal 안에서 직접 렌더하기 위해 추가 by yen */
 /* 2026.11.25 CSV 번역 제거로 SUPPORTED_LANGUAGES 미사용 — 타입만 사용 by yen */
 import type { SupportedLanguage } from "@/constants/Translations";
+
+const LOCATION_HIGHLIGHT_COLOR = "#E9EFFE";
+
 /* 2026.04.22 위치 선택 번역 재구현을 위해 지원 언어 기반 로컬라이즈 라벨 타입을 명시적으로 정의 by June */
 type LocalizedLabel = {
   en: string;
@@ -204,6 +207,9 @@ export default function LocationSelector(props: Props) {
     const areAllVisibleCitiesSelected =
       visibleCities.length > 0 &&
       visibleCities.every((city) => tempCities.includes(city));
+    const isAllLocationsSelected =
+      areListsEqual(tempCountries, allCountries) &&
+      areListsEqual(tempCities, allCities);
 
     const toggleCountry = (item: string) => {
       if (item === "All") {
@@ -518,11 +524,9 @@ export default function LocationSelector(props: Props) {
                         onPress={() => runGated(() => toggleCountry(item))}
                         style={({ pressed }) => [
                           {
-                            backgroundColor: pressed
-                              ? "#EFF6FF"
-                              : isSelected
-                                ? "#EFF6FF"
-                                : Colors.light.background,
+                            backgroundColor: pressed || isSelected
+                              ? LOCATION_HIGHLIGHT_COLOR
+                              : Colors.light.background,
                             borderBottomWidth: item === "All" ? 1 : 0,
                             borderBottomColor:
                               item === "All" ? "#DBEAFE" : "transparent",
@@ -568,11 +572,9 @@ export default function LocationSelector(props: Props) {
                           onPress={() => runGated(() => toggleCity(item))}
                           style={({ pressed }) => [
                             {
-                              backgroundColor: pressed
-                                ? "#EFF6FF"
-                                : isSelected
-                                  ? "#EFF6FF"
-                                  : Colors.light.background,
+                              backgroundColor: pressed || isSelected
+                                ? LOCATION_HIGHLIGHT_COLOR
+                                : Colors.light.background,
                               borderBottomWidth: item === "All" ? 1 : 0,
                               borderBottomColor:
                                 item === "All" ? "#DBEAFE" : "transparent",
@@ -593,17 +595,20 @@ export default function LocationSelector(props: Props) {
             <View style={styles.buttonContainer}>
               {/* 2026.10.19 'All Locations'는 선택만 전체로 바꾼다 — 적용/검색/닫기를 하지 않는다.
                   날짜·시간 시트의 'All Dates'/'All Times' 프리셋과 같은 성격 by Claude */}
-              <TouchableOpacity onPress={selectAllPlacesDraft}>
-                <LinearGradient
-                  colors={["#2B7FFF", "#AD46FF"]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.primaryButton}
-                >
-									
-									<Text style={styles.primaryButtonText}>{t("allLocations")}</Text>
-                </LinearGradient>
-              </TouchableOpacity>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: isAllLocationsSelected }}
+                onPress={selectAllPlacesDraft}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  isAllLocationsSelected ? styles.presetSelected : styles.presetIdle,
+                  pressed && (isAllLocationsSelected ? styles.presetSelectedPressed : styles.presetIdlePressed),
+                ]}
+              >
+                <Text style={[styles.primaryButtonText, !isAllLocationsSelected && styles.presetIdleText]}>
+                  {t("allLocations")}
+                </Text>
+              </Pressable>
               {/* 2026.10.19 Search — 이 버튼만이 선택을 확정하고 검색을 시작한다.
                   리워드 게이트도 여기로 옮겼다(이전에는 X/전체선택 버튼에 걸려 있었다) by Claude */}
               <TouchableOpacity
@@ -743,4 +748,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "600",
   },
+  presetSelected: { backgroundColor: filterPresetColors.selected },
+  presetSelectedPressed: { backgroundColor: filterPresetColors.selectedPressed },
+  presetIdle: { backgroundColor: filterPresetColors.idle },
+  presetIdlePressed: { backgroundColor: filterPresetColors.idlePressed },
+  presetIdleText: { color: filterPresetColors.idleText },
 });
