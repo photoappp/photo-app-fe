@@ -234,7 +234,7 @@ export default function SimplifiedSettings() {
                   }
                 }}
               />
-              <Text style={[styles.unit, { color: colors.text }]}>sec</Text>
+              <Text style={[styles.unit, { color: colors.text }]}>{t.settingsSeconds}</Text>
             </View>
           </View>
         );
@@ -259,7 +259,7 @@ export default function SimplifiedSettings() {
                     isDarkTheme && styles.toggleTextActive,
                   ]}
                 >
-                  Dark
+                  {t.settingsDark}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -275,7 +275,7 @@ export default function SimplifiedSettings() {
                     !isDarkTheme && styles.toggleTextActive,
                   ]}
                 >
-                  Light
+                  {t.settingsLight}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -291,7 +291,7 @@ export default function SimplifiedSettings() {
             <Text style={[styles.label, { color: colors.text }]}>
               {item.title}
             </Text>
-            <Text style={styles.link}>Link</Text>
+            <Text style={styles.link}>{t.settingsLink}</Text>
           </TouchableOpacity>
         );
       case "text":
@@ -484,11 +484,11 @@ export default function SimplifiedSettings() {
           {/* 뒤로 가기 버튼 */}
           {showBack ? (
             <Pressable onPress={() => setScreen("main")} style={styles.backBtn}>
-              <Text style={{ fontSize: 16, color: "#000" }}>‹ Back</Text>
+              <Text style={{ fontSize: 16, color: "#000" }}>‹ {t.settingsBack}</Text>
             </Pressable>
           ) : (
             <Pressable onPress={() => router.back()} style={styles.backBtn}>
-              <Text style={{ fontSize: 16, color: "#000" }}>‹ Back</Text>
+              <Text style={{ fontSize: 16, color: "#000" }}>‹ {t.settingsBack}</Text>
             </Pressable>
           )}
 
@@ -521,7 +521,7 @@ export default function SimplifiedSettings() {
             }
           >
             <Text style={[styles.linkText, { color: colors.secondary }]}>
-              Terms
+              {t.terms}
             </Text>
           </TouchableOpacity>
           <Text style={[styles.linkText, { color: colors.secondary }]}>|</Text>
@@ -533,7 +533,7 @@ export default function SimplifiedSettings() {
             }
           >
             <Text style={[styles.linkText, { color: colors.secondary }]}>
-              Privacy
+              {t.privacy}
             </Text>
           </TouchableOpacity>
         </View>

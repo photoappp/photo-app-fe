@@ -3,7 +3,7 @@
    territory 명칭에서 생성(Natural Earth ADM0_A3 → ISO alpha-2 매핑 경유).
    항목에 없는 언어는 런타임에 en으로 폴백 by Claude */
 
-export type CountryNameLanguage =
+type CountryNameLanguage =
   | "en"
   | "ko"
   | "ja"
@@ -16,7 +16,7 @@ type CountryNameEntry = { en: string; ko: string } & Partial<
   Record<Exclude<CountryNameLanguage, "en" | "ko">, string>
 >;
 
-export const COUNTRY_NAMES: Record<string, CountryNameEntry> = {
+const COUNTRY_NAMES: Record<string, CountryNameEntry> = {
   ABW: { en: "Aruba", ko: "아루바", ja: "アルバ", "zh-Hant": "荷屬阿魯巴", "zh-Hans": "阿鲁巴", fr: "Aruba", es: "Aruba" },
   AFG: { en: "Afghanistan", ko: "아프가니스탄", ja: "アフガニスタン", "zh-Hant": "阿富汗", "zh-Hans": "阿富汗", fr: "Afghanistan", es: "Afganistán" },
   AGO: { en: "Angola", ko: "앙골라", ja: "アンゴラ", "zh-Hant": "安哥拉", "zh-Hans": "安哥拉", fr: "Angola", es: "Angola" },

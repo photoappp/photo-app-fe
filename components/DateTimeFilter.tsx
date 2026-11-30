@@ -1,28 +1,27 @@
 // DateTimeFilter.tsx
+import { Ionicons } from "@expo/vector-icons";
 import { Photo } from "@/types/Photo";
 import { LinearGradient } from "expo-linear-gradient";
 import {
+  type ReactNode,
   useCallback,
   useEffect,
-  //useCallback, useMemo, ,
   useRef,
   useState,
 } from "react";
 import {
   AppState,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   //Button, FlatList, PermissionsAndroid,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from "react-native";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
 import { Text } from "@/components/FixedText";
-import DateTimePicker from "./DateTimePicker";
+import { DateFilterWheels, TimeFilterWheels } from "./DateTimeFilterWheels";
 // 2026-03-03 추가: LocationSelector 컴포넌트 import by yen
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import LocationSelector, { LocationSelectorHandle } from "./LocationSelector";
@@ -32,114 +31,9 @@ import { useI18n } from "@/components/context/useI18n";
 import ICON_CLOSE from "@/assets/icons/ic_close.svg";
 import ICON_DATE from "@/assets/icons/ic_date.svg";
 import ICON_LOCATION from "@/assets/icons/ic_location.svg";
-import ICON_RESET from "@/assets/icons/ic_reset.svg";
 import ICON_TIME from "@/assets/icons/ic_time.svg";
 import { clampToToday, shiftMonthsClamped } from "@/components/dateUtil";
 import * as amplitude from "@amplitude/analytics-react-native";
-
-type DatePickersResponsiveProps = {
-  dateStart: Date;
-  dateEnd: Date;
-  onChangeStart: (d: Date) => void;
-  onChangeEnd: (d: Date) => void;
-};
-
-const DatePickersResponsive = ({
-  dateStart,
-  dateEnd,
-  onChangeStart,
-  onChangeEnd,
-}: DatePickersResponsiveProps) => {
-  const { width } = useWindowDimensions();
-  // 폭이 좁으면 세로 스택, 넓으면 좌우 배치
-  const stack = true;
-  const maxDate = new Date();
-  /* 2026.11.08 Android 날짜 휠 UI 개선(시작/종료 라벨, 연한 카드, 선택 줄 하이라이트) — 선택 로직은 그대로 by yen */
-  const { t } = useI18n();
-
-  if (Platform.OS === "android") {
-    return (
-      <View style={styles.androidDateWrap}>
-        {[
-          {
-            key: "start",
-            label: t("dateRangeStart", "Start"),
-            value: dateStart,
-            onChange: onChangeStart,
-          },
-          {
-            key: "end",
-            label: t("dateRangeEnd", "End"),
-            value: dateEnd,
-            onChange: onChangeEnd,
-          },
-        ].map((item) => (
-          <View key={item.key}>
-            <Text style={styles.androidDateLabel}>{item.label}</Text>
-            <View style={styles.androidDateCard}>
-              <DateTimePicker
-                mode="date"
-                value={item.value}
-                onChange={item.onChange}
-                maximumDate={maxDate}
-                /* 2026.11.08 라이브러리가 "transparent"를 색으로 인식하지 못해 시트를 열 때 앱이 종료됨 —
-                   카드 배경과 같은 흰색으로 구분선을 숨김 by yen */
-                dividerColor="#ffffff"
-              />
-              {/* 선택 줄 하이라이트 — 터치는 휠로 통과 */}
-              <View pointerEvents="none" style={styles.androidDateBand} />
-            </View>
-          </View>
-        ))}
-      </View>
-    );
-  }
-
-  return (
-    <>
-      <View
-        style={[
-          styles.row,
-          stack && { flexDirection: "column", alignItems: "stretch" },
-        ]}
-      >
-        <View style={[styles.pickerBox, stack && styles.pickerBoxStack]}>
-          <DateTimePicker
-            mode="date"
-            value={dateStart}
-            onChange={onChangeStart}
-            maximumDate={maxDate}
-          />
-        </View>
-
-        <View style={[styles.pickerBox, stack && styles.pickerBoxStack]}>
-          <DateTimePicker
-            mode="date"
-            value={dateEnd}
-            onChange={onChangeEnd}
-            maximumDate={maxDate}
-          />
-        </View>
-      </View>
-    </>
-  );
-};
-
-// iOS UIDatePicker 스피너 기본 높이(기기별 216~220)
-const IOS_WHEEL_NATIVE_HEIGHT = 220;
-// 한 줄 높이(UIDatePicker 폰트 기준 대략 44pt)
-const ROW_HEIGHT = 30;
-const VISIBLE_ROWS = 3;
-const VISIBLE_HEIGHT = ROW_HEIGHT * VISIBLE_ROWS;
-const WHEEL_SCALE = 0.95; // 0.88~0.95 사이 조절 가능
-
-// scale 후 실제 렌더 높이
-const RENDERED_HEIGHT = IOS_WHEEL_NATIVE_HEIGHT * WHEEL_SCALE;
-// 위/아래 덮을 마스크 높이
-const COVER_HEIGHT = Math.max(0, (RENDERED_HEIGHT - VISIBLE_HEIGHT) / 2);
-
-/* 2026.11.08 Android 날짜 휠 선택 줄 하이라이트 높이(휠 한 줄 높이 근사) by yen */
-const ANDROID_DATE_BAND_HEIGHT = 40;
 
 const pad = (n: number) => `${n}`.padStart(2, "0");
 const fmtDate = (d: Date) =>
@@ -217,24 +111,19 @@ type DatePreset = {
     | "one_week_ago"
     | "past_7_days"
     | "all_times";
-  label: string;
-  fullWidth?: boolean;
   getRange: (now: Date) => { start: Date; end: Date };
 };
 
 const DATE_PRESETS: DatePreset[] = [
   {
     key: "one_year_ago",
-    label: "One Year Ago",
     getRange: (now) => {
-      const d = new Date(now);
-      d.setFullYear(d.getFullYear() - 1);
+      const d = shiftMonthsClamped(now, -12);
       return { start: d, end: d };
     },
   },
   {
     key: "past_12_months",
-    label: "Past 12 Months",
     getRange: (now) => {
       const end = clampToToday(now);
       const start = shiftMonthsClamped(end, -12);
@@ -244,7 +133,6 @@ const DATE_PRESETS: DatePreset[] = [
   },
   {
     key: "one_month_ago",
-    label: "One Month Ago",
     getRange: (now) => {
       const d = shiftMonthsClamped(now, -1);
       return { start: d, end: d };
@@ -252,7 +140,6 @@ const DATE_PRESETS: DatePreset[] = [
   },
   {
     key: "past_30_days",
-    label: "Past 30 Days",
     getRange: (now) => {
       const end = new Date(now);
       const start = new Date(now);
@@ -262,7 +149,6 @@ const DATE_PRESETS: DatePreset[] = [
   },
   {
     key: "one_week_ago",
-    label: "One Week Ago",
     getRange: (now) => {
       const d = new Date(now);
       d.setDate(d.getDate() - 7);
@@ -271,7 +157,6 @@ const DATE_PRESETS: DatePreset[] = [
   },
   {
     key: "past_7_days",
-    label: "Past 7 Days",
     getRange: (now) => {
       const end = new Date(now);
       const start = new Date(now);
@@ -281,8 +166,6 @@ const DATE_PRESETS: DatePreset[] = [
   },
   {
     key: "all_times",
-    label: "All Times",
-    fullWidth: true,
     getRange: (now) => {
       const start = new Date(1970, 0, 1);
       const end = new Date(now);
@@ -290,6 +173,91 @@ const DATE_PRESETS: DatePreset[] = [
     },
   },
 ];
+
+function FilterReset({ label }: { label: string }) {
+  return (
+    <LinearGradient colors={SEARCH_GRADIENT} style={styles.resetBadge}>
+      <Ionicons name="refresh" size={16} color="#FFF" />
+      <Text style={styles.resetBadgeText}>{label}</Text>
+    </LinearGradient>
+  );
+}
+
+function FilterSheet({ visible, title, closeLabel, onClose, children }: {
+  visible: boolean;
+  title: string;
+  closeLabel: string;
+  onClose: (source: string) => void;
+  children: ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={visible} transparent animationType="slide"
+      onRequestClose={() => onClose("request")}>
+      <View style={[styles.modalBackdrop, { paddingTop: Math.max(12, insets.top) }]}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          accessible={false}
+          onPress={() => onClose("backdrop")}
+        />
+        <View style={styles.sheet} accessibilityViewIsModal>
+          <ScrollView
+            style={styles.sheetScroll}
+            bounces={false}
+            nestedScrollEnabled
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={[styles.sheetContent, {
+              paddingBottom: Math.max(14, insets.bottom),
+              paddingLeft: Math.max(14, insets.left),
+              paddingRight: Math.max(14, insets.right),
+            }]}
+          >
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>{title}</Text>
+              <Pressable
+                style={styles.sheetClose}
+                accessibilityRole="button"
+                accessibilityLabel={closeLabel}
+                onPress={() => onClose("header")}
+              >
+                <ICON_CLOSE width={32} height={32} />
+              </Pressable>
+            </View>
+            {children}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function FilterButton({ label, onPress, disabled = false, paired = false }: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  paired?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.presetBtn, paired && styles.pairedBtn, pressed && styles.presetPressed,
+      ]}
+    >
+      <LinearGradient
+        colors={disabled ? SEARCH_GRADIENT_DISABLED : SEARCH_GRADIENT}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 0 }}
+        style={styles.rangeBtnGradient}
+      >
+        <Text style={styles.presetTxt}>{label}</Text>
+      </LinearGradient>
+    </Pressable>
+  );
+}
 
 export default function DateTimeFilter({
   value,
@@ -337,16 +305,34 @@ export default function DateTimeFilter({
   const [locationModalVisible, setLocationModalVisible] = useState(false);
   // 2026-03-04 추가: LocationSelector에 전달할 ref by yen
   const locationRef = useRef<LocationSelectorHandle>(null);
-  // 플랫폼 플래그
-  const isIOS = Platform.OS === "ios";
+  const [wheelResetKey, setWheelResetKey] = useState(0);
+  const [wheelsScrolling, setWheelsScrolling] = useState(false);
+  const scrollingFields = useRef(new Set<string>());
+  const datePresetRevisionRef = useRef(0);
+  const [datePresetPending, setDatePresetPending] = useState(false);
 
-  // 안드로이드에서만 사용할, “어느 필드를 편집 중인지” 상태
-  const [androidDateField, setAndroidDateField] = useState<
-    "start" | "end" | null
-  >(null);
-  const [androidTimeField, setAndroidTimeField] = useState<
-    "start" | "end" | null
-  >(null);
+  const cancelDatePreset = useCallback(() => {
+    datePresetRevisionRef.current += 1;
+    setDatePresetPending(false);
+  }, []);
+
+  useEffect(() => () => { datePresetRevisionRef.current += 1; }, []);
+
+  const onWheelScrolling = useCallback((field: string, active: boolean) => {
+    if (active) {
+      scrollingFields.current.add(field);
+      if (field.startsWith("date-")) cancelDatePreset();
+    } else {
+      scrollingFields.current.delete(field);
+    }
+    setWheelsScrolling(scrollingFields.current.size > 0);
+  }, [cancelDatePreset]);
+
+  const resetWheels = () => {
+    scrollingFields.current.clear();
+    setWheelsScrolling(false);
+    setWheelResetKey(key => key + 1);
+  };
 
   /* 2026.10.19 시트를 여는 순간의 값을 스냅샷으로 들고, 시트 안의 조작은 모두 '초안(draft)'으로 취급한다.
      Search를 누르면 초안을 확정해 onChange로 올리고, 닫기(X/배경/백버튼)는 스냅샷으로 되돌린다.
@@ -359,19 +345,9 @@ export default function DateTimeFilter({
     timeStart: number;
     timeEnd: number;
   } | null>(null);
+  const closingDateRef = useRef<{ start: Date; end: Date } | null>(null);
+  const closingTimeRef = useRef<{ start: number; end: number } | null>(null);
   const sheetTransitionLockUntilRef = useRef(0);
-
-  const onChangeStartSafe = (d: Date) => {
-    const nd = clampToToday(d);
-    setDateStart(nd);
-    if (nd > dateEnd) setDateEnd(nd);
-  };
-
-  const onChangeEndSafe = (d: Date) => {
-    const nd = clampToToday(d);
-    setDateEnd(nd);
-    if (nd < dateStart) setDateStart(nd);
-  };
 
   const isSheetTransitionLocked = (type: string, action: string) => {
     const now = Date.now();
@@ -393,30 +369,29 @@ export default function DateTimeFilter({
   /* 2026.10.19 닫기는 아무것도 적용하지 않는다 — 시트를 열 때 찍어둔 스냅샷으로 값을 되돌리고 닫기만 한다.
      (이전에는 닫기가 flushPendingChange로 검색을 트리거했다) by Claude */
   const closeDateSheet = (source: string) => {
-    if (!dateModalVisible) return;
-    if (isSheetTransitionLocked("date", `close:${source}`)) return;
+    const snapshot = dateDraftSnapshotRef.current;
+    if (!dateModalVisible || !snapshot) return;
+    dateDraftSnapshotRef.current = null;
+    closingDateRef.current = { start: dateStart, end: dateEnd };
     lockSheetTransition();
     console.log("[FilterSheet] close", { type: "date", source, applied: false });
-    const snapshot = dateDraftSnapshotRef.current;
-    if (snapshot) {
-      setDateStart(snapshot.dateStart);
-      setDateEnd(snapshot.dateEnd);
-    }
-    setAndroidDateField(null);
+    setDateStart(snapshot.dateStart);
+    setDateEnd(snapshot.dateEnd);
+    cancelDatePreset();
+    resetWheels();
     setDateModalVisible(false);
   };
 
   const closeTimeSheet = (source: string) => {
-    if (!timeModalVisible) return;
-    if (isSheetTransitionLocked("time", `close:${source}`)) return;
+    const snapshot = timeDraftSnapshotRef.current;
+    if (!timeModalVisible || !snapshot) return;
+    timeDraftSnapshotRef.current = null;
+    closingTimeRef.current = { start: timeStart, end: timeEnd };
     lockSheetTransition();
     console.log("[FilterSheet] close", { type: "time", source, applied: false });
-    const snapshot = timeDraftSnapshotRef.current;
-    if (snapshot) {
-      setTimeStart(snapshot.timeStart);
-      setTimeEnd(snapshot.timeEnd);
-    }
-    setAndroidTimeField(null);
+    setTimeStart(snapshot.timeStart);
+    setTimeEnd(snapshot.timeEnd);
+    resetWheels();
     setTimeModalVisible(false);
   };
 
@@ -541,14 +516,7 @@ export default function DateTimeFilter({
 
   useEffect(() => {
     if (!value) return;
-    if (
-      dateModalVisible ||
-      timeModalVisible ||
-      androidDateField !== null ||
-      androidTimeField !== null
-    ) {
-      return;
-    }
+    if (dateModalVisible || timeModalVisible) return;
 
     const nextDateStart = clampToToday(value.dateStart);
     const nextDateEnd = clampToToday(value.dateEnd);
@@ -566,8 +534,6 @@ export default function DateTimeFilter({
     setTimeStart(normalizedTime.timeStart);
     setTimeEnd(normalizedTime.timeEnd);
   }, [
-    androidDateField,
-    androidTimeField,
     dateEnd,
     dateModalVisible,
     dateStart,
@@ -592,8 +558,12 @@ export default function DateTimeFilter({
 
   /* 2026.04.22 All Dates 프리셋에서 비동기 최소 날짜 해석(DB 우선, 로컬 fallback)을 지원하기 위해 preset 적용 함수를 async로 확장 by June */
   const applyDatePreset = async (key: DatePreset["key"]) => {
+    if (!dateDraftSnapshotRef.current) return;
     const preset = DATE_PRESETS.find((p) => p.key === key);
     if (!preset) return;
+    const revision = ++datePresetRevisionRef.current;
+    setDatePresetPending(key === "all_times");
+    resetWheels();
 
     const now = new Date();
     let { start, end } = preset.getRange(now);
@@ -622,6 +592,8 @@ export default function DateTimeFilter({
       }
     }
 
+    if (revision !== datePresetRevisionRef.current) return;
+    setDatePresetPending(false);
     amplitude.track("tap_date_preset", {
       screen_name: "home",
       preset_key: key,
@@ -630,26 +602,28 @@ export default function DateTimeFilter({
     });
 
     /* 2026.10.19 프리셋은 초안만 바꾼다 — 검색은 Search 버튼에서만 (PicQly-T와 동일) by Claude */
-    setDateStart(start);
-    setDateEnd(end);
+    setDateStart(clampToToday(start, now));
+    setDateEnd(clampToToday(end, now));
   };
 
   const applyTimePreset = (s: number, e: number) => {
+    if (!timeDraftSnapshotRef.current) return;
     /* 2026.10.19 프리셋은 초안만 바꾼다 — 검색은 Search 버튼에서만 by Claude */
+    resetWheels();
     const normalized = normalizeTimeRange(s, e);
     setTimeStart(normalized.timeStart);
     setTimeEnd(normalized.timeEnd);
   };
 
-  const onChangeTimeStartSafe = (d: Date) => {
-    const nextStart = d.getHours() * 60 + d.getMinutes();
+  const onChangeTimeStartSafe = (nextStart: number) => {
+    if (!timeDraftSnapshotRef.current) return;
     const normalized = normalizeTimeRange(nextStart, timeEnd);
     setTimeStart(normalized.timeStart);
     setTimeEnd(normalized.timeEnd);
   };
 
-  const onChangeTimeEndSafe = (d: Date) => {
-    const nextEnd = d.getHours() * 60 + d.getMinutes();
+  const onChangeTimeEndSafe = (nextEnd: number) => {
+    if (!timeDraftSnapshotRef.current) return;
     const normalized = normalizeTimeRange(timeStart, nextEnd);
     setTimeStart(normalized.timeStart);
     setTimeEnd(normalized.timeEnd);
@@ -703,8 +677,10 @@ export default function DateTimeFilter({
 
   // ---- Time 수정 유틸 (시/분을 분단위로) ----
   // ---- 렌더 ----
-  const dateLabel = `${fmtDate(dateStart)} – ${fmtDate(dateEnd)}`;
-  const timeLabel = `${fmtTime(timeStart)} – ${fmtTime(timeEnd)}`;
+  const dateSnapshot = dateModalVisible ? dateDraftSnapshotRef.current : null;
+  const timeSnapshot = timeModalVisible ? timeDraftSnapshotRef.current : null;
+  const dateLabel = `${fmtDate(dateSnapshot?.dateStart ?? dateStart)} – ${fmtDate(dateSnapshot?.dateEnd ?? dateEnd)}`;
+  const timeLabel = `${fmtTime(timeSnapshot?.timeStart ?? timeStart)} – ${fmtTime(timeSnapshot?.timeEnd ?? timeEnd)}`;
   /* 2026.04.22 번역 처리 재구현을 위해 컴포넌트에서 TRANSLATIONS 직접 접근 대신 공용 i18n 훅을 사용하도록 변경 by June */
   const { t } = useI18n();
   /* 2026.04.22 위치 라벨 기본값도 다국어로 노출되도록 빈 상태를 두고 렌더 시 번역 fallback을 사용하도록 변경 by June */
@@ -731,30 +707,42 @@ export default function DateTimeFilter({
     onChange?.(payload);
   };
 
-  const insets = useSafeAreaInsets();
+  const currentDay = clampToToday(new Date());
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZoneLabel = timeZone ? t("filterTimeZone").replace("{zone}", timeZone) : undefined;
+  // iOS can keep the sheet mounted through the native dismissal animation.
+  const sheetDate = dateModalVisible ? null : closingDateRef.current;
+  const sheetTime = timeModalVisible ? null : closingTimeRef.current;
+  const visibleDateStart = sheetDate?.start ?? dateStart;
+  const visibleDateEnd = sheetDate?.end ?? dateEnd;
 
   /* 2026.10.19 Search 버튼 — 시트 안의 초안을 확정해 검색을 돌린다. 검색의 유일한 트리거 by Claude */
-  const isDateRangeInvalid = dateStart.getTime() > dateEnd.getTime();
-  const isSearchDisabled = searching || interactionBlocked;
+  const isDateRangeInvalid =
+    clampToToday(visibleDateStart, currentDay) > clampToToday(visibleDateEnd, currentDay);
+  const isSearchDisabled = searching || interactionBlocked || wheelsScrolling;
+  const isDateSearchDisabled = isSearchDisabled || isDateRangeInvalid || datePresetPending;
 
   const runDateSearch = () => {
-    if (isSearchDisabled || isDateRangeInvalid) return;
+    if (!dateDraftSnapshotRef.current || isDateSearchDisabled || scrollingFields.current.size) return;
     console.log("[FilterSheet] search", { type: "date" });
     /* 닫기와 같은 전환 잠금 — 닫히는 애니메이션 중 재오픈으로 시트가 꼬이지 않게 by Claude */
     lockSheetTransition();
     /* 되돌릴 대상이 없어지므로 스냅샷을 비운다 — 이후 닫기에서 복원되지 않도록 */
     dateDraftSnapshotRef.current = null;
-    setAndroidDateField(null);
+    closingDateRef.current = { start: dateStart, end: dateEnd };
+    cancelDatePreset();
+    resetWheels();
     setDateModalVisible(false);
     emitChange({ dateStart, dateEnd, timeStart, timeEnd });
   };
 
   const runTimeSearch = () => {
-    if (isSearchDisabled) return;
+    if (!timeDraftSnapshotRef.current || isSearchDisabled || scrollingFields.current.size) return;
     console.log("[FilterSheet] search", { type: "time" });
     lockSheetTransition();
     timeDraftSnapshotRef.current = null;
-    setAndroidTimeField(null);
+    closingTimeRef.current = { start: timeStart, end: timeEnd };
+    resetWheels();
     setTimeModalVisible(false);
     emitChange({ dateStart, dateEnd, timeStart, timeEnd });
   };
@@ -789,6 +777,9 @@ export default function DateTimeFilter({
               {dateLabel}
             </Text>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t("reset")}
+              hitSlop={{ top: 10, bottom: 10 }}
               onPress={() => {
                 /* 2026.10.19 칩의 초기화 버튼은 시트 밖이라 Search가 없으므로 즉시 적용 —
                    emitChange에 새 값을 직접 넘긴다(이전엔 state 갱신 전 값이 올라갔다) by Claude */
@@ -809,7 +800,7 @@ export default function DateTimeFilter({
                 });
               }}
             >
-              <ICON_RESET width={70} />
+              <FilterReset label={t("reset")} />
             </TouchableOpacity>
           </TouchableOpacity>
         </View>
@@ -833,6 +824,9 @@ export default function DateTimeFilter({
               {timeLabel}
             </Text>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t("reset")}
+              hitSlop={{ top: 10, bottom: 10 }}
               onPress={() => {
                 /* 2026.10.19 칩의 초기화 버튼은 즉시 적용 — 위 날짜 초기화와 동일 정책 by Claude */
                 setTimeStart(0);
@@ -845,7 +839,7 @@ export default function DateTimeFilter({
                 });
               }}
             >
-              <ICON_RESET width={70} />
+              <FilterReset label={t("reset")} />
             </TouchableOpacity>
           </TouchableOpacity>
         </View>
@@ -885,12 +879,15 @@ export default function DateTimeFilter({
               </Text>
               {/* 2026-02-21 location reset function trigger added by yen*/}
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={t("reset")}
+                hitSlop={{ top: 10, bottom: 10 }}
                 onPress={() => {
                   locationRef.current?.handleReset();
                 }}
               >
                 <View style={styles.filterIcon}>
-                  <ICON_RESET width={70} />
+                  <FilterReset label={t("reset")} />
                 </View>
               </TouchableOpacity>
             </View>
@@ -902,346 +899,112 @@ export default function DateTimeFilter({
         </View>
       </View>
 
-      {/* Date Bottom Sheet START*/}
-      <Modal
+      <FilterSheet
         visible={dateModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => closeDateSheet("request")}
+        title={t("selectDate")}
+        closeLabel={t("filterClose")}
+        onClose={closeDateSheet}
       >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => closeDateSheet("backdrop")}
-        >
-          <Pressable
-            onPress={(event) => event.stopPropagation()}
-            style={[
-              styles.sheet,
-              {
-                paddingBottom:
-                  12 +
-                  Math.max(insets.bottom, Platform.OS === "android" ? 16 : 0),
-              },
-            ]}
-          >
-            <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
-              {/* 헤더 */}
-              <View style={styles.sheetHeader}>
-                <Text style={styles.sheetTitle}>{t("selectDate")}</Text>
-                <View style={{ flexDirection: "row" }}>
-                  <TouchableOpacity
-                    onPress={() => closeDateSheet("header")}
-                    style={{ marginLeft: 16 }}
-                  >
-                    <ICON_CLOSE width={20} height={20} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-              <DatePickersResponsive
-                dateStart={dateStart}
-                dateEnd={dateEnd}
-                onChangeStart={onChangeStartSafe}
-                onChangeEnd={onChangeEndSafe}
-              />
-              {/* 즐겨찾기 */}
-              {/* <View style={styles.favs}>
-                <Fav label="One Year Ago" onPress={favOneYearAgo} />
-                <Fav label="One Month Ago" onPress={favOneMonthAgo} />
-                <Fav label="Past Month" onPress={favPastMonth} />
-                <Fav label="Past Week" onPress={favPastWeek} />
-              </View> */}
-              {/* Favorite */}
-              <View style={styles.presetGrid}>
-                {DATE_PRESETS.map((p) => (
-                  <TouchableOpacity
-                    key={p.key}
-                    activeOpacity={0.9}
-                    style={[
-                      styles.presetBtn,
-                      p.fullWidth && styles.presetBtnFull,
-                    ]}
-                    /* 2026.04.22 비동기 preset 적용 중 Promise 반환 경고를 피하고 기존 버튼 인터랙션 흐름을 유지하기 위해 void 호출로 명시 by June */
-                    onPress={() => void applyDatePreset(p.key)}
-                  >
-                    <LinearGradient
-                      colors={["#2B7FFF", "#AD46FF"]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 0 }}
-                      style={styles.rangeBtnGradient}
-                    >
-                      <Text style={styles.presetTxt}>{t(p.key, p.label)}</Text>
-                    </LinearGradient>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* 2026.10.19 Search — 이 버튼만이 검색을 시작한다. 닫기(X/배경/백버튼)는 아무것도 적용하지 않음 by Claude */}
-              {isDateRangeInvalid ? (
-                <Text style={styles.searchHintTxt}>
-                  {t("invalidDateRange", "Start date is after the end date.")}
-                </Text>
-              ) : null}
-              <TouchableOpacity
-                activeOpacity={0.8}
-                disabled={isSearchDisabled || isDateRangeInvalid}
-                onPress={runDateSearch}
-                style={[styles.presetBtn, styles.presetBtnFull]}
-              >
-                <LinearGradient
-                  colors={
-                    isSearchDisabled || isDateRangeInvalid
-                      ? SEARCH_GRADIENT_DISABLED
-                      : SEARCH_GRADIENT
-                  }
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.rangeBtnGradient}
-                >
-                  <Text style={styles.presetTxt}>
-                    {searching
-                      ? t("searching", "Searching…")
-                      : t("search", "Search")}
-                  </Text>
-                </LinearGradient>
-              </TouchableOpacity>
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
-      {/* Date Bottom Sheet END */}
-
-      {/* Time Bottom Sheet START */}
-      <Modal
-        visible={timeModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => closeTimeSheet("request")}
-      >
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => closeTimeSheet("backdrop")}
-        >
-          <Pressable
-            onPress={(event) => event.stopPropagation()}
-            style={[
-              styles.sheet,
-              {
-                paddingBottom:
-                  12 +
-                  Math.max(insets.bottom, Platform.OS === "android" ? 16 : 0),
-              },
-            ]}
-          >
-            <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
-              {/* 헤더 */}
-              <View style={styles.sheetHeader}>
-                <Text style={styles.sheetTitle}>{t("selectTime")}</Text>
-                <View style={{ flexDirection: "row" }}>
-                  <TouchableOpacity
-                    onPress={() => closeTimeSheet("header")}
-                    style={{ marginLeft: 16 }}
-                  >
-                    <ICON_CLOSE width={20} height={20} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* 2개 피커 */}
-              <View style={styles.row}>
-                {/* 2026.11.11 Android 시간 휠도 날짜 시트와 같은 스타일(카드 테두리, 선택 줄 하이라이트) — 구조/동작은 그대로 by yen */}
-                <View
-                  style={[
-                    styles.pickerBox,
-                    Platform.OS === "android" && styles.androidTimeCard,
-                  ]}
-                >
-                  <DateTimePicker
-                    mode="time"
-                    value={
-                      new Date(
-                        2000,
-                        0,
-                        1,
-                        Math.floor(timeStart / 60),
-                        timeStart % 60,
-                      )
-                    }
-                    onChange={onChangeTimeStartSafe}
-                    /* 날짜 시트와 동일 — 구분선을 카드 배경색으로 숨기고 하이라이트로 대신 표시 */
-                    dividerColor="#ffffff"
-                  />
-                  {Platform.OS === "android" ? (
-                    <View pointerEvents="none" style={styles.androidDateBand} />
-                  ) : null}
-                </View>
-
-                {/* 2026.11.11 Android 시간 휠도 날짜 시트와 같은 스타일(카드 테두리, 선택 줄 하이라이트) — 구조/동작은 그대로 by yen */}
-                <View
-                  style={[
-                    styles.pickerBox,
-                    Platform.OS === "android" && styles.androidTimeCard,
-                  ]}
-                >
-                  <DateTimePicker
-                    mode="time"
-                    value={
-                      new Date(
-                        2000,
-                        0,
-                        1,
-                        Math.floor(timeEnd / 60),
-                        timeEnd % 60,
-                      )
-                    }
-                    onChange={onChangeTimeEndSafe}
-                    /* 날짜 시트와 동일 — 구분선을 카드 배경색으로 숨기고 하이라이트로 대신 표시 */
-                    dividerColor="#ffffff"
-                  />
-                  {Platform.OS === "android" ? (
-                    <View pointerEvents="none" style={styles.androidDateBand} />
-                  ) : null}
-                </View>
-              </View>
-
-              {/* 프리셋 4개 */}
-              <View style={styles.presetGrid}>
-                {PRESETS.map((p) => (
-                  <TouchableOpacity
-                    key={p.label}
-                    style={styles.presetBtn}
-                    activeOpacity={0.8}
-                    onPress={() => {
-                      amplitude.track("tap_time_favorite", {
-                        screen_name: "home",
-                        preset_label: p.label,
-                        time_start_min: p.s,
-                        time_end_min: p.e,
-                      });
-                      applyTimePreset(p.s, p.e);
-                    }}
-                  >
-                    <LinearGradient
-                      colors={["#2B7FFF", "#AD46FF"]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 0 }}
-                      style={styles.rangeBtnGradient}
-                    >
-                      <Text style={styles.presetTxt}>{p.label}</Text>
-                    </LinearGradient>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* all_day */}
-              <TouchableOpacity
-                style={[styles.presetBtn, styles.presetBtnFull]}
-                activeOpacity={0.8}
-                onPress={() => {
-                  amplitude.track("tap_time_favorite", {
-                    screen_name: "home",
-                    preset_label: "all_day",
-                    time_start_min: 0,
-                    time_end_min: 1439,
-                  });
-                  applyTimePreset(0, 1439);
-                }}
-              >
-                <LinearGradient
-                  colors={["#2B7FFF", "#AD46FF"]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.rangeBtnGradient}
-                >
-                  <Text style={styles.presetTxt}>
-                    {t("all_day", "All Times")}
-                  </Text>
-                </LinearGradient>
-              </TouchableOpacity>
-
-              {/* 2026.10.19 Search — 이 버튼만이 검색을 시작한다. 닫기는 아무것도 적용하지 않음 by Claude */}
-              <TouchableOpacity
-                activeOpacity={0.8}
-                disabled={isSearchDisabled}
-                onPress={runTimeSearch}
-                style={[styles.presetBtn, styles.presetBtnFull]}
-              >
-                <LinearGradient
-                  colors={
-                    isSearchDisabled ? SEARCH_GRADIENT_DISABLED : SEARCH_GRADIENT
-                  }
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.rangeBtnGradient}
-                >
-                  <Text style={styles.presetTxt}>
-                    {searching
-                      ? t("searching", "Searching…")
-                      : t("search", "Search")}
-                  </Text>
-                </LinearGradient>
-              </TouchableOpacity>
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
-      {
-        <LocationSelector
-          // 2026-03-04 ref 전달 추가 by yen
-          ref={locationRef}
-          visible={locationModalVisible}
-          onClose={() => closeLocationSheet("selector")}
-          onSelectionChange={({ countries, cities, locationLabel }) => {
-            onLocationChange({ countries, cities, locationLabel });
-            setLocationLabel(locationLabel);
+        <DateFilterWheels
+          boundary="start"
+          today={currentDay}
+          value={visibleDateStart}
+          onChange={date => {
+            if (!dateDraftSnapshotRef.current) return;
+            cancelDatePreset();
+            setDateStart(date);
           }}
-          photos={photos}
-          isPreparing={locationPreparing}
-          preparingMessage={locationPreparingMessage}
-          pendingCityCount={geocodePendingCount}
-          availablePlaces={availablePlaces}
-          searching={searching}
-          onGate={onLocationGate}
+          onWheelScrolling={onWheelScrolling}
+          resetKey={wheelResetKey}
         />
-      }
-      {/* Time Bottom Sheet END */}
+        <DateFilterWheels
+          boundary="end"
+          today={currentDay}
+          value={visibleDateEnd}
+          onChange={date => {
+            if (!dateDraftSnapshotRef.current) return;
+            cancelDatePreset();
+            setDateEnd(date);
+          }}
+          onWheelScrolling={onWheelScrolling}
+          resetKey={wheelResetKey}
+        />
+        {[0, 2, 4].map(index => (
+          <View key={index} style={styles.sheetRow}>
+            {DATE_PRESETS.slice(index, index + 2).map(preset => (
+              <FilterButton paired key={preset.key} label={t(preset.key)}
+                onPress={() => void applyDatePreset(preset.key)} />
+            ))}
+          </View>
+        ))}
+        <FilterButton label={t("all_times")} onPress={() => void applyDatePreset("all_times")} />
+        {isDateRangeInvalid && (
+          <Text style={styles.searchHintTxt}>{t("invalidDateRange")}</Text>
+        )}
+        <FilterButton label={t(searching ? "searching" : "search")}
+          disabled={isDateSearchDisabled} onPress={runDateSearch} />
+        {timeZoneLabel && <Text style={styles.timeZone}>{timeZoneLabel}</Text>}
+      </FilterSheet>
+
+      <FilterSheet
+        visible={timeModalVisible}
+        title={t("selectTime")}
+        closeLabel={t("filterClose")}
+        onClose={closeTimeSheet}
+      >
+        <View style={styles.sheetRow}>
+          <TimeFilterWheels boundary="start" value={sheetTime?.start ?? timeStart} onChange={onChangeTimeStartSafe}
+            onWheelScrolling={onWheelScrolling} resetKey={wheelResetKey} />
+          <TimeFilterWheels boundary="end" value={sheetTime?.end ?? timeEnd} onChange={onChangeTimeEndSafe}
+            onWheelScrolling={onWheelScrolling} resetKey={wheelResetKey} />
+        </View>
+        {[0, 2].map(index => (
+          <View key={index} style={styles.sheetRow}>
+            {PRESETS.slice(index, index + 2).map(preset => (
+              <FilterButton paired key={preset.label} label={preset.label} onPress={() => {
+                amplitude.track("tap_time_favorite", {
+                  screen_name: "home",
+                  preset_label: preset.label,
+                  time_start_min: preset.s,
+                  time_end_min: preset.e,
+                });
+                applyTimePreset(preset.s, preset.e);
+              }} />
+            ))}
+          </View>
+        ))}
+        <FilterButton label={t("all_day")} onPress={() => {
+          amplitude.track("tap_time_favorite", {
+            screen_name: "home",
+            preset_label: "all_day",
+            time_start_min: 0,
+            time_end_min: 1439,
+          });
+          applyTimePreset(0, 1439);
+        }} />
+        <FilterButton label={t(searching ? "searching" : "search")}
+          disabled={isSearchDisabled} onPress={runTimeSearch} />
+        {timeZoneLabel && <Text style={styles.timeZone}>{timeZoneLabel}</Text>}
+      </FilterSheet>
+      <LocationSelector
+        ref={locationRef}
+        visible={locationModalVisible}
+        onClose={() => closeLocationSheet("selector")}
+        onSelectionChange={({ countries, cities, locationLabel }) => {
+          onLocationChange({ countries, cities, locationLabel });
+          setLocationLabel(locationLabel);
+        }}
+        photos={photos}
+        isPreparing={locationPreparing}
+        preparingMessage={locationPreparingMessage}
+        pendingCityCount={geocodePendingCount}
+        availablePlaces={availablePlaces}
+        searching={searching}
+        onGate={onLocationGate}
+      />
     </View>
   );
 }
-
-/* ---------------- UI 컴포넌트 ---------------- */
-type ChipProps = {
-  label: string;
-  onPress: () => void;
-  onReset: () => void;
-};
-
-// const Chip = ({ label, onPress, onReset }: ChipProps) => (
-//   <TouchableOpacity onPress={onPress} style={styles.chip}>
-//     <Text style={styles.chipTxt}>{label}</Text>
-//     {/* <TouchableOpacity onPress={onReset} style={{ marginLeft: 6 }}>
-//         <Text style={{ fontWeight: '700' }}>Reset</Text>
-//       </TouchableOpacity> */}
-//   </TouchableOpacity>
-// );
-
-type FavProps = {
-  label: string;
-  onPress: () => void;
-};
-
-/*
-const Fav = ({ label, onPress }: FavProps) => (
-  <TouchableOpacity onPress={onPress}>
-    <LinearGradient
-      colors={["#2B7FFF", "#AD46FF"]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 0 }}
-      style={styles.quickBtnGradient}
-    >
-      <Text style={styles.favTxt}>{label}</Text>
-    </LinearGradient>
-  </TouchableOpacity>
-);*/
 
 /* ---------------- 스타일 ---------------- */
 const styles = StyleSheet.create({
@@ -1263,12 +1026,6 @@ const styles = StyleSheet.create({
     flex: 1, // ← 레이블 옆에서 가능한 공간을 전부 차지함
     marginLeft: 12,
   },
-  filterLabel: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#777",
-    width: 65, // ← 레이블 길이를 고정해야 줄바꿈 안 생김
-  },
   filterIcon: {
     alignItems: "center",
     justifyContent: "center",
@@ -1277,11 +1034,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#000",
     flex: 1,
-  },
-  filterEdit: {
-    fontSize: 10,
-    color: "#3478f6",
-    marginLeft: 12,
   },
   filterPanel: {
     //borderTopWidth: 1,
@@ -1312,179 +1064,54 @@ const styles = StyleSheet.create({
     elevation: 0,
     shadowOpacity: 0,
   },
-  filterTitle: {
-    fontSize: 12,
-    color: "#888",
-    width: 90, // 왼쪽 제목 폭 고정해서 정렬
-  },
   filterValueArea: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-  chip: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#ccc",
-    borderRadius: 20,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginRight: 8,
-  },
 
-  chipTxt: { fontSize: 12, color: "#000" },
-  resetBtn: { marginLeft: "auto" },
-  resetTxt: { color: "#3478f6", fontWeight: "600" },
-  thumb: {
-    width: "24%",
-    aspectRatio: 1,
-    backgroundColor: "#ddd",
-    margin: "0.5%",
-    borderRadius: 6,
+  resetBadge: {
+    flexDirection: "row", alignItems: "center", gap: 4, minHeight: 28,
+    paddingHorizontal: 6, paddingVertical: 4, borderRadius: 6, marginLeft: 4, maxWidth: 130,
   },
+  resetBadgeText: { flexShrink: 1, color: "#FFF", fontSize: 11, fontWeight: "700" },
   modalBackdrop: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0,0,0,0.35)",
+    alignItems: "center",
+    backgroundColor: "rgba(23,33,51,0.40)",
   },
   sheet: {
-    backgroundColor: "#fff",
+    width: "100%",
+    maxWidth: 800,
+    maxHeight: "100%",
+    flexShrink: 1,
+    backgroundColor: "#FFF",
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
-    padding: 12,
-    maxHeight: "80%",
-  },
-  sheetHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  sheetTitle: { fontWeight: "600", fontSize: 15, color: "#000" },
-  link: { color: "#3478f6", fontWeight: "600" },
-  row: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: 8,
-    color: "#000",
-  },
-  section: { fontWeight: "600", color: "#000" },
-  pickerBox: {
-    width: "49%",
-    borderWidth: 1,
-    borderColor: "#eee",
-    borderRadius: 12,
-    ...Platform.select({
-      ios: { height: VISIBLE_HEIGHT }, // 3줄
-      android: {
-        // 안드로이드는 휠 자체가 더 커서 높이를 충분히 주고 잘라내지 않음
-        height: 130,
-      },
-    }),
     overflow: "hidden",
-    position: "relative",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#fff", // 모달 배경과 동일해야 덮개가 티 안남
-    color: "#000",
-    marginBottom: 0,
   },
-  cover: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    backgroundColor: "#fff", // 모달 바탕색과 동일
-    zIndex: 10,
-  },
-  pickerBoxStack: { width: "100%", marginTop: 5 },
-  /* 2026.11.08 Android 날짜 휠 카드/라벨/선택 줄 하이라이트 by yen */
-  androidDateWrap: { marginTop: 8, gap: 10 },
-  androidDateLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#314158",
-    marginBottom: 6,
-    marginLeft: 2,
-  },
-  androidDateCard: {
-    height: 130,
-    borderWidth: 1,
-    borderColor: "#E5E7EB",
-    borderRadius: 14,
-    backgroundColor: "#fff",
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  androidDateBand: {
-    position: "absolute",
-    left: 8,
-    right: 8,
-    top: (130 - 2 - ANDROID_DATE_BAND_HEIGHT) / 2,
-    height: ANDROID_DATE_BAND_HEIGHT,
-    borderRadius: 10,
-    backgroundColor: "rgba(43, 127, 255, 0.10)",
-  },
-  /* 2026.11.11 Android 시간 휠 카드 — 날짜 카드(androidDateCard)와 같은 테두리 by yen */
-  androidTimeCard: {
-    borderColor: "#E5E7EB",
-    borderRadius: 14,
-  },
-  favs: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 12 },
-  favBtn: {
-    backgroundColor: "#F3F4F6",
-    borderWidth: 1,
-    borderColor: "#F3F4F6",
-    borderRadius: 20,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    marginRight: 0,
-    marginBottom: 0,
-  },
-  favTxt: { fontSize: 9, fontWeight: "800", color: "#FFF" },
-
-  presetGrid: {
-    marginTop: 12,
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-  },
-  presetBtn: {
-    width: "49%",
-    //borderWidth: 1,
-    //borderColor: '#999',
-    borderRadius: 10,
-    paddingVertical: 0,
-    marginBottom: 5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  presetBtnFull: {
-    width: "100%",
-    borderColor: "#999",
-    //paddingVertical: 12,
-  },
-  presetTxt: {
-    fontWeight: "600",
-    color: "#FFF",
-  },
-
-  quickBtnGradient: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 14,
-  },
-
+  sheetScroll: { flexGrow: 0, flexShrink: 1 },
+  sheetContent: { paddingHorizontal: 14, paddingTop: 8, gap: 10 },
+  sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  sheetTitle: { flex: 1, fontWeight: "700", fontSize: 20, color: "#273247" },
+  sheetClose: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
+  sheetRow: { flexDirection: "row", gap: 10 },
+  presetBtn: { minWidth: 0, borderRadius: 15 },
+  pairedBtn: { flex: 1 },
+  presetPressed: { opacity: 0.8 },
+  presetTxt: { textAlign: "center", fontSize: 15, fontWeight: "600", color: "#FFF" },
   rangeBtnGradient: {
+    flexGrow: 1,
+    minHeight: 48,
     paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    width: "100%",
+    paddingHorizontal: 8,
+    borderRadius: 15,
     justifyContent: "center",
     alignItems: "center",
   },
+  timeZone: { marginTop: 3, color: "#778399", fontSize: 11 },
   searchHintTxt: {
     marginTop: 8,
     textAlign: "center",

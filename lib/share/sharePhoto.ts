@@ -56,7 +56,7 @@ const resolveShareSource = async (uri: string, assetId?: string | null) => {
   return { source, filename };
 };
 
-export type SharePhotoParams = {
+type SharePhotoParams = {
   uri: string;
   assetId?: string | null;
   message?: string;

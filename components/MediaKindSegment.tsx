@@ -16,10 +16,10 @@ type Props = {
 };
 
 const OPTIONS = [
-  { value: "photos", key: "mediaKindPhotos", fallback: "Photos" },
-  { value: "screenshots", key: "mediaKindScreenshots", fallback: "Screenshots" },
+  { value: "photos", key: "mediaKindPhotos" },
+  { value: "screenshots", key: "mediaKindScreenshots" },
   /* 2026.11.15 Others 추가 by yen */
-  { value: "others", key: "mediaKindOthers", fallback: "Others" },
+  { value: "others", key: "mediaKindOthers" },
 ] as const;
 
 export default function MediaKindSegment({ value, onChange, disabled }: Props) {
@@ -36,7 +36,7 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
             adjustsFontSizeToFit
             minimumFontScale={0.8}
           >
-            {t(option.key, option.fallback)}
+            {t(option.key)}
           </Text>
         );
 

@@ -6,7 +6,7 @@ import PhotoDetailViewer from "@/components/PhotoDetailViewer";
 import ShowOnMap from "@/components/ShowOnMap";
 import { Photo } from "@/types/Photo";
 import { Ionicons } from "@expo/vector-icons";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useFocusEffect } from "@react-navigation/native";
 // import { useNavigation } from '@react-navigation/native';
 /* 2026.10.12 그리드 썸네일을 expo-image로 교체 — 메모리/디스크 캐시, 리스트 리사이클링, 재렌더 시 재요청 방지 by Claude */
 import { Image as ExpoImage } from "expo-image";
@@ -32,7 +32,6 @@ import {
   Platform,
   StyleSheet,
   TouchableOpacity,
-  useColorScheme,
   View,
 } from "react-native";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
@@ -43,7 +42,6 @@ import { sharePhoto } from "@/lib/share/sharePhoto";
 
 import { useRewardGate } from "@/components/context/RewardGateContext";
 import { useSlideshowTime } from "@/components/context/SlideshowTimeContext";
-import { useTheme } from "@/components/context/ThemeContext";
 import { useI18n } from "@/components/context/useI18n";
 import { useUserData } from "@/components/context/UserDataContext";
 import { TranslationKey } from "@/constants/Translations";
@@ -195,7 +193,6 @@ const PLACE_BACKFILL_MAX_ERROR_STREAK = 3;
 // Responsive image grid calculations
 const screenWidth = Dimensions.get("window").width;
 const screenHeight = Dimensions.get("window").height;
-const minImageWidth = 100;
 const horizontalPadding = 4;
 const imageMargin = 2;
 const numColumns = 5;
@@ -217,7 +214,6 @@ const DEFAULT_LOCATION_RANGE_DAYS = 31;
 const INCREMENTAL_DATE_RELOAD_MAX_SHIFT_DAYS = 1;
 const INCREMENTAL_DATE_RELOAD_MAX_BASE_SIZE = 600;
 /* 2026.05.28 DB 인덱스가 아직 과거 날짜까지 도달하지 않은 경우 false-empty를 막기 위해 날짜 범위 도달까지 MediaLibrary를 제한 스캔하는 상한 by June */
-const DATE_RANGE_FALLBACK_MAX_PAGES = 1000;
 
 type DateTimeFilterState = {
   dateStart: Date;
@@ -418,7 +414,6 @@ const GRID_ROW_HEIGHT = imageWidth + imageMargin * 2;
 export default function HomeScreen() {
   const router = useRouter();
   const navigation = useNavigation();
-  const { isDarkTheme, colors } = useTheme();
   /* 2026.04.22 홈 화면의 하드코딩 문구를 다국어로 전환하기 위해 공용 i18n 훅을 사용하도록 변경 by June */
   const { t, language } = useI18n();
   //	const { userData, updateUserData } = useUserData();
@@ -434,21 +429,11 @@ export default function HomeScreen() {
     navigation.setOptions({ headerShown: false });
   }, [navigation]);
 
-  const [images, setImages] = useState<any[]>([]);
 
-  const handleOpenSettings = () => {
-    //navigation.navigate('Settings'); // 실제 설정 스크린 이름으로 바꿔 사용
-    console.log("Move to Setting page");
-    const handleOpenSettings = () => {
-      amplitude.track("tap_settings_button", {
-        screen_name: "home",
-      });
-    };
-  };
 
-  const [error, setError] = useState<string | null>(null);
+  const [error] = useState<string | null>(null);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
-  const [isScanning, setIsScanning] = useState(false);
+  const [isScanning] = useState(false);
   const [progress, setProgress] = useState<{
     loaded: number;
     total: number | null;
@@ -465,8 +450,6 @@ export default function HomeScreen() {
     geocodeCached: 0,
     geocodePending: 0,
   });
-  const colorScheme = useColorScheme();
-  const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
   /* 2026.05.06 썸네일 선노출 이후 위치 팔로업 작업의 중복 실행을 막기 위해 in-flight ref를 추가 by June */
   /* 2026.05.06 기본 화면 위치 팔로업이 겹쳐 돌며 state 갱신 순서가 꼬이지 않도록 단일 실행 가드를 두기 위해 추가 by June */
@@ -487,7 +470,6 @@ export default function HomeScreen() {
   const [photosAll, setPhotosAll] = useState<Photo[]>([]); // 날짜/시간 기준 원본 사진
   const [endCursor, setEndCursor] = useState<string | null>(null); // MediaLibrary가 돌려주는 다음 페이지 커서 문자열
   const [hasNextPage, setHasNextPage] = useState<boolean>(true); // 다음 페이지 있는지 여부
-  const [loading, setLoading] = useState<boolean>(false);
 
   const [viewerVisible, setViewerVisible] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
@@ -539,7 +521,7 @@ export default function HomeScreen() {
   /** 2026.03.26 By June - 사진 목록/페이지네이션 관련 */
   const [initialLoading, setInitialLoading] = useState(false);
   const [backgroundLoading, setBackgroundLoading] = useState(false);
-  const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
+  const [emptyMessage, setEmptyMessage] = useState<TranslationKey | null>(null);
   const [didInitialLoad, setDidInitialLoad] = useState(false);
   const requestInFlightRef = useRef(false);
   const initialLoadStartedRef = useRef(false);
@@ -609,7 +591,6 @@ export default function HomeScreen() {
   );
 
   // ----- amplitude tracking helpers -----
-  const is_amp_ready_ref = useRef(false);
   const home_view_start_ms_ref = useRef<number>(Date.now());
 
   // swipe threshold tracking (viewer)
@@ -682,11 +663,6 @@ export default function HomeScreen() {
     ),
   );
   const defaultRangeStart = defaultRangeStartRef.current;
-  /* 2026.04.15 threeYearsAgo도 동일하게 참조 고정해 향후 필터 확장 시 의존성 루프를 예방하기 위해 수정 by June */
-  const threeYearsAgoRef = useRef(
-    new Date(today.getFullYear() - 3, today.getMonth(), today.getDate()),
-  );
-  const threeYearsAgo = threeYearsAgoRef.current;
 
   const INITIAL_TARGET_COUNT = 30;
   const FILTER_RESET_TARGET_COUNT = 30;
@@ -694,31 +670,10 @@ export default function HomeScreen() {
   const FETCH_PAGE_SIZE = 30;
 
   /* 2026.04.22 빈 상태 문구를 다국어로 표시하기 위해 하드코딩 문자열을 번역 키 기반으로 교체 by June */
-  const EMPTY_RECENT_3Y_MESSAGE = t(
-    "noRecent3YearsPhotos",
-    "No photos in the last 3 years.",
-  );
-  const EMPTY_DEFAULT_MESSAGE = t("noPhotosFound", "No photos found");
+  const EMPTY_DEFAULT_MESSAGE = "noPhotosFound";
   const EMPTY_DEFAULT_DESC = t(
     "tryExpandingFilters",
-    "Try expanding the filters.",
   );
-
-  const sortPhotosByTakenAtDesc = (items: Photo[]) => {
-    return [...items].sort((a, b) => {
-      const aTime =
-        typeof a.takenAt === "number" && Number.isFinite(a.takenAt)
-          ? a.takenAt
-          : Number.MIN_SAFE_INTEGER;
-
-      const bTime =
-        typeof b.takenAt === "number" && Number.isFinite(b.takenAt)
-          ? b.takenAt
-          : Number.MIN_SAFE_INTEGER;
-
-      return bTime - aTime;
-    });
-  };
 
   const [filter, setFilter] = useState<FilterState>({
     dateStart: defaultRangeStart,
@@ -807,6 +762,15 @@ export default function HomeScreen() {
     isUnlocked: isLocationFeatureUnlockActive,
     requestAccess: requestRewardAccess,
   } = useRewardGate();
+  const rewardRoute = useRef<AbortController | null>(null);
+  useFocusEffect(useCallback(() => {
+    const controller = new AbortController();
+    rewardRoute.current = controller;
+    return () => {
+      controller.abort();
+      rewardRoute.current = null;
+    };
+  }, []));
   /* 2026.10.19 재무장마다 증가하는 nonce — 상태값이 그대로(예: 이미 search-prompt)면
      자동 시작 effect가 다시 돌지 않아 Search가 아무 일도 하지 않는 경우가 생긴다 by Claude */
   const [locationSearchArmNonce, setLocationSearchArmNonce] = useState(0);
@@ -2181,7 +2145,7 @@ export default function HomeScreen() {
          - '위치 정보 없음' 항목은 좌표가 없는 사진을 포함
          - 도시는 정밀/근사 어느 이름이든 선택 라벨(및 그 별칭)과 일치하면 매칭
          - 위치를 모르는 사진은 도시 필터를 통과하지 않음 by Claude */
-      const noLocationLabel = t("othersNoLocation", "Others (no location)");
+      const noLocationLabel = t("othersNoLocation");
       const wantsNoLocation = countries.includes(noLocationLabel);
       const selectedCountries = countries.filter(
         (name) => name !== noLocationLabel,
@@ -2549,19 +2513,17 @@ export default function HomeScreen() {
      - 팝업 닫음 → 31일로 줄여 게이트 해제(기존 거절 동작 유지) */
   useEffect(() => {
     if (locationSearchWorkflowStatus !== "ad-required") return;
-    let cancelled = false;
+    const controller = new AbortController();
     void (async () => {
-      const granted = await requestRewardAccess("olderPhotos");
-      if (cancelled) return;
+      const granted = await requestRewardAccess("olderPhotos", controller.signal);
+      if (controller.signal.aborted) return;
       if (granted) {
         setLocationSearchWorkflowStatus("search-prompt");
       } else {
         handleExtendedFeatureDecline();
       }
     })();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [
     locationSearchWorkflowStatus,
     requestRewardAccess,
@@ -2918,7 +2880,7 @@ export default function HomeScreen() {
 
       /* 2026.10.19 위치 정보가 없는 사진 묶음 — PicQly-T의 Others 항목과 동일 by Claude */
       if (await hasPhotosWithoutLocation()) {
-        options.push({ country: t("othersNoLocation", "Others (no location)"), city: null });
+        options.push({ country: t("othersNoLocation"), city: null });
       }
 
       cityAliasesRef.current = aliases;
@@ -3379,7 +3341,7 @@ export default function HomeScreen() {
     (currentFilter: FilterState) => {
       /* 2026.10.18 국가/도시 조건을 SQL로 내림 — UI는 표시명으로 선택하므로 A3 코드로 역변환 by Claude */
       /* 2026.10.19 '위치 정보 없음' 항목은 국가 코드가 아니므로 분리해서 처리 by Claude */
-      const noLocationLabel = t("othersNoLocation", "Others (no location)");
+      const noLocationLabel = t("othersNoLocation");
       const includeNoLocation =
         currentFilter.countries.includes(noLocationLabel);
       const selectedCountryNames = currentFilter.countries.filter(
@@ -3675,7 +3637,6 @@ export default function HomeScreen() {
       };
     },
     [
-      EMPTY_DEFAULT_MESSAGE,
       buildBaseDateTimeFilter,
       dayEndNextMs,
       dayStartMs,
@@ -3910,7 +3871,6 @@ export default function HomeScreen() {
       return true;
     },
     [
-      EMPTY_DEFAULT_MESSAGE,
       dayEndNextMs,
       dayStartMs,
       dedupePhotosByUri,
@@ -4134,15 +4094,14 @@ export default function HomeScreen() {
     if (!canAskAgain) {
       /* 2026.04.22 권한 거부 안내 알럿을 다국어로 통일해 언어 설정과 사용자 안내 문구를 일치시키기 위해 수정 by June */
       Alert.alert(
-        t("permissionRequiredTitle", "Permission Required"),
+        t("permissionRequiredTitle"),
         t(
           "photoPermissionSettingsMessage",
-          "To display photos, allow photo access in Settings.",
         ),
         [
-          { text: t("cancel", "Cancel"), style: "cancel" },
+          { text: t("cancel"), style: "cancel" },
           {
-            text: t("goToSettings", "Open Settings"),
+            text: t("goToSettings"),
             onPress: () => {
               Linking.openSettings().catch(() => {
                 console.log("openSettings failed");
@@ -4154,8 +4113,8 @@ export default function HomeScreen() {
     } else {
       /* 2026.04.22 재요청 가능 상태의 권한 알럿도 다국어 처리해 언어별 UX 일관성을 유지하기 위해 수정 by June */
       Alert.alert(
-        t("permissionRequiredTitle", "Permission Required"),
-        t("photoPermissionRequired", "Photo access permission is required."),
+        t("permissionRequiredTitle"),
+        t("photoPermissionRequired"),
       );
     }
 
@@ -4249,125 +4208,6 @@ export default function HomeScreen() {
     fetchAssetsPage,
     showLocationSearchPhaseText,
   ]);
-
-  /** 날짜 범위 전용 fallback. 현재는 MediaLibrary 자체 createdAfter/createdBefore 질의를 사용해
-      선택한 날짜 범위에서만 최신순 페이지네이션을 수행하도록 변경 by June */
-  const collectPhotosForDateRangeFallback = async ({
-    currentFilter,
-    targetCount,
-    startCursor = null,
-    mode,
-    maxPages = DATE_RANGE_FALLBACK_MAX_PAGES,
-  }: {
-    currentFilter: FilterState;
-    targetCount: number;
-    startCursor?: string | null;
-    mode: "initial" | "background" | "append" | "filter-reset";
-    maxPages?: number;
-  }) => {
-    /* 2026.06.02 선택한 날짜 범위를 MediaLibrary에 직접 전달해 최신->과거 전역 스캔을 제거 by June */
-    const collectStartedAt = Date.now();
-    const rangeStartMs = dayStartMs(currentFilter.dateStart);
-    const rangeEndNextMs = dayEndNextMs(currentFilter.dateEnd);
-    let cursor: string | null = startCursor;
-    let nextPage = true;
-    let totalCount = 0;
-    let pageCount = 0;
-    let reachedDateWindow = false;
-    let passedDateWindow = false;
-    const collected: Photo[] = [];
-
-    while (
-      nextPage &&
-      collected.length < targetCount &&
-      pageCount < maxPages &&
-      !passedDateWindow
-    ) {
-      pageCount += 1;
-      const result = await fetchAssetsPage({
-        after: cursor,
-        first: FETCH_PAGE_SIZE,
-        createdAfter: rangeStartMs,
-        createdBefore: rangeEndNextMs,
-      });
-
-      totalCount = result.totalCount ?? totalCount;
-      const assets = result.assets ?? [];
-      const timestamps = assets
-        .map((asset) => getAssetTimestampMs(asset))
-        .filter((ts): ts is number => typeof ts === "number");
-
-      const newestMs = timestamps.length ? Math.max(...timestamps) : null;
-      const oldestMs = timestamps.length ? Math.min(...timestamps) : null;
-      reachedDateWindow = reachedDateWindow || assets.length > 0;
-
-      const dateTimeMatched = assets.filter((asset) =>
-        matchesDateTimeFilter(asset, currentFilter),
-      );
-
-      const needsLocation = shouldUseGeocoding(currentFilter, mode);
-      let photosChunk = await hydrateAssetsToPhotos(dateTimeMatched, {
-        enrichLocationOnAndroid: needsLocation,
-      });
-
-      if (needsLocation) {
-        photosChunk = await imagesWithLocation(photosChunk, {
-          maxLookups: 60,
-          precision: 2,
-          delayMs: 150,
-        });
-      }
-
-      const locationMatched = applyLocationFilter(photosChunk, currentFilter);
-      collected.push(...locationMatched);
-
-      cursor = result.endCursor ?? null;
-      nextPage = result.hasNextPage;
-
-      /* 같은 날짜 범위 내 페이징이므로 더 이상 다음 페이지가 없거나 targetCount를 채우면 종료 */
-      if (!nextPage || assets.length === 0) {
-        passedDateWindow = true;
-      }
-
-      console.log("[PhotoLoad] medialibrary date fallback page", {
-        mode,
-        pageCount,
-        fetched: assets.length,
-        matched: locationMatched.length,
-        collected: collected.length,
-        newest: newestMs ? new Date(newestMs).toISOString() : null,
-        oldest: oldestMs ? new Date(oldestMs).toISOString() : null,
-        reachedDateWindow,
-        passedDateWindow,
-        hasNextPage: nextPage,
-      });
-    }
-
-    const hasNextPageForRange =
-      collected.length >= targetCount ? nextPage : nextPage && !passedDateWindow;
-
-    console.log("[PhotoLoad] medialibrary date fallback done", {
-      mode,
-      pageCount,
-      collected: collected.length,
-      targetCount,
-      reachedDateWindow,
-      passedDateWindow,
-      maxPages,
-      hasNextPage: hasNextPageForRange,
-      elapsedMs: Date.now() - collectStartedAt,
-    });
-
-    return {
-      photos: collected,
-      endCursor: cursor,
-      hasNextPage: hasNextPageForRange,
-      totalCount,
-      pageCount,
-      reachedDateWindow,
-      passedDateWindow,
-    };
-  };
 
   /** 앱 기동 후 초기 진입 시 사진 로드 빠르게 처리 */
   const loadInitialPhotos = useCallback(async () => {
@@ -4777,8 +4617,8 @@ export default function HomeScreen() {
       console.log("reload error:", err);
       /* 2026.04.22 필터 재조회 실패 알럿을 다국어 키로 전환해 비영어권 사용자도 즉시 원인을 이해할 수 있도록 수정 by June */
       Alert.alert(
-        t("errorTitle", "Error"),
-        t("reloadPhotosError", "There was a problem while reloading photos."),
+        t("errorTitle"),
+        t("reloadPhotosError"),
       );
     } finally {
       /* 2026.04.22 필터 재검색 시간을 경로/결과건수와 함께 기록해 긴 기간 필터 성능 회귀를 빠르게 검출하기 위해 계측을 추가 by June */
@@ -5007,10 +4847,6 @@ export default function HomeScreen() {
   );
   /** 2026.03.26 By June END */
 
-  const PAGE_SIZE = 50;
-  const { dateStart, dateEnd, timeStart, timeEnd, countries, cities } = filter;
-
-  const loadCountRef = useRef(0);
   /* 2026.06.03 All Dates에서 실제 갤러리 최저 촬영일을 반복 탐색하지 않도록 세션 캐시와 in-flight ref를 추가 by June */
   const oldestGalleryDateRef = useRef<Date | null>(null);
   const oldestGalleryDateResolvedRef = useRef(false);
@@ -5088,322 +4924,6 @@ export default function HomeScreen() {
 
     return oldestGalleryDatePromiseRef.current;
   }, []);
-
-  const loadPhotos = useCallback(
-    async ({ reset = false }: { reset?: boolean } = {}) => {
-      // 딜레이 처리 제대로 되는지 테스트 START
-      loadCountRef.current += 1;
-      console.log(`[LOAD #${loadCountRef.current}]`, new Date().toISOString());
-      // 딜레이 처리 제대로 되는지 테스트 END
-
-      // 1) 권한 확인
-      const { status, canAskAgain } = await MediaLibrary.getPermissionsAsync();
-
-      let hasPerm = status === "granted";
-
-      if (!hasPerm && canAskAgain) {
-        const req = await MediaLibrary.requestPermissionsAsync(false);
-        hasPerm = req.status === "granted";
-      }
-
-      if (!hasPerm) {
-        /* 2026.04.22 구 로딩 경로의 권한 알럿도 다국어 처리해 예외 경로에서 언어가 섞이지 않도록 수정 by June */
-        Alert.alert(
-          t("permissionRequiredTitle", "Permission Required"),
-          t("photoPermissionRequired", "Photo access permission is required."),
-        );
-        return;
-      } else {
-        console.log("Access permit OK");
-      }
-
-      // 2) 중복 호출 / 페이지 끝 체크
-      if (loading) return;
-      if (!reset && !hasNextPage) return;
-
-      setLoading(true);
-
-      try {
-        // 3) 한 페이지 가져오기
-        const result = await MediaLibrary.getAssetsAsync({
-          first: PAGE_SIZE,
-          mediaType: MediaLibrary.MediaType.photo,
-          after: reset ? undefined : (endCursor ?? undefined),
-          sortBy: [MediaLibrary.SortBy.creationTime],
-        });
-
-        updateTotalPhotos(result.totalCount ?? 0);
-        console.log("PHOTO COUNT:", photosAll.length);
-        const assets = result.assets ?? [];
-
-        // 4) 날짜/시간 필터
-        const filtered = assets.filter((a) => {
-          const created =
-            a.creationTime && a.creationTime > 0 ? a.creationTime : null;
-
-          const modified =
-            a.modificationTime && a.modificationTime > 0
-              ? a.modificationTime
-              : null;
-
-          const tsMs = created ?? modified;
-
-          console.log(
-            "creation:",
-            a.creationTime,
-            "mod:",
-            a.modificationTime,
-            "tsMs:",
-            tsMs,
-          );
-
-          // 1) 진짜로 둘 다 없으면 어떻게 할지 정책
-          if (!tsMs) {
-            // A. 날짜 모르는 애는 아예 빼고 싶으면:
-            // return false;
-
-            // B. 일단은 보여주고 싶으면:
-            return true;
-          }
-
-          if (tsMs < dayStartMs(dateStart) || tsMs >= dayEndNextMs(dateEnd)) {
-            return false;
-          }
-
-          return inTimeWindow(tsMs, timeStart, timeEnd);
-        });
-
-        console.log("filtered length:::", filtered.length);
-
-        // 5) 상세 정보 + 위치 포함해서 Photo로 매핑
-        const baseInfos: Photo[] = await Promise.all(
-          filtered.map(async (a) => {
-            try {
-              const info = await MediaLibrary.getAssetInfoAsync(a.id);
-              const uri = info?.localUri ?? info?.uri ?? a.uri;
-
-              return {
-                uri,
-                assetId: a.id,
-                takenAt: info?.creationTime ?? a.creationTime ?? null,
-                location: info?.location
-                  ? {
-                      latitude: Number(info.location.latitude),
-                      longitude: Number(info.location.longitude),
-                    }
-                  : null,
-              };
-            } catch (e) {
-              // 실패 시에도 최소한 안 죽게
-              return {
-                uri: a.uri,
-                assetId: a.id,
-                takenAt: a.creationTime ?? null,
-                location: (a as any).location
-                  ? {
-                      latitude: Number((a as any).location.latitude),
-                      longitude: Number((a as any).location.longitude),
-                    }
-                  : null,
-              };
-            }
-          }),
-        );
-
-        console.log("photos.length 1: ", photos.length);
-
-        // 6) 위치 정보 기반으로 country/city 붙이기
-        const withPlaces = await imagesWithLocation(baseInfos, {
-          maxLookups: 60,
-          precision: 2,
-          delayMs: 150,
-        });
-        const filteredWithLocation = withPlaces.filter((photo) => {
-          if (countries.length === 0 && cities.length === 0) {
-            return true;
-          }
-          // 2026-05-12: '모든 위치' 선택 시 사진이 모두 사라지는 버그 수정 - "All" 센티널은 해당 축에 위치값이 있는 사진을 의미하도록 처리 by yen
-          if (cities.length > 0) {
-            const city = photo.city ?? "";
-            return cities.includes("All") ? city !== "" : cities.includes(city);
-          }
-          const country = photo.country ?? "";
-          return countries.includes("All")
-            ? country !== ""
-            : countries.includes(country);
-        });
-        // 7) 상태 업데이트
-        setPhotos((prev) => {
-          const merged = reset
-            ? filteredWithLocation
-            : [...prev, ...filteredWithLocation];
-
-          return sortPhotosByTakenAtDesc(merged);
-        });
-        setEndCursor(result.endCursor ?? null);
-        setHasNextPage(result.hasNextPage);
-      } catch (err) {
-        console.log("MediaLibrary 오류:", err);
-        /* 2026.04.22 사진 로드 실패 알럿을 다국어로 통일해 오류 메시지 현지화 누락을 방지하기 위해 수정 by June */
-        Alert.alert(
-          t("errorTitle", "Error"),
-          t("loadPhotosError", "There was a problem while loading photos."),
-        );
-      } finally {
-        setLoading(false);
-      }
-    },
-    [loading, hasNextPage, endCursor, filter, t],
-  );
-
-  /** 2026.03.26 by June */
-  const loadPhotosForFilterReset = useCallback(async () => {
-    if (loading) return;
-
-    const { status, canAskAgain } = await MediaLibrary.getPermissionsAsync();
-
-    let hasPerm = status === "granted";
-
-    if (!hasPerm && canAskAgain) {
-      const req = await MediaLibrary.requestPermissionsAsync(false);
-      hasPerm = req.status === "granted";
-    }
-
-    if (!hasPerm) {
-      /* 2026.04.22 필터 리셋 경로의 권한 알럿을 다국어 처리해 분기별 메시지 편차를 제거하기 위해 수정 by June */
-      Alert.alert(
-        t("permissionRequiredTitle", "Permission Required"),
-        t("photoPermissionRequired", "Photo access permission is required."),
-      );
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      let cursor: string | undefined = undefined;
-      let nextPage = true;
-      let collected: Photo[] = [];
-
-      while (nextPage && collected.length < 50) {
-        const result = await MediaLibrary.getAssetsAsync({
-          first: 50,
-          mediaType: MediaLibrary.MediaType.photo,
-          after: cursor,
-          sortBy: [MediaLibrary.SortBy.creationTime],
-        });
-
-        updateTotalPhotos(result.totalCount ?? 0);
-
-        const assets = result.assets ?? [];
-
-        const filtered = assets.filter((a) => {
-          const created =
-            a.creationTime && a.creationTime > 0 ? a.creationTime : null;
-
-          const modified =
-            a.modificationTime && a.modificationTime > 0
-              ? a.modificationTime
-              : null;
-
-          const tsMs = created ?? modified;
-
-          if (!tsMs) {
-            return true;
-          }
-
-          if (tsMs < dayStartMs(dateStart) || tsMs >= dayEndNextMs(dateEnd)) {
-            return false;
-          }
-
-          return inTimeWindow(tsMs, timeStart, timeEnd);
-        });
-
-        const baseInfos: Photo[] = await Promise.all(
-          filtered.map(async (a) => {
-            try {
-              const info = await MediaLibrary.getAssetInfoAsync(a.id);
-              const uri = info?.localUri ?? info?.uri ?? a.uri;
-
-              return {
-                uri,
-                assetId: a.id,
-                takenAt: info?.creationTime ?? a.creationTime ?? null,
-                location: info?.location
-                  ? {
-                      latitude: Number(info.location.latitude),
-                      longitude: Number(info.location.longitude),
-                    }
-                  : null,
-              };
-            } catch {
-              return {
-                uri: a.uri,
-                assetId: a.id,
-                takenAt: a.creationTime ?? null,
-                location: null,
-              };
-            }
-          }),
-        );
-
-        const withPlaces = await imagesWithLocation(baseInfos, {
-          maxLookups: 60,
-          precision: 2,
-          delayMs: 150,
-        });
-
-        const filteredWithLocation = withPlaces.filter((photo) => {
-          if (countries.length === 0 && cities.length === 0) {
-            return true;
-          }
-          // 2026-05-12: '모든 위치' 선택 시 사진이 모두 사라지는 버그 수정 - "All" 센티널은 해당 축에 위치값이 있는 사진을 의미하도록 처리 by yen
-          if (cities.length > 0) {
-            const city = photo.city ?? "";
-            return cities.includes("All") ? city !== "" : cities.includes(city);
-          }
-          const country = photo.country ?? "";
-          return countries.includes("All")
-            ? country !== ""
-            : countries.includes(country);
-        });
-
-        collected = [...collected, ...filteredWithLocation];
-
-        cursor = result.endCursor ?? undefined;
-        nextPage = result.hasNextPage;
-      }
-
-      const deduped = Array.from(
-        new Map(collected.map((photo) => [photo.uri, photo])).values(),
-      );
-
-      deduped.sort((a, b) => {
-        const aHas =
-          typeof a.takenAt === "number" && Number.isFinite(a.takenAt);
-        const bHas =
-          typeof b.takenAt === "number" && Number.isFinite(b.takenAt);
-
-        if (aHas && bHas) return (b.takenAt as number) - (a.takenAt as number);
-        if (aHas && !bHas) return -1;
-        if (!aHas && bHas) return 1;
-        return 0;
-      });
-
-      setPhotos(deduped);
-      setEndCursor(cursor ?? null);
-      setHasNextPage(nextPage);
-    } catch (err) {
-      console.log("MediaLibrary filter reset error:", err);
-      /* 2026.04.22 필터 리셋 실패 알럿도 다국어 키를 사용해 전체 오류 안내 체계를 일관화하기 위해 수정 by June */
-      Alert.alert(
-        t("errorTitle", "Error"),
-        t("reloadPhotosError", "There was a problem while reloading photos."),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [loading, dateStart, dateEnd, timeStart, timeEnd, countries, cities, t]);
 
   /** 2026.03.03 사진 삭제 등으로 데이터 갱신 발생 시 새로고침 관련 추가 By June START */
   const [refreshing, setRefreshing] = useState(false);
@@ -5857,13 +5377,6 @@ export default function HomeScreen() {
   }, [reloadPhotos]);
   /** 2026.03.03 사진 삭제 등으로 데이터 갱신 발생 시 새로고침 관련 추가 By June END */
 
-  // 전체 사진 수 Context 저장
-  useEffect(() => {
-    if (!loading && photosAll.length > 0) {
-      //updateUserData({ totalPhotos: photosAll.length }); --- 2026.01.21 문제 코드 주석처리
-    }
-  }, [photosAll.length, loading]);
-
   /** 2026.03.26 By June */
   const didMountFilterEffectRef = useRef(false);
   /* 2026.04.15 reload 함수 참조 변경으로 effect가 재발화되는 문제를 막기 위해 최신 함수를 ref로 유지 by June */
@@ -6024,10 +5537,10 @@ export default function HomeScreen() {
   /** 2026.03.26 By June */
   const fmtDateTime = (ms: string | number | Date | null | undefined) => {
     /* 2026.04.22 날짜 정보 없음 문구를 다국어 키로 전환해 메타 정보 미존재 케이스도 현지화되도록 수정 by June */
-    if (!ms) return t("noDateInfo", "No date info");
+    if (!ms) return t("noDateInfo");
 
     const d = new Date(ms);
-    if (Number.isNaN(d.getTime())) return t("noDateInfo", "No date info");
+    if (Number.isNaN(d.getTime())) return t("noDateInfo");
 
     const yyyy = d.getFullYear();
     const MM = `${d.getMonth() + 1}`.padStart(2, "0");
@@ -6048,14 +5561,13 @@ export default function HomeScreen() {
         ? currentViewerPhoto.country
         : !currentViewerPhoto?.location
           ? "No location info"
-          : t("loadingLocationInfo", "Loading location info...");
+          : t("loadingLocationInfo");
 
   const handleViewerShare = useCallback(async () => {
     if (!currentViewerPhoto?.uri) return;
     try {
       const messagePrefix = t(
         "sharePhotoMessagePrefix",
-        "Check out this photo!",
       );
       const message = viewerLocationText
         ? `${messagePrefix} ${viewerLocationText}`
@@ -6071,8 +5583,8 @@ export default function HomeScreen() {
       const errMessage = err instanceof Error ? err.message : "";
       if (errMessage !== "User did not share") {
         Alert.alert(
-          t("errorTitle", "Error"),
-          t("shareFailedMessage", "Failed to share the photo."),
+          t("errorTitle"),
+          t("shareFailedMessage"),
         );
       }
     }
@@ -6080,12 +5592,12 @@ export default function HomeScreen() {
 
   const handleViewerDelete = useCallback(() => {
     Alert.alert(
-      t("deletePhotoTitle", "Delete Photo"),
-      t("deletePhotoConfirm", "Are you sure you want to delete this photo?"),
+      t("deletePhotoTitle"),
+      t("deletePhotoConfirm"),
       [
-        { text: t("cancel", "Cancel"), style: "cancel" },
+        { text: t("cancel"), style: "cancel" },
         {
-          text: t("delete", "Delete"),
+          text: t("delete"),
           style: "destructive",
           onPress: () => {
             setPhotos((prev) =>
@@ -6256,7 +5768,6 @@ export default function HomeScreen() {
       photoGridListRef.current?.scrollToOffset({ offset: 0, animated: false });
     },
     [
-      EMPTY_DEFAULT_MESSAGE,
       deriveVisiblePhotos,
       hydratePersistedDisplayUriCache,
       refreshFilterProgress,
@@ -6443,7 +5954,6 @@ export default function HomeScreen() {
       setEmptyMessage(nextVisible.length === 0 ? EMPTY_DEFAULT_MESSAGE : null);
     },
     [
-      EMPTY_DEFAULT_MESSAGE,
       deriveVisiblePhotos,
       refreshFilterProgress,
       startMediaKindIndexWait,
@@ -6809,12 +6319,6 @@ export default function HomeScreen() {
     void handleAutoLoadMoreOnScroll();
   }, [handleAutoLoadMoreOnScroll, screenHeight]);
 
-  const handleShowOnMap = () => {
-    <View style={styles.mapContainer}>
-      <ShowOnMap images={photos} />
-    </View>;
-    console.log("Show on map, photos: ", photos.length);
-  };
   const edges = ["bottom", "left", "right"];
   if (Platform.OS === "ios") {
     edges.push("top"); // iOS는 top 추가해야 UI 안깨짐
@@ -6825,16 +6329,6 @@ export default function HomeScreen() {
   const hasPendingVisibleThumbnailPaint =
     thumbnailBlockingUris.length > 0 &&
     thumbnailBlockingUris.some((uri) => !thumbnailReadyByUri[uri]);
-  /* 2026.05.28 메인 썸네일/필터 변경 중에는 중복 입력을 막고 현재 처리 상태를 명확히 보여주기 위한 안내 문구를 분리 by June */
-  /* 2026.10.19 필터 적용/썸네일 페인트 중에 뜨던 '업데이트/로딩' 안내와 입력 차단 오버레이 제거.
-     필터는 인덱스된 조회 1회로 끝나고 결과는 그리드에 바로 반영되므로, 매번 깜빡이는 오버레이는
-     노이즈이자 조작을 막는 요인이었다. 최초 진입(아직 아무 사진도 없는 상태)에서만 안내한다 by Claude */
-  const mainLoadingMessage =
-    !didInitialLoad || initialLoading
-      ? t("loadingPhotos", "Loading thumbnails...")
-      : isScanning
-        ? "Scanning photos..."
-        : "";
   const isMainInteractionBlocked = !didInitialLoad || initialLoading;
   const mainInteractionBlockReason = !didInitialLoad
     ? "didInitialLoad=false"
@@ -6848,7 +6342,7 @@ export default function HomeScreen() {
     filterLoading ||
     isScanning ||
     visibleLocationPreparing;
-  const locationPreparingMessage = "Preparing location list. Please wait...";
+  const locationPreparingMessage = t("preparingLocationList");
   /* 2026.06.23 ad-required(한 달 초과 게이트)는 이제 공용 리워드 팝업이 처리하므로 위치 검색 모달에서는 제외 by yen */
   /* 2026.10.19 Start/Later 프롬프트는 렌더하지 않고, 지연 후의 진행 모달만 표시 by Claude */
   /* 2026.10.19 검색 관련 모달(예상 시간 프롬프트/진행 모달)을 모두 노출하지 않음.
@@ -6871,18 +6365,6 @@ export default function HomeScreen() {
       .replace("{seconds}", `${seconds}`)
       .trim();
   }, [effectiveLocationSearchEstimatedSeconds, t]);
-  const locationSearchExtendedFeatureTitle = useMemo(
-    () => t("locationSearchExtendedFeatureTitle"),
-    [t],
-  );
-  const locationSearchExtendedFeatureBody = useMemo(
-    () => t("locationSearchExtendedFeatureBody"),
-    [t],
-  );
-  const locationSearchReduceButtonLabel = useMemo(
-    () => t("locationSearchReduceTo31Days"),
-    [t],
-  );
   const locationSearchLaterButtonLabel = useMemo(
     () => t("locationSearchLater"),
     [t],
@@ -6905,36 +6387,7 @@ export default function HomeScreen() {
     () => t("locationSearchSearchPromptHint"),
     [t],
   );
-  const locationSearchRemainingLabel = useMemo(() => {
-    const remainingSeconds = Math.max(
-      0,
-      effectiveLocationSearchEstimatedSeconds -
-        Math.round(
-          (effectiveLocationSearchEstimatedSeconds * locationSearchProgressPercent) / 100,
-        ),
-    );
-    if (remainingSeconds < 60) {
-      const displaySeconds =
-        remainingSeconds === 0 && locationSearchProgressPercent < 100
-          ? 1
-          : remainingSeconds;
-      // return t("locationSearchRemainingTimeShort")
-      //   .replace("{seconds}", `${displaySeconds}`)
-      //   .trim();
-    }
-    const min = Math.floor(remainingSeconds / 60);
-    const sec = remainingSeconds % 60;
-    // return t("locationSearchRemainingTimeLong")
-    //   .replace("{minutes}", `${min}`)
-    //   .replace("{seconds}", `${sec}`)
-    //   .trim();
-    /* 2026.11.16 위 return이 주석 처리돼 undefined(void)를 반환해 <Text> 타입 오류 — 지금처럼 아무것도 표시하지 않도록 빈 문자열 반환(동작 동일) by yen */
-    return "";
-  }, [
-    effectiveLocationSearchEstimatedSeconds,
-    locationSearchProgressPercent,
-    t,
-  ]);
+  const locationSearchRemainingLabel = "";
 
   useEffect(() => {
     if (!isMainInteractionBlocked) return;
@@ -7090,15 +6543,17 @@ export default function HomeScreen() {
                     /* 2026.06.23 [포인트2] 지도를 열기 전에 리워드 팝업(메인 화면 위)을 먼저 표시.
                        광고를 보면 지도 열기 진행, 닫으면 지도 미오픈(앱은 계속 정상 이용) — Modal 중첩 프리즈 방지 by yen */
                     onOpenRequest={async () => {
-                      const granted = await requestRewardAccess("map");
-                      if (!granted) return false;
+                      const signal = rewardRoute.current?.signal;
+                      if (!signal || !(await requestRewardAccess("map", signal)) || signal.aborted) {
+                        return false;
+                      }
                       await loadMapPhotos();
-                      return requestLocationFeatureOpen("map");
+                      return !signal.aborted && requestLocationFeatureOpen("map");
                     }}
                     openToken={mapOpenToken}
                     /* 2026.11.11 마커는 DB 조회로 바로 준비되므로 사진별 보강 대기 문구를 띄우지 않음 by yen */
                     preparingLocations={false}
-                    preparingMessage="Preparing map markers. Please wait..."
+                    preparingMessage={t("preparingMapMarkers")}
                   />
                 </TouchableOpacity>
 
@@ -7162,15 +6617,13 @@ export default function HomeScreen() {
                         filter.mediaKinds[0] === "screenshots"
                           ? t(
                               "mediaKindFindingScreenshots",
-                              "Finding screenshots...",
                             )
                           : filter.mediaKinds.length === 1 &&
                               filter.mediaKinds[0] === "others"
                             ? t(
                                 "mediaKindFindingOthers",
-                                "Finding other images...",
                               )
-                            : t("mediaKindFindingPhotos", "Finding photos...")}
+                            : t("mediaKindFindingPhotos")}
                       </Text>
                     </View>
                   ) : !initialLoading &&
@@ -7180,9 +6633,9 @@ export default function HomeScreen() {
                   !error ? (
                     <View style={styles.emptyWrap}>
                       <Text style={styles.emptyTitle}>
-                        {emptyMessage ?? EMPTY_DEFAULT_MESSAGE}
+                        {t(emptyMessage ?? EMPTY_DEFAULT_MESSAGE)}
                       </Text>
-                      {emptyMessage !== EMPTY_RECENT_3Y_MESSAGE ? (
+                      {emptyMessage !== "noRecent3YearsPhotos" ? (
                         <Text style={styles.emptyDesc}>
                           {EMPTY_DEFAULT_DESC}
                         </Text>
@@ -7203,22 +6656,21 @@ export default function HomeScreen() {
                         <View style={{ alignItems: "center", gap: 8 }}>
                           <ActivityIndicator />
                           <Text style={styles.loadingSubText}>
-                            {t("loadingMorePhotos", "Loading more photos...")}
+                            {t("loadingMorePhotos")}
                           </Text>
                         </View>
                       ) : (
                         <Text style={styles.loadingSubText}>
                           {t(
                             "allFilteredPhotosLoaded",
-                            "All filtered photos are loaded",
                           )}
                         </Text>
                       )}
                       <Text style={styles.loadMoreProgressText}>
                         {/* 2026.04.22 필터 기준 표출/총 건수 안내 위치를 로딩 오버레이에서 하단 CTA 영역으로 이동해 사용자가 현재 로드 진행을 항상 확인할 수 있도록 수정 by June */}
                         {progress.total !== null
-                          ? `${t("filteredPhotos", "Filtered photos")}: ${progress.loaded.toLocaleString()} / ${progress.total.toLocaleString()}`
-                          : `${t("filteredPhotos", "Filtered photos")}: ${progress.loaded.toLocaleString()}`}
+                          ? `${t("filteredPhotos")}: ${progress.loaded.toLocaleString(language)} / ${progress.total.toLocaleString(language)}`
+                          : `${t("filteredPhotos")}: ${progress.loaded.toLocaleString(language)}`}
                       </Text>
                     </View>
                   ) : null
@@ -7264,7 +6716,7 @@ export default function HomeScreen() {
                     />
                     <View style={{ position: "absolute", top: 40, left: 20 }}>
                       <Button
-                        title="Close"
+                        title={t("filterClose")}
                         onPress={() => setSelectedImage(null)}
                       />
                     </View>
@@ -7300,10 +6752,11 @@ export default function HomeScreen() {
               locationPreparingMessage={locationPreparingMessage}
               geocodePendingCount={geocodeQueuePending}
               availablePlaces={dbPlaceOptions}
-              onOpenLocationRequest={async () =>
-                (await requestRewardAccess("location")) &&
-                requestLocationFeatureOpen("location-filter")
-              }
+              onOpenLocationRequest={async () => {
+                const signal = rewardRoute.current?.signal;
+                return !!signal && (await requestRewardAccess("location", signal)) &&
+                  !signal.aborted && requestLocationFeatureOpen("location-filter");
+              }}
               locationUnlockedUntil={earnedLocationUnlockedUntil}
               locationOpenToken={locationFilterOpenToken}
               interactionBlocked={isMainInteractionBlocked}
@@ -7525,10 +6978,10 @@ export default function HomeScreen() {
             <View style={styles.mapPreparingCard}>
               <ActivityIndicator size="large" color="#ffffff" />
               <Text style={styles.mapPreparingTitle}>
-                Preparing slideshow...
+                {t("preparingSlideshow")}
               </Text>
               <Text style={styles.mapPreparingSubtitle}>
-                Please wait while we prepare the photos.
+                {t("preparingSlideshowPhotos")}
               </Text>
             </View>
           </View>
@@ -7566,11 +7019,6 @@ const styles = StyleSheet.create({
       android: { paddingTop: 50 },
     }),
   },
-  main: {
-    flex: 1,
-    paddingHorizontal: 16,
-    paddingTop: 24,
-  },
   topArea: {
     flex: 1, // 남은 공간 다 차지
     // 여기 안에서 썸네일 카드에 shadow, radius 등 주면 됨
@@ -7591,73 +7039,10 @@ const styles = StyleSheet.create({
   //   marginBottom: 16,
   //   paddingLeft: 20,
   // },
-  topButtonsLeftSpacer: {
-    width: 50, // TOBE 보면서 24~40 사이로 미세조정
-  },
-  iconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 16,
-    backgroundColor: "#FFFFFF",
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#000",
-    shadowOpacity: 0.12,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 8 },
-    //elevation: 6,
-  },
 
   // 메인 파란 버튼
-  primaryButton: {
-    // width: 128,
-    // height: 44,
-    // marginRight: 5,
-    // flexDirection: "row",
-    // alignItems: "center",
-    // justifyContent: "center",
-    //borderRadius: 16,
-    //shadowColor: "#2563EB",
-    //shadowOpacity: 0.25,
-    //shadowRadius: 10,
-    //shadowOffset: { width: 0, height: 6 },
-    //elevation: 4,
-  },
-  primaryButtonText: {
-    color: "#FFFFFF",
-    fontSize: 14,
-    fontWeight: "600",
-  },
   // 흰색 보조 버튼
-  secondaryButton: {
-    // width: 168,
-    // height: 44,
-    // marginRight: 5,
-    // flexDirection: 'row',
-    // alignItems: 'center',
-    // justifyContent: 'center',
-    // borderRadius: 16,
-    // backgroundColor: "#FFFFFF",
-    // shadowColor: "#000",
-    // shadowOpacity: 0.1,
-    // shadowRadius: 16,
-    // shadowOffset: { width: 0, height: 8 },
-    // elevation: 6,
-  },
 
-  secondaryButtonText: {
-    color: "#111827",
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  filtersSection: {
-    marginTop: 16,
-  },
-  container: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-start",
-  },
   centerContainer: {
     flex: 1,
     justifyContent: "center",
@@ -7743,76 +7128,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
     fontSize: 16,
   },
-  mapContainer: {
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 20,
-  },
-  header: {
-    position: "absolute",
-    top: 44, // 노치 고려해서 여백
-    left: 16,
-    right: 16,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
   /* 2026.04.22 이미지 뷰어 헤더의 Play 버튼 영역을 메인 버튼과 유사한 비율로 노출하기 위해 전용 슬롯 스타일을 추가 by June */
-  viewerHeaderPlaySlot: {
-    width: 56,
-    height: 40,
-    justifyContent: "center",
-  },
-  counter: { color: "#fff", fontSize: 16, fontWeight: "600" },
-  metaTxt: { color: "#fff", fontSize: 14, fontWeight: "600" },
-  locationTxt: { color: "#fff", fontSize: 14, fontWeight: "600", marginTop: 2 },
-  closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(173, 70, 255, 0.18)",
-    borderWidth: 1,
-    borderColor: "rgba(173, 70, 255, 0.55)",
-  },
-  closeTxt: {
-    color: "#C084FC",
-    fontSize: 18,
-    fontWeight: "700",
-  },
-  headerTextContainer: {
-    flexDirection: "column",
-    alignItems: "center",
-    flexShrink: 1, // 긴 텍스트도 잘림
-    marginHorizontal: 8,
-  },
-  footer: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: "rgba(0,0,0,0.6)",
-    position: "absolute",
-    bottom: 0,
-    width: "100%",
-    zIndex: 20, // zIndex 높여서 이미지 위로
-    minHeight: 60, // 충분한 높이 지정
-  },
-  thumbnailCard: {
-    backgroundColor: "#FFFFFF", // 내부 흰색
-    borderRadius: 32, // 모서리 둥글게
-    padding: 12,
-    marginTop: 12,
-    // 살짝 떠 있는 느낌
-    shadowColor: "#000",
-    shadowOpacity: 0.08,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 6, // Android
-  },
   gridWrap: {
     flex: 1,
     position: "relative", // overlay 기준점
@@ -7835,15 +7151,6 @@ const styles = StyleSheet.create({
     zIndex: 12,
   },
 
-  gridOverlay: {
-    ...StyleSheet.absoluteFillObject, // gridWrap 전체 덮음
-    backgroundColor: "rgba(0,0,0,0.25)", // 딤처리
-    justifyContent: "center",
-    alignItems: "center",
-    zIndex: 999,
-    // 안드에서 가끔 zIndex만으로 부족하면:
-    elevation: 10,
-  },
   mapPreparingOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "rgba(0,0,0,0.58)",
@@ -7880,43 +7187,11 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
 
-  loadingBox: {
-    minWidth: 220,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    backgroundColor: "rgba(255,255,255,0.90)", // 박스는 살짝만 불투명
-    alignItems: "center",
-  },
 
-  loadingText: {
-    marginTop: 10,
-    fontSize: 14,
-    color: "#111",
-  },
   loadingSubText: {
     marginTop: 4,
     fontSize: 12,
     color: "#374151",
-  },
-  disabledWhileLoading: {
-    opacity: 0.55,
-  },
-  loadMoreButton: {
-    /* 2026.04.22 그라디언트 버튼 컨테이너의 모서리와 오버플로우를 고정해 기존 CTA와 동일한 카드형 모양을 유지하기 위해 스타일 분리 by June */
-    borderRadius: 10,
-    overflow: "hidden",
-  },
-  loadMoreButtonGradient: {
-    /* 2026.04.22 그라디언트 실제 영역의 패딩을 별도 스타일로 분리해 버튼 터치 영역과 시각 영역을 명확히 맞추기 위해 추가 by June */
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  loadMoreButtonText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "700",
   },
   loadMoreProgressText: {
     marginTop: 8,
@@ -7924,16 +7199,6 @@ const styles = StyleSheet.create({
     color: "#374151",
   },
 
-  gridWrapCard: {
-    flex: 1,
-    marginHorizontal: 16,
-    marginTop: 8,
-    marginBottom: 12,
-    backgroundColor: "#FFF",
-    borderRadius: 10,
-    overflow: "hidden", // radius 안 깨지게
-    position: "relative",
-  },
 
   emptyWrap: {
     flex: 1, // contentContainerStyle flexGrow:1 와 세트
@@ -7954,20 +7219,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
 
-  croppedButtonWrap: {
-    //width: 128,
-    height: 60,
-    overflow: "hidden",
-    //borderRadius: 16,
-    //marginRight: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  croppedButtonImage: {
-    width: "100%",
-    height: 56, // 원본보다 더 크게 잡고
-    transform: [{ translateY: -6 }], // 아래 여백 잘라내기
-  },
 
   /** 2026.03.18 Add by June */
   topButtonsRow: {
@@ -7975,10 +7226,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 16,
     width: "100%",
-  },
-  topBannerWrap: {
-    width: "100%",
-    marginBottom: 10,
   },
 
   topLeftSpace: {
@@ -8020,10 +7267,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 8 },
   },
 
-  buttonImage: {
-    width: "100%",
-    height: "100%",
-  },
 
   playButtonBg: {
     width: "100%",

@@ -19,8 +19,6 @@ import {
 import { Text } from "@/components/FixedText";
 import { useI18n } from "@/components/context/useI18n";
 /* 2026.06.23 [포인트3] 메뉴 내부 버튼 게이트 팝업을 이 Modal 안에서 직접 렌더하기 위해 추가 by yen */
-import { useRewardGate } from "@/components/context/RewardGateContext";
-import RewardPopup from "@/components/RewardPopup";
 /* 2026.11.25 CSV 번역 제거로 SUPPORTED_LANGUAGES 미사용 — 타입만 사용 by yen */
 import type { SupportedLanguage } from "@/constants/Translations";
 /* 2026.04.22 위치 선택 번역 재구현을 위해 지원 언어 기반 로컬라이즈 라벨 타입을 명시적으로 정의 by June */
@@ -95,16 +93,6 @@ const LocationSelector = forwardRef<LocationSelectorHandle, Props>(
        버튼은 항상 보이도록 한다 by Claude */
     const { height: windowHeight } = useWindowDimensions();
     const placeListMaxHeight = Math.max(160, Math.round(windowHeight * 0.3));
-    /* 2026.06.23 [포인트3] 게이트 팝업 상태/콜백 — placeSearch일 때만 이 Modal 안에서 오버레이로 렌더 by yen */
-    const {
-      popupVisible: gatePopupVisible,
-      activeFeature: gateActiveFeature,
-      adLoading: gateAdLoading,
-      /* 2026.11.04 광고 표시 중에는 이 Modal을 숨김 by yen */
-      adShowing: gateAdShowing,
-      watchAd: gateWatchAd,
-      closePopup: gateClosePopup,
-    } = useRewardGate();
     const shouldShowPreparingOverlay = isPreparing;
     const areListsEqual = useCallback((left: string[], right: string[]) => {
       if (left.length !== right.length) return false;
@@ -466,10 +454,7 @@ const LocationSelector = forwardRef<LocationSelectorHandle, Props>(
     return (
       <Modal
         transparent
-        /* 2026.11.04 전면 광고 동안 Modal 창을 내렸다가 광고가 끝나면 다시 표시 — 열린 채로 광고가 뜨면
-           Android에서 복귀 후 이 창이 터치를 받지 못해 화면 전체가 먹통이 됐다.
-           닫기(onClose)가 아니라 숨김이라 선택 중이던 초안 상태는 그대로 유지된다 by yen */
-        visible={visible && !gateAdShowing}
+        visible={visible}
         animationType="slide"
         onRequestClose={onClose}
       >
@@ -483,8 +468,7 @@ const LocationSelector = forwardRef<LocationSelectorHandle, Props>(
                 <View style={styles.preparingBox}>
                   <ActivityIndicator size="large" color="#6366F1" />
                   <Text style={styles.preparingText}>
-                    {preparingMessage ??
-                      "Preparing location list. Please wait..."}
+                    {preparingMessage ?? t("preparingLocationList")}
                   </Text>
                 </View>
               </View>
@@ -499,7 +483,7 @@ const LocationSelector = forwardRef<LocationSelectorHandle, Props>(
                     paddingVertical: 4,
                   }}
                 >
-                  {t("locationListFilling", "Organizing location info…")} (
+                  {t("locationListFilling")} (
                   {pendingCityCount})
                 </Text>
               ) : null}
@@ -670,21 +654,13 @@ const LocationSelector = forwardRef<LocationSelectorHandle, Props>(
                 >
                   <Text style={styles.primaryButtonText}>
                     {searching
-                      ? t("searching", "Searching…")
-                      : t("search", "Search")}
+                      ? t("searching")
+                      : t("search")}
                   </Text>
                 </LinearGradient>
               </TouchableOpacity>
             </View>
           </Pressable>
-          {/* 2026.06.23 [포인트3] 장소 메뉴 버튼 게이트 팝업 — 이 Modal 위에 오버레이로 표시 by yen */}
-          <RewardPopup
-            asOverlay
-            visible={gatePopupVisible && gateActiveFeature === "placeSearch"}
-            loading={gateAdLoading}
-            onWatchAd={gateWatchAd}
-            onClose={gateClosePopup}
-          />
         </Pressable>
       </Modal>
     );

@@ -1,6 +1,5 @@
 /* 2026.11.27 Android에서 스마트폰 시스템 글꼴 크기가 앱에 영향을 주지 않도록 fontScale을 1.0으로 고정.
-   JS Text는 allowFontScaling={false}(components/FixedText.tsx)로 처리했지만, 네이티브 뷰(react-native-date-picker의
-   날짜 휠 등)는 시스템 글꼴 크기를 그대로 따라 커졌음. 라이브러리 코드를 고치지 않고 앱 단에서 고정.
+   JS 텍스트는 components/FixedText.tsx로 처리하고, Android 네이티브 뷰의 글꼴 배율은 앱 리소스에서 고정.
    - MainActivity: 화면(Activity) 리소스
    - MainApplication: React Native가 네이티브 뷰를 만들 때 쓰는 컨텍스트가 Application 기반이라 여기도 필요
    expo prebuild 시 두 파일에 attachBaseContext 재정의를 추가(이미 있으면 건너뜀) by yen */

@@ -1,6 +1,5 @@
-import { useLanguage } from "@/components/context/LanguageContext";
+import { useI18n } from "@/components/context/useI18n";
 import { useSlideshowTime } from "@/components/context/SlideshowTimeContext";
-import { TRANSLATIONS } from "@/constants/Translations";
 /* 2026.10.25 CARTO 베이스맵 키 — 키가 없으면 타일이 'API KEY REQUIRED' 이미지로 온다 by Claude */
 import { CARTO_API_KEY } from "@/constants/env";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
@@ -25,7 +24,6 @@ import * as MediaLibrary from "expo-media-library";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 /* 2026.11.27 사진 공유는 공용 함수(캐시 복사 후 공유)로 처리 by yen */
 import { sharePhoto } from "@/lib/share/sharePhoto";
-import type { WebView as WebViewType } from "react-native-webview";
 
 /* 2026.10.25 키가 비어 있으면 지도 전체가 'API KEY REQUIRED' 타일로 덮이는데 원인이 보이지 않아
    한참 헤매게 된다. 번들에 키가 들어갔는지 즉시 확인할 수 있도록 1회 경고 by Claude */
@@ -53,8 +51,6 @@ type Props = {
   //images: Image[];
   images: Photo[];
   onOpenRequest?: () => boolean | Promise<boolean>;
-  /* 2026.06.23 지도가 실제로 열린 직후 호출 — 지도 화면 위에 리워드 팝업을 띄우기 위해 추가 by yen */
-  onAfterOpen?: () => void;
   openToken?: number;
   preparingLocations?: boolean;
   preparingMessage?: string;
@@ -81,7 +77,6 @@ const MAP_MARKER_THUMBNAIL_BATCH_SIZE = 8;
 const MAP_MARKER_THUMBNAIL_WIDTH = 96;
 const MAP_MARKER_VISIBLE_THUMBNAIL_MAX = 24;
 const MAP_MARKER_DETAIL_ZOOM = 15.0;
-const MAP_MARKER_INITIAL_FIT_MAX_ZOOM = 12.4;
 const MAP_MARKER_THUMBNAIL_LOW_BUDGET = 8;
 const MAP_MARKER_THUMBNAIL_MID_BUDGET = 12;
 const MAP_MARKER_THUMBNAIL_HIGH_BUDGET = 16;
@@ -93,50 +88,16 @@ type ViewportBounds = {
   west: number;
 } | null;
 
-type DisplayMarkerMode = "representative" | "photo";
 
-type DisplayMarker = {
-  sourceUri: string;
-  sourcePhotos: Array<{
-    sourceUri: string;
-    city?: string;
-    country?: string;
-    takenAt?: number | null;
-  }>;
-  latitude: number;
-  longitude: number;
-  markerUri: string;
-  city?: string;
-  country?: string;
-  takenAt?: number | null;
-  count: number;
-  isCluster: boolean;
-  renderMode: DisplayMarkerMode;
-};
-
-const isCoordinateInBounds = (
-  latitude: number,
-  longitude: number,
-  bounds: ViewportBounds,
-) => {
-  if (!bounds) return false;
-  const withinLat = latitude <= bounds.north && latitude >= bounds.south;
-  const wrapsDateLine = bounds.west > bounds.east;
-  const withinLng = wrapsDateLine
-    ? longitude >= bounds.west || longitude <= bounds.east
-    : longitude >= bounds.west && longitude <= bounds.east;
-  return withinLat && withinLng;
-};
 
 export default function MapView({
   images,
   onOpenRequest,
-  onAfterOpen,
   openToken = 0,
   preparingLocations = false,
   preparingMessage,
 }: Props) {
-  const { language } = useLanguage();
+  const { t } = useI18n();
   const { slideshowTime } = useSlideshowTime();
   const [visible, setVisible] = useState(false);
   const [detailVisible, setDetailVisible] = useState(false);
@@ -154,7 +115,6 @@ export default function MapView({
   >([]);
   // 2026-03-18 get proper coordinates by yen
   const [coordinates, setCoordinates] = useState<any[]>([]); // store base64 coords
-  const [loading, setLoading] = useState(false);
   /* 2026.05.28 지도 좌표 로딩과 마커 썸네일 변환 상태를 분리해 썸네일 준비 중 안내가 누락되지 않도록 추가 by June */
   const [thumbnailLoading, setThumbnailLoading] = useState(false);
   const [coordinatesReady, setCoordinatesReady] = useState(false);
@@ -166,7 +126,7 @@ export default function MapView({
   /* 2026.05.26 sourceUri별로 변환된 markerUri를 캐싱해 모달 재오픈/리렌더 시 재인코딩 비용을 제거 by yen */
   const markerCacheRef = useRef<Map<string, string>>(new Map());
   const viewportRequestTokenRef = useRef(0);
-  const webViewRef = useRef<WebViewType | null>(null);
+  const webViewRef = useRef<WebView | null>(null);
   const hasAutoFitMapRef = useRef(false);
   const lastViewportBoundsRef = useRef<ViewportBounds>(null);
   const lastViewportZoomRef = useRef<number>(0);
@@ -613,7 +573,6 @@ export default function MapView({
       coordinates.length > 0
     ) {
       setCoordinatesReady(true);
-      setLoading(false);
       setThumbnailLoading(false);
       return;
     }
@@ -622,7 +581,6 @@ export default function MapView({
     let cancelled = false;
 
     const loadCoordinates = async () => {
-      setLoading(true);
       setThumbnailLoading(false);
       setCoordinatesReady(false);
       try {
@@ -661,14 +619,12 @@ export default function MapView({
 
         updateCoordinatesIfChanged(baseCoordinates);
         setCoordinatesReady(true);
-        setLoading(false);
         setThumbnailLoading(false);
       } catch (e) {
         console.error("Failed to load marker thumbnails", e);
       } finally {
         if (!cancelled) {
           setCoordinatesReady(true);
-          setLoading(false);
           setThumbnailLoading(false);
         }
       }
@@ -1139,12 +1095,12 @@ export default function MapView({
     try {
       await sharePhoto({
         uri,
-        message: "Check out this photo!",
+        message: t("sharePhotoMessagePrefix"),
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "";
       if (msg !== "User did not share") {
-        Alert.alert("Error", "Failed to share the photo.");
+        Alert.alert(t("errorTitle"), t("shareFailedMessage"));
       }
     }
   };
@@ -1152,10 +1108,10 @@ export default function MapView({
   const onPressDelete = () => {
     const currentSourceUri = detailItems[detailIndex]?.sourceUri ?? "";
     if (!currentSourceUri) return;
-    Alert.alert("Delete Photo", "Are you sure you want to delete this photo?", [
-      { text: "Cancel", style: "cancel" },
+    Alert.alert(t("deletePhotoTitle"), t("deletePhotoConfirm"), [
+      { text: t("cancel"), style: "cancel" },
       {
-        text: "Delete",
+        text: t("delete"),
         style: "destructive",
         onPress: () => {
           setCoordinates((prev) => prev.filter((c) => c.sourceUri !== currentSourceUri));
@@ -1173,7 +1129,6 @@ export default function MapView({
   };
 
   const performOpenMap = () => {
-    setLoading(true);
     setThumbnailLoading(false);
     setCoordinatesReady(false);
     setWebViewLoaded(false);
@@ -1185,8 +1140,6 @@ export default function MapView({
     resetMapViewportState();
     hasAutoFitMapRef.current = false;
     setVisible(true);
-    /* 2026.06.23 지도가 열린 직후 부모가 리워드 팝업을 지도 위에 띄울 수 있도록 통지 by yen */
-    onAfterOpen?.();
   };
 
   const openMap = async () => {
@@ -1221,17 +1174,17 @@ export default function MapView({
             <View style={styles.mapStatusOverlay}>
               <ActivityIndicator size="large" color="#6366F1" />
               <Text style={styles.mapStatusText}>
-                {preparingMessage ?? "Preparing locations..."}
+                {preparingMessage ?? t("preparingMapLocations")}
               </Text>
             </View>
           ) : !coordinatesReady ? (
             <View style={styles.mapStatusOverlay}>
               <ActivityIndicator size="large" color="#6366F1" />
-              <Text style={styles.mapStatusText}>Loading map locations...</Text>
+              <Text style={styles.mapStatusText}>{t("loadingMapLocations")}</Text>
             </View>
           ) : coordinates.length === 0 ? (
             <View style={styles.mapStatusOverlay}>
-              <Text style={styles.mapStatusText}>No photos with location info</Text>
+              <Text style={styles.mapStatusText}>{t("noGeotaggedPhotos")}</Text>
             </View>
           ) : (
             <WebView
@@ -1247,12 +1200,13 @@ export default function MapView({
             <View style={styles.mapThumbnailOverlay} pointerEvents="auto">
               <View style={styles.mapThumbnailBox}>
                 <ActivityIndicator size="small" color="#6366F1" />
-                <Text style={styles.mapThumbnailText}>Loading thumbnails...</Text>
+                <Text style={styles.mapThumbnailText}>{t("loadingMapThumbnails")}</Text>
               </View>
             </View>
           ) : null}
           <View style={styles.closeButton}>
             <TouchableOpacity
+              accessibilityLabel={t("filterClose")}
               onPress={() => {
                 slideshowRunTokenRef.current += 1;
                 clearSlideshowTimer();
@@ -1289,7 +1243,7 @@ export default function MapView({
             <View style={styles.detailLoadingOverlay} pointerEvents="auto">
               <View style={styles.detailLoadingCard}>
                 <ActivityIndicator size="large" color="#6366F1" />
-                <Text style={styles.detailLoadingText}>Preparing photo...</Text>
+                <Text style={styles.detailLoadingText}>{t("preparingPhoto")}</Text>
               </View>
             </View>
           ) : null}
@@ -1335,10 +1289,6 @@ const styles = StyleSheet.create({
   webview: {
     width: Dimensions.get("window").width,
     height: Dimensions.get("window").height,
-  },
-  buttonText: {
-    color: "#314158",
-    fontSize: 14,
   },
   closeButton: {
     backgroundColor: "transparent",

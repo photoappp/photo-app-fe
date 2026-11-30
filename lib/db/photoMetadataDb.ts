@@ -38,7 +38,7 @@ export type PhotoMetadataRow = {
 };
 
 /* 2026.04.15 쿼리 결과를 화면용 최소 Photo 형태로 변환하기 위한 타입을 명확히 분리하기 위해 추가 by June */
-export type PhotoSummaryRow = {
+type PhotoSummaryRow = {
   assetId: string;
   uri: string;
   takenAt: number | null;
@@ -79,7 +79,7 @@ export const getPhotoMediaKind = (row: {
 };
 
 /* 2026.10.18 위치 필터를 SQL WHERE로 내리기 위한 선택 조건 by Claude */
-export type PlaceFilter = {
+type PlaceFilter = {
   /* A3 국가 코드 목록 (표시명 아님) */
   countryCodes?: string[];
   cities?: string[];
@@ -93,7 +93,7 @@ export type PhotoPageCursor = {
   assetId: string;
 };
 
-export type DisplayUriCacheRow = {
+type DisplayUriCacheRow = {
   sourceUri: string;
   assetId: string | null;
   displayUri: string;

@@ -1,0 +1,32 @@
+diff --git a/node_modules/react-native-google-mobile-ads/android/src/main/java/io/invertase/googlemobileads/ReactNativeGoogleMobileAdsFullScreenAdModule.kt b/node_modules/react-native-google-mobile-ads/android/src/main/java/io/invertase/googlemobileads/ReactNativeGoogleMobileAdsFullScreenAdModule.kt
+--- a/node_modules/react-native-google-mobile-ads/android/src/main/java/io/invertase/googlemobileads/ReactNativeGoogleMobileAdsFullScreenAdModule.kt
++++ b/node_modules/react-native-google-mobile-ads/android/src/main/java/io/invertase/googlemobileads/ReactNativeGoogleMobileAdsFullScreenAdModule.kt
+@@ -21,6 +21,7 @@
+ import android.util.Log
+ import android.util.SparseArray
+ import com.facebook.react.bridge.*
++import com.google.android.gms.ads.AdError
+ import com.google.android.gms.ads.AdLoadCallback
+ import com.google.android.gms.ads.FullScreenContentCallback
+ import com.google.android.gms.ads.LoadAdError
+@@ -213,6 +214,20 @@
+           object : FullScreenContentCallback() {
+             override fun onAdShowedFullScreenContent() {
+               sendAdEvent(ReactNativeGoogleMobileAdsEvent.GOOGLE_MOBILE_ADS_EVENT_OPENED)
++            }
++
++            override fun onAdFailedToShowFullScreenContent(adError: AdError) {
++              if (ad !is RewardedAd) return
++              val error = Arguments.createMap()
++              error.putString("code", "${adError.domain}/${adError.code}")
++              error.putString("message", adError.message)
++              sendAdEvent(
++                ReactNativeGoogleMobileAdsEvent.GOOGLE_MOBILE_ADS_EVENT_ERROR,
++                requestId,
++                adUnitId,
++                error,
++                null
++              )
+             }
+ 
+             override fun onAdDismissedFullScreenContent() {

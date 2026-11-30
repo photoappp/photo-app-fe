@@ -1,86 +1,131 @@
-//  components/theme/LanguageContext.tsx
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-/* 2026.11.25 설정에서 고른 언어를 앱 재시작 후에도 유지하기 위해 저장소 추가 by yen */
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as RNLocalize from 'react-native-localize';
-import { normalizeLanguage, SupportedLanguage, SUPPORTED_LANGUAGES } from '@/constants/Translations';
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
+import * as RNLocalize from "react-native-localize";
+import { Text } from "@/components/FixedText";
+import { isSupportedLanguage, translateText, type SupportedLanguage } from "@/constants/Translations";
 
-interface LanguageContextType {
-	language: SupportedLanguage;
-	setLanguage: (lang: string) => void;
+const LANGUAGE_STORAGE_KEY = "appLanguage";
+type LanguageState =
+  | { status: "loading" }
+  | { status: "ready"; language: SupportedLanguage }
+  | { status: "error"; noticeLanguage: SupportedLanguage };
+
+const LanguageContext = createContext<{
+  language: SupportedLanguage;
+  setLanguage: (language: string | null) => void;
+} | undefined>(undefined);
+
+function detectDeviceLanguage(): SupportedLanguage {
+  // The installed web adapter drops subtags after the second segment.
+  const webTag = Platform.OS === "web" ? globalThis.navigator?.language : undefined;
+  const primary = webTag ? undefined : RNLocalize.getLocales()[0];
+  const subtags = (webTag ?? primary?.languageTag ?? "")
+    .trim().replace(/_/g, "-").toLowerCase().split("-");
+  const language = primary?.languageCode.trim().toLowerCase().split(/[-_]/)[0] || subtags[0];
+  const script = primary?.scriptCode?.trim().toLowerCase() ||
+    (/^[a-z]{4}$/.test(subtags[1] ?? "") ? subtags[1] : undefined);
+  const region = primary?.countryCode?.trim().toUpperCase() ||
+    subtags.slice(script ? 2 : 1).find(part => /^[a-z]{2}$/.test(part))?.toUpperCase();
+
+  let candidate = language;
+  if (language === "zh") {
+    if (script === "hant") candidate = "zh-Hant";
+    else if (script === "hans") candidate = "zh-Hans";
+    else if (script) candidate = "en";
+    else candidate = region === "TW" || region === "HK" || region === "MO" ? "zh-Hant" : "zh-Hans";
+  }
+  return isSupportedLanguage(candidate) ? candidate : "en";
 }
 
-const LanguageContext = createContext<LanguageContextType | undefined>(
-  undefined,
-);
+export function LanguageProvider({ children, onResolved }: {
+  children: ReactNode;
+  onResolved: () => void;
+}) {
+  const [state, setState] = useState<LanguageState>({ status: "loading" });
 
-/* 2026.11.25 사용자가 설정에서 직접 고른 언어 저장 키 by yen */
-const LANGUAGE_STORAGE_KEY = 'appLanguage';
+  useEffect(() => {
+    let cancelled = false;
+    const resolve = async () => {
+      try {
+        const stored = await AsyncStorage.getItem(LANGUAGE_STORAGE_KEY);
+        if (cancelled) return;
+        if (stored !== null && !isSupportedLanguage(stored)) {
+          throw new Error("Saved appLanguage is not a supported canonical language.");
+        }
+        setState({ status: "ready", language: stored ?? detectDeviceLanguage() });
+      } catch (error) {
+        if (cancelled) return;
+        console.error("[Language] Could not load the language preference.", error);
+        let noticeLanguage: SupportedLanguage = "en";
+        try {
+          noticeLanguage = detectDeviceLanguage();
+        } catch (localeError) {
+          console.error("[Language] Could not read the device locale.", localeError);
+        }
+        setState({ status: "error", noticeLanguage });
+      }
+    };
+    void resolve();
+    return () => { cancelled = true; };
+  }, []);
 
-/* 2026.04.22 디바이스 locale에서 countryCode를 함께 읽어 중국어 간체/번체를 안정적으로 분기하기 위해 초기화 로직을 재구현 by June */
-/* 2026.11.25 기기 언어 판별을 함수로 분리 — 동기 함수라 첫 렌더부터 기기 언어를 써서 영어가 잠깐 보이던 현상 제거.
-   지원하지 않는 언어면 영어 by yen */
-const detectDeviceLanguage = (): SupportedLanguage => {
-	const locales = RNLocalize.getLocales();
-	if (locales.length <= 0) return 'en';
+  useEffect(() => {
+    if (state.status !== "loading") onResolved();
+  }, [state.status, onResolved]);
 
-	const primary = locales[0];
-	const deviceLang = primary.languageCode;
-	const deviceRegion = primary.countryCode ?? '';
+  if (state.status === "loading") return null;
+  if (state.status === "error") {
+    return (
+      <View style={styles.errorScreen}>
+        <Text style={styles.errorText}>{translateText(state.noticeLanguage, "languageLoadFailed")}</Text>
+        <Pressable
+          style={styles.button}
+          accessibilityRole="button"
+          onPress={() => {
+            try {
+              setState({ status: "ready", language: detectDeviceLanguage() });
+            } catch (error) {
+              console.error("[Language] Could not read the device locale.", error);
+            }
+          }}
+        >
+          <Text style={styles.buttonText}>{translateText(state.noticeLanguage, "continueWithDeviceLanguage")}</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
-	if (deviceLang === 'zh') {
-		const isTraditionalRegion =
-			deviceRegion === 'TW' || deviceRegion === 'HK' || deviceRegion === 'MO';
-		return isTraditionalRegion ? 'zh-Hant' : 'zh-Hans';
-	}
+  const setLanguage = (language: string | null) => {
+    if (!language || !isSupportedLanguage(language)) {
+      console.error("[Language] Rejected an unsupported language selection.");
+      return;
+    }
+    setState({ status: "ready", language });
+    void AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, language).catch((error) => {
+      console.error("[Language] Could not save the language preference.", error);
+    });
+  };
 
-	return normalizeLanguage(deviceLang);
-};
+  return (
+    <LanguageContext.Provider value={{ language: state.language, setLanguage }}>
+      {children}
+    </LanguageContext.Provider>
+  );
+}
 
-export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-	/* 2026.11.25 시작값을 기기 언어로(저장된 언어가 있으면 아래에서 바로 교체) by yen */
-	const [language, setLanguageState] = useState<SupportedLanguage>(detectDeviceLanguage);
-	/* 2026.11.25 저장된 언어를 읽는 중에 사용자가 언어를 바꾸면, 늦게 읽힌 저장값이 덮어쓰지 않도록 표시 by yen */
-	const userChangedRef = useRef(false);
+export function useLanguage() {
+  const context = useContext(LanguageContext);
+  if (!context) throw new Error("useLanguage must be used within LanguageProvider");
+  return context;
+}
 
-	/* 2026.04.22 외부에서 전달되는 언어 값도 정규화해 지원 언어 외 문자열 유입으로 인한 번역 누락을 막기 위해 래퍼 setter를 추가 by June */
-	/* 2026.11.25 설정에서 바꾼 언어를 저장해 재시작 후에도 유지 by yen */
-	const setLanguage = (lang: string) => {
-		const next = normalizeLanguage(lang);
-		userChangedRef.current = true;
-		setLanguageState(next);
-		AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, next).catch((error) => {
-			console.error('Failed to save language:', error);
-		});
-	};
-
-	/* 2026.11.25 사용자가 직접 고른 언어가 저장돼 있으면 그 언어를 사용, 없으면 기기 언어(시작값) 유지 by yen */
-	useEffect(() => {
-		let cancelled = false;
-		AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
-			.then((stored) => {
-				if (cancelled || userChangedRef.current || !stored) return;
-				if (SUPPORTED_LANGUAGES.includes(stored as SupportedLanguage)) {
-					setLanguageState(stored as SupportedLanguage);
-				}
-			})
-			.catch((error) => {
-				console.error('Failed to load language:', error);
-			});
-		return () => {
-			cancelled = true;
-		};
-	}, []);
-
-	return (
-		<LanguageContext.Provider value={{ language, setLanguage }}>
-			{children}
-		</LanguageContext.Provider>
-	);
-};
-
-export const useLanguage = () => {
-	const context = useContext(LanguageContext);
-	if (!context) throw new Error('useLanguage must be used within LanguageProvider');
-	return context;
-};
+const styles = StyleSheet.create({
+  errorScreen: {
+    flex: 1, alignItems: "center", justifyContent: "center", gap: 16,
+    padding: 24, backgroundColor: "#FFFFFF",
+  },
+  errorText: { color: "#273247", fontSize: 17, textAlign: "center" },
+  button: { minHeight: 48, justifyContent: "center", padding: 12, borderRadius: 12, backgroundColor: "#255ACA" },
+  buttonText: { color: "#FFFFFF", fontSize: 15, fontWeight: "600", textAlign: "center" },
+});

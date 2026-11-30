@@ -86,11 +86,6 @@ export function initializeAdsWithConsent() {
   return startup;
 }
 
-export async function whenAdsReady() {
-  await initializeAdsWithConsent();
-  return state.allowed === true && !state.privacyOptionsOpen;
-}
-
 export async function retryAdsInitialization() {
   if (!state.initializationFailed || state.privacyOptionsOpen) return false;
   publish({ allowed: null, initializationFailed: false });

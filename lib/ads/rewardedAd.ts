@@ -1,321 +1,447 @@
-import {
-  RewardedAd,
-  RewardedAdEventType,
-  AdEventType,
-} from "react-native-google-mobile-ads";
+import * as Network from "expo-network";
 import { AppState, Platform } from "react-native";
-import { AdUnitIds } from "@/lib/ads/adUnitIds";
-/* 2026.11.25 동의(UMP) 확인 후에만 광고 로드 by yen */
+import { AdEventType, RewardedAd, RewardedAdEventType } from "react-native-google-mobile-ads";
+import { AdUnitIds, hasAdUnitConfiguration } from "@/lib/ads/adUnitIds";
 import {
   getAdsConsentState,
   retryAdsInitialization,
   subscribeToAdsConsent,
-  whenAdsReady,
 } from "@/lib/ads/adsConsent";
 
-let rewarded = RewardedAd.createForAdRequest(AdUnitIds.rewarded);
 const RETRY_DELAYS_MS = [6000, 12000];
 const AD_MAX_AGE_MS = 60 * 60 * 1000;
-export type RewardedAdStatus = "preparing" | "ready" | "unavailable" | "retryable";
+const SHOW_TO_OPEN_TIMEOUT_MS = 8000;
 
-let rewardedLoaded = false;
-let loadedAt = 0;
-let rewardedShowing = false;
-let attempts = 0;
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
-let expiryTimer: ReturnType<typeof setTimeout> | null = null;
-let recoverable = false;
-let invalidatedByPrivacy = false;
-let resumeLoadOnActive = false;
-/* 2026.11.04 로드 중복 호출 방지 — 사용자가 Watch Ad를 눌렀을 때 즉시 로드를 시작할 수 있도록 상태 추적 by yen */
-let rewardedLoading = false;
+export type RewardedAdStatus =
+  | "preparing" | "ready" | "unavailable" | "retryable" | "loadFailed" | "presenting";
 
-/* 2026.11.25 광고 요청 불가(동의 거부 등)일 때 호출부(리워드 게이트)에 기존 실패 경로로 알리기 위한 콜백 by yen */
-let reportStatus: RewardedAdHandlers["onStatus"] = undefined;
-let reportError: ((message: string) => void) | null = null;
-let activeSubscription = 0;
-let currentHandlers: RewardedAdHandlers | null = null;
-
-/* 2026.11.04 이미 로드됐거나 로드 중이면 다시 요청하지 않음 by yen */
-/* 2026.11.25 동의 확인이 끝난 뒤에만 로드 — 광고 요청 불가면 로드하지 않고 오류로 알림 by yen */
-function requestLoad() {
-  if (!currentHandlers || rewardedLoaded || rewardedLoading || rewardedShowing || retryTimer ||
-    attempts > RETRY_DELAYS_MS.length) return;
-  const subscription = activeSubscription;
-  rewardedLoading = true;
-  reportStatus?.("preparing");
-  void whenAdsReady().then((allowed) => {
-    if (subscription !== activeSubscription) return;
-    if (invalidatedByPrivacy) {
-      rewardedLoading = false;
-      reloadAfterPrivacyChange();
-      return;
-    }
-    if (!allowed) {
-      rewardedLoading = false;
-      const consent = getAdsConsentState();
-      recoverable = consent.initializationFailed;
-      reportStatus?.(consent.privacyOptionsOpen ? "preparing" :
-        recoverable ? "retryable" : "unavailable");
-      return;
-    }
-    if (AppState.currentState !== "active") {
-      rewardedLoading = false;
-      resumeLoadOnActive = true;
-      return;
-    }
-    resumeLoadOnActive = false;
-    recoverable = false;
-    attempts += 1;
-    try {
-      rewarded.load();
-    } catch (error) {
-      handleError(String(error));
-    }
-  });
-}
-
-function handleError(message: string) {
-  if (!rewardedLoading && !rewardedShowing) return;
-  const loadFailed = rewardedLoading;
-  rewardedLoading = false;
-  rewardedShowing = false;
-  rewardedLoaded = false;
-  if (expiryTimer) clearTimeout(expiryTimer);
-  expiryTimer = null;
-  console.log("[RewardedAd] error:", message);
-  if (invalidatedByPrivacy) {
-    reloadAfterPrivacyChange();
-    return;
-  }
-  const retryDelay = loadFailed ? RETRY_DELAYS_MS[attempts - 1] : undefined;
-  if (retryDelay !== undefined) {
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      requestLoad();
-    }, retryDelay);
-  } else {
-    recoverable = true;
-    reportStatus?.("retryable");
-  }
-  if (!loadFailed) reportError?.(message);
-}
-let loadedUnsub: (() => void) | null = null;
-let earnedUnsub: (() => void) | null = null;
-let closedUnsub: (() => void) | null = null;
-/* 2026.10.19 ERROR/OPENED를 구독하지 않아, 광고 로드/노출 실패 시 아무 콜백도 오지 않고
-   버튼이 영구 로딩 상태로 멈추는 문제가 있었음(시뮬레이터/네트워크 불안정에서 재현) by Claude */
-let errorUnsub: (() => void) | null = null;
-let openedUnsub: (() => void) | null = null;
-
-/* 2026.06.23 보상형 광고를 리워드 게이트에서 재사용하기 위해 보상 획득 여부(earned)를 닫힘 콜백으로 함께 전달하도록 확장 by yen */
-type RewardedAdHandlers = {
-  onRewardEarned: () => void;
-  /** 광고가 닫힐 때 호출. earned=true면 보상을 받고 닫힌 경우, false면 보상 없이 닫은 경우 */
-  onClosed?: (earned: boolean) => void;
-  /** 2026.10.19 로드/노출 실패 — 호출부가 대기 상태를 풀고 사용자를 막지 않도록 by Claude */
-  onError?: (message: string) => void;
-  /** 2026.10.19 광고가 실제로 화면에 뜬 시점 — 호출부의 노출 타임아웃 해제용 by Claude */
-  onOpened?: () => void;
-  onStatus?: (status: RewardedAdStatus) => void;
+type Failure = "load" | "expired" | "interrupted" | "privacyChanged" | "show";
+type Slot = {
+  state: "idle" | "loading" | "loaded" | "showing" | "failed";
+  demanded: boolean;
+  attempts: number;
+  failures: number;
+  retryAt: number;
+  loadedAt: number;
+  failure?: Failure;
+  attempt?: Attempt;
 };
 
-export function loadRewardedAd(handlers: RewardedAdHandlers) {
-  currentHandlers = handlers;
-  bindRewardedListeners(handlers);
+type Attempt = {
+  id: number;
+  ad: RewardedAd;
+  consentRevision: number;
+  unsubscribe: () => void;
+  showId?: number;
+  opened: boolean;
+  closed: boolean;
+  earned: boolean;
+};
+
+type RewardedAdHandlers = {
+  onRewardEarned: (id: number) => void;
+  onClosed: (id: number) => void;
+  onShowStarted: (id: number) => void;
+  onOpened: (id: number) => void;
+  onShowFailed: (id: number | null) => void;
+  onOpenTimeout: (id: number) => void;
+  onStatus: (status: RewardedAdStatus) => void;
+};
+
+function createSlot(demanded = false): Slot {
+  return { state: "idle", demanded, attempts: 0, failures: 0, retryAt: 0, loadedAt: 0 };
+}
+
+let current = createSlot(true);
+let next = createSlot();
+let handlers: RewardedAdHandlers | null = null;
+let presentation: Attempt | undefined;
+let sequence = 0;
+let consentRevision = 0;
+let privacyOpen = false;
+let recovering = false;
+let connectivity: "checking" | "unknown" | "online" | "offline" = "checking";
+let wakeTimer: ReturnType<typeof setTimeout> | undefined;
+let openTimer: ReturnType<typeof setTimeout> | undefined;
+
+function trace(slot: Slot, event: string, error?: unknown) {
+  console.info("[RewardedAd]", {
+    event,
+    attempt: slot.attempt?.id,
+    show: slot.attempt?.showId,
+    slot: slot === current ? "current" : slot === next ? "next" : "completed",
+    state: slot.state,
+    requests: slot.attempts,
+    platform: Platform.OS,
+    timestamp: Date.now(),
+    // Avoid SDK response objects or messages that may include request data.
+    code: typeof error === "object" && error !== null && "code" in error
+      ? error.code : undefined,
+  });
+}
+
+function isExpired(slot: Slot) {
+  return slot.state === "loaded" && Date.now() - slot.loadedAt >= AD_MAX_AGE_MS;
+}
+
+function canRequest() {
+  const consent = getAdsConsentState();
+  return hasAdUnitConfiguration && consent.allowed === true && !consent.privacyOptionsOpen &&
+    AppState.currentState === "active" && connectivity !== "offline" &&
+    connectivity !== "checking";
+}
+
+function isCurrentReady() {
+  return !presentation && current.state === "loaded" && !isExpired(current) &&
+    current.attempt?.ad.loaded === true && canRequest();
+}
+
+function publishStatus() {
+  const consent = getAdsConsentState();
+  let status: RewardedAdStatus = "unavailable";
+  if (presentation) status = "presenting";
+  else if (isCurrentReady()) status = "ready";
+  else if (!hasAdUnitConfiguration || connectivity === "offline") status = "unavailable";
+  else if (recovering || consent.allowed === null) status = "preparing";
+  else if (consent.initializationFailed) status = "retryable";
+  else if (consent.allowed) {
+    if (current.failure === "load") status = "loadFailed";
+    else if (current.failure === "privacyChanged") status = "preparing";
+    else if (current.failure || isExpired(current)) status = "retryable";
+    else if (current.demanded || current.state === "loading") status = "preparing";
+  }
+  handlers?.onStatus(status);
+}
+
+function releaseAttempt(slot: Slot) {
+  slot.attempt?.unsubscribe();
+  slot.attempt = undefined;
+}
+
+function failSlot(slot: Slot, failure: Failure) {
+  releaseAttempt(slot);
+  slot.state = "failed";
+  slot.failure = failure;
+  slot.demanded = false;
+  slot.retryAt = 0;
+}
+
+function expire(slot: Slot) {
+  if (isExpired(slot)) {
+    trace(slot, "expired");
+    failSlot(slot, "expired");
+  } else if (slot.state === "loaded" && !slot.attempt?.ad.loaded) {
+    trace(slot, "inventory-invalidated");
+    failSlot(slot, "interrupted");
+  }
+}
+
+function reconcile() {
+  if (wakeTimer !== undefined) clearTimeout(wakeTimer);
+  wakeTimer = undefined;
+  if (!handlers) return;
+
+  // Replace only inventory invalidated by a completed privacy change.
+  // The native SDK still owns any earlier load until it reports an outcome.
+  if (current.failure === "privacyChanged" && canRequest() && !presentation &&
+      next.state !== "loading") {
+    current = createSlot(true);
+  }
+
+  const deadlines: number[] = [];
+  for (const slot of [current, next]) {
+    expire(slot);
+    if (slot.state === "loaded") deadlines.push(slot.loadedAt + AD_MAX_AGE_MS);
+    if (slot.state !== "idle" || !slot.demanded || !canRequest()) continue;
+    if (slot === current && presentation) continue;
+    if (slot.retryAt > Date.now()) deadlines.push(slot.retryAt);
+    else issueLoad(slot);
+  }
+
+  if (deadlines.length) {
+    wakeTimer = setTimeout(reconcile, Math.max(0, Math.min(...deadlines) - Date.now()));
+  }
+  publishStatus();
+}
+
+function handleLoadError(slot: Slot, attempt: Attempt, error: unknown) {
+  if (slot.attempt !== attempt || slot.state !== "loading") return;
+  trace(slot, "load-error", error);
+  if (attempt.consentRevision !== consentRevision) {
+    failSlot(slot, "privacyChanged");
+  } else {
+    const retryDelay = RETRY_DELAYS_MS[slot.attempts - 1];
+    slot.failures += 1;
+    if (retryDelay === undefined) {
+      failSlot(slot, slot.failures === 3 ? "load" : "interrupted");
+    } else {
+      releaseAttempt(slot);
+      slot.state = "idle";
+      slot.retryAt = Date.now() + retryDelay;
+    }
+  }
+  // Synchronous SDK errors can occur inside reconcile's dispatch.
+  queueMicrotask(reconcile);
+}
+
+function clearOpenTimer() {
+  if (openTimer !== undefined) clearTimeout(openTimer);
+  openTimer = undefined;
+}
+
+function handleShowError(slot: Slot, attempt: Attempt, error: unknown) {
+  if (presentation !== attempt || attempt.showId === undefined) return;
+  const showId = attempt.showId;
+  trace(slot, "show-error", error);
+  clearOpenTimer();
+  presentation = undefined;
+  const code = typeof error === "object" && error !== null && "code" in error
+    ? error.code : undefined;
+  // These bridge rejections occur before the native SDK receives show().
+  if ((code === "null-activity" || code === "nil-vc") && attempt.ad.loaded) {
+    attempt.showId = undefined;
+    slot.state = "failed";
+    slot.failure = "show";
+  } else {
+    failSlot(slot, "show");
+  }
+  handlers?.onShowFailed(showId);
+  reconcile();
+}
+
+function issueLoad(slot: Slot) {
+  const ad = RewardedAd.createForAdRequest(AdUnitIds.rewarded);
+  const attempt: Attempt = {
+    id: ++sequence,
+    ad,
+    consentRevision,
+    unsubscribe: () => {},
+    opened: false,
+    closed: false,
+    earned: false,
+  };
+
+  const unsubscribeEarned = ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => {
+    if (attempt.showId === undefined || attempt.earned) return;
+    attempt.earned = true;
+    trace(slot, "earned");
+    handlers?.onRewardEarned(attempt.showId);
+    if (attempt.closed) unsubscribeEarned();
+  });
+
+  const lifecycleSubscriptions = [
+    ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
+      if (slot.attempt !== attempt || slot.state !== "loading") return;
+      trace(slot, "loaded");
+      if (attempt.consentRevision !== consentRevision) {
+        failSlot(slot, "privacyChanged");
+      } else {
+        slot.state = "loaded";
+        slot.demanded = false;
+        slot.loadedAt = Date.now();
+      }
+      reconcile();
+    }),
+    ad.addAdEventListener(AdEventType.OPENED, () => {
+      if (presentation !== attempt || attempt.opened || attempt.showId === undefined) return;
+      attempt.opened = true;
+      clearOpenTimer();
+      trace(slot, "opened");
+      if (attempt.consentRevision === consentRevision && next.state === "idle") {
+        next.demanded = true;
+      }
+      handlers?.onOpened(attempt.showId);
+      reconcile();
+    }),
+    ad.addAdEventListener(AdEventType.ERROR, (error) => {
+      if (presentation === attempt) handleShowError(slot, attempt, error);
+      else handleLoadError(slot, attempt, error);
+    }),
+    ad.addAdEventListener(AdEventType.CLOSED, () => {
+      if (presentation !== attempt || attempt.showId === undefined) return;
+      trace(slot, "closed");
+      attempt.closed = true;
+      clearOpenTimer();
+      presentation = undefined;
+      // The SDK does not expose a terminal reward callback for an unearned
+      // dismissal. Keep only the earned listener for a genuine late callback.
+      lifecycleSubscriptions.forEach((unsubscribe) => unsubscribe());
+      if (attempt.earned) unsubscribeEarned();
+      current = next;
+      next = createSlot();
+      if (current.state === "idle" && !current.demanded) {
+        failSlot(current, "interrupted");
+      }
+      handlers?.onClosed(attempt.showId);
+      reconcile();
+    }),
+  ];
+  attempt.unsubscribe = () => {
+    lifecycleSubscriptions.forEach((unsubscribe) => unsubscribe());
+    unsubscribeEarned();
+  };
+  slot.attempt = attempt;
+  slot.state = "loading";
+  slot.attempts += 1;
+  slot.retryAt = 0;
+  trace(slot, "load");
+  try {
+    ad.load();
+  } catch (error) {
+    handleLoadError(slot, attempt, error);
+  }
+}
+
+export function loadRewardedAd(nextHandlers: RewardedAdHandlers) {
+  handlers = nextHandlers;
+  let enabled = true;
+  let networkRevision = 0;
+  connectivity = "checking";
+
+  function applyNetwork(state: Network.NetworkState) {
+    if (state.isConnected === true && state.isInternetReachable !== false) connectivity = "online";
+    else if (state.type === Network.NetworkStateType.UNKNOWN) connectivity = "unknown";
+    else if (state.isConnected === false || state.isInternetReachable === false) {
+      connectivity = "offline";
+    } else connectivity = "unknown";
+    reconcile();
+  }
+
+  function refreshNetwork(lastEvent: Network.NetworkState = {}) {
+    const revision = ++networkRevision;
+    void Network.getNetworkStateAsync().then(
+      (state) => { if (enabled && revision === networkRevision) applyNetwork(state); },
+      () => { if (enabled && revision === networkRevision) applyNetwork(lastEvent); },
+    );
+  }
+
+  const networkSubscription = Network.addNetworkStateListener((state) => {
+    // A transition event can still describe the previous network. Hold dispatch
+    // until the latest query settles rather than starting work from that event.
+    connectivity = "checking";
+    reconcile();
+    refreshNetwork(state);
+  });
+  const foregroundSubscription = AppState.addEventListener("change", (state) => {
+    if (state === "active") {
+      connectivity = "checking";
+      refreshNetwork();
+    }
+    reconcile();
+  });
   const unsubscribeConsent = subscribeToAdsConsent(() => {
     const consent = getAdsConsentState();
-    if (consent.privacyOptionsOpen) {
-      invalidatedByPrivacy = true;
-      reportStatus?.("preparing");
-    } else if (invalidatedByPrivacy && !rewardedLoading && !rewardedShowing) {
-      reloadAfterPrivacyChange();
+    if (consent.privacyOptionsOpen && !privacyOpen) {
+      consentRevision += 1;
+      for (const slot of [current, next]) {
+        if (slot.state === "loaded" || (slot.state === "failed" && slot.attempt) ||
+            (slot.state === "idle" && (slot.attempts > 0 || (slot === next && slot.demanded)))) {
+          failSlot(slot, "privacyChanged");
+        }
+      }
     }
+    privacyOpen = consent.privacyOptionsOpen;
+    reconcile();
   });
-  const foreground = AppState.addEventListener("change", (state) => {
-    if (state === "active" && resumeLoadOnActive) requestLoad();
-  });
-  requestLoad();
+
+  refreshNetwork();
+  reconcile();
 
   return () => {
+    enabled = false;
+    networkSubscription.remove();
+    foregroundSubscription.remove();
     unsubscribeConsent();
-    foreground.remove();
-    unbindRewardedListeners();
-    currentHandlers = null;
-    activeSubscription += 1;
-    if (retryTimer) clearTimeout(retryTimer);
-    if (expiryTimer) clearTimeout(expiryTimer);
-    retryTimer = null;
-    expiryTimer = null;
-    rewardedLoading = false;
-    rewardedShowing = false;
-    rewardedLoaded = false;
-    attempts = 0;
-    recoverable = false;
-    invalidatedByPrivacy = false;
-    resumeLoadOnActive = false;
-    reportStatus = undefined;
-    reportError = null;
-    // The SDK retains its own load flag while a request is outstanding.
-    rewarded = RewardedAd.createForAdRequest(AdUnitIds.rewarded);
+    handlers = null;
+    if (wakeTimer !== undefined) clearTimeout(wakeTimer);
+    wakeTimer = undefined;
+    // App-root remounts must not reset in-flight SDK work or retry deadlines.
   };
 }
 
-function replaceRewardedAd() {
-  if (expiryTimer) clearTimeout(expiryTimer);
-  expiryTimer = null;
-  rewardedLoaded = false;
-  rewarded = RewardedAd.createForAdRequest(AdUnitIds.rewarded);
-  if (currentHandlers) bindRewardedListeners(currentHandlers);
-}
-
-function reloadAfterPrivacyChange() {
-  const consent = getAdsConsentState();
-  if (consent.privacyOptionsOpen) return;
-  invalidatedByPrivacy = false;
-  replaceRewardedAd();
-  if (consent.allowed !== true) {
-    recoverable = consent.initializationFailed;
-    reportStatus?.(recoverable ? "retryable" : "unavailable");
-    return;
-  }
-  // Reuse an existing retry budget after privacy choices change.
-  if (attempts > RETRY_DELAYS_MS.length) {
-    recoverable = true;
-    reportStatus?.("retryable");
-  } else {
-    requestLoad();
-  }
-}
-
-function unbindRewardedListeners() {
-  loadedUnsub?.();
-  earnedUnsub?.();
-  closedUnsub?.();
-  errorUnsub?.();
-  openedUnsub?.();
-  loadedUnsub = null;
-  earnedUnsub = null;
-  closedUnsub = null;
-  errorUnsub = null;
-  openedUnsub = null;
-}
-
-function bindRewardedListeners(normalized: RewardedAdHandlers) {
-  unbindRewardedListeners();
-  let earnedThisShow = false;
-  /* 2026.11.25 광고 요청 불가 시 기존 오류 콜백으로 전달 by yen */
-  activeSubscription += 1;
-  reportStatus = normalized.onStatus;
-  reportError = normalized.onError ?? null;
-
-  loadedUnsub = rewarded.addAdEventListener(RewardedAdEventType.LOADED, () => {
-    if (!rewardedLoading) return;
-    rewardedLoading = false;
-    if (invalidatedByPrivacy) {
-      reloadAfterPrivacyChange();
-      return;
-    }
-    rewardedLoaded = true;
-    loadedAt = Date.now();
-    attempts = 0;
-    /* 2026.11.04 로드 상태 갱신 + 호출부 알림 by yen */
-    console.log("[RewardedAd] loaded");
-    reportStatus?.("ready");
-    expiryTimer = setTimeout(() => {
-      expiryTimer = null;
-      if (rewardedLoaded && !rewardedShowing) reportStatus?.("retryable");
-    }, AD_MAX_AGE_MS);
-  });
-
-  earnedUnsub = rewarded.addAdEventListener(
-    RewardedAdEventType.EARNED_REWARD,
-    () => {
-      if (!rewardedShowing || earnedThisShow) return;
-      earnedThisShow = true;
-      normalized.onRewardEarned();
-    },
-  );
-
-  openedUnsub = rewarded.addAdEventListener(AdEventType.OPENED, () => {
-    if (rewardedShowing) normalized.onOpened?.();
-  });
-
-  errorUnsub = rewarded.addAdEventListener(AdEventType.ERROR, (error) => {
-    const message = error?.message ?? "rewarded ad error";
-    earnedThisShow = false;
-    handleError(message);
-  });
-
-  closedUnsub = rewarded.addAdEventListener(AdEventType.CLOSED, () => {
-    if (!rewardedShowing) return;
-    rewardedShowing = false;
-    if (expiryTimer) clearTimeout(expiryTimer);
-    expiryTimer = null;
-    const earned = earnedThisShow;
-    earnedThisShow = false;
-    rewardedLoaded = false;
-    normalized.onClosed?.(earned);
-    /* 2026.11.04 중복 로드 방지 래퍼 사용 by yen */
-    if (invalidatedByPrivacy) reloadAfterPrivacyChange();
-    else requestLoad();
-  });
-
-}
-
 export function isRewardedAdReady() {
-  const consent = getAdsConsentState();
-  return rewardedLoaded && !rewardedShowing && !invalidatedByPrivacy &&
-    consent.allowed === true && Date.now() - loadedAt < AD_MAX_AGE_MS;
+  expire(current);
+  publishStatus();
+  return isCurrentReady();
 }
 
 export function prepareExpiredRewardedAd() {
-  if (!currentHandlers || !rewardedLoaded || rewardedShowing || invalidatedByPrivacy ||
-      Date.now() - loadedAt < AD_MAX_AGE_MS) return;
-  replaceRewardedAd();
-  requestLoad();
+  expire(current);
+  if (!presentation && current.failure === "expired") {
+    const consent = getAdsConsentState();
+    if (hasAdUnitConfiguration && !consent.privacyOptionsOpen &&
+        consent.allowed === true && AppState.currentState === "active") {
+      current = createSlot(true);
+    }
+  }
+  reconcile();
 }
 
 export async function retryRewardedAd() {
-  if (!currentHandlers || AppState.currentState !== "active" || rewardedLoading ||
-      rewardedShowing || retryTimer || invalidatedByPrivacy) return;
   const consent = getAdsConsentState();
-  if (rewardedLoaded) {
-    prepareExpiredRewardedAd();
-    return;
-  }
-  if (!recoverable || (!consent.allowed && !consent.initializationFailed)) return;
-  recoverable = false;
-  reportStatus?.("preparing");
-  const subscription = activeSubscription;
-  if (consent.initializationFailed && !(await retryAdsInitialization())) {
-    if (subscription === activeSubscription) {
-      recoverable = getAdsConsentState().initializationFailed;
-      reportStatus?.(recoverable ? "retryable" : "unavailable");
+  if (!handlers || recovering || presentation || !hasAdUnitConfiguration ||
+      (current.failure === "privacyChanged" && (!consent.initializationFailed || next.state === "loading")) ||
+      AppState.currentState !== "active" || connectivity === "offline" ||
+      consent.privacyOptionsOpen || (!consent.allowed && !consent.initializationFailed)) return;
+
+  expire(current);
+  if (current.state === "loading" || current.state === "loaded" ||
+      (current.demanded && !consent.initializationFailed)) return;
+  recovering = true;
+  publishStatus();
+  try {
+    if (consent.initializationFailed && !(await retryAdsInitialization())) return;
+    if (current.failure === "show" && current.attempt?.ad.loaded &&
+        current.attempt.consentRevision === consentRevision &&
+        Date.now() - current.loadedAt < AD_MAX_AGE_MS) {
+      current.state = "loaded";
+      current.failure = undefined;
+      return;
     }
-    return;
+    if (current.failure === "show" && (next.demanded || next.state !== "idle")) {
+      releaseAttempt(current);
+      current = next;
+      next = createSlot();
+      expire(current);
+    }
+    if (current.state === "failed" || (current.state === "idle" && !current.demanded)) {
+      releaseAttempt(current);
+      current = createSlot(true);
+    }
+  } finally {
+    recovering = false;
+    reconcile();
   }
-  if (subscription !== activeSubscription) return;
-  attempts = 0;
-  replaceRewardedAd();
-  requestLoad();
 }
 
-/* 2026.06.23 광고가 준비됐는지 호출부에서 분기할 수 있도록 노출 성공 여부를 반환 by yen */
-export function showRewardedAd(): boolean {
-  if (isRewardedAdReady()) {
-    rewardedShowing = true;
-    const ad = rewarded;
-    try {
-      void ad.show({ immersiveModeEnabled: Platform.OS === "android" })
-        .catch((error) => {
-          if (ad === rewarded && rewardedShowing) handleError(String(error));
-        });
-    } catch (error) {
-      handleError(String(error));
-      return false;
-    }
-    return true;
+export function showRewardedAd() {
+  if (!isRewardedAdReady() || !current.attempt) {
+    trace(current, "show-blocked");
+    handlers?.onShowFailed(null);
+    return;
   }
-  return false;
+
+  const slot = current;
+  const attempt = current.attempt;
+  const showId = ++sequence;
+  current.state = "showing";
+  presentation = attempt;
+  attempt.showId = showId;
+  handlers?.onShowStarted(showId);
+  publishStatus();
+  trace(slot, "show");
+
+  openTimer = setTimeout(() => {
+    openTimer = undefined;
+    if (presentation !== attempt || attempt.opened) return;
+    trace(slot, "open-timeout");
+    handlers?.onOpenTimeout(showId);
+  }, SHOW_TO_OPEN_TIMEOUT_MS);
+
+  try {
+    void attempt.ad.show({ immersiveModeEnabled: Platform.OS === "android" })
+      .catch((error) => handleShowError(slot, attempt, error));
+  } catch (error) {
+    handleShowError(slot, attempt, error);
+  }
 }

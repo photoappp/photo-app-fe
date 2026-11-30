@@ -4,8 +4,9 @@ const isAndroidQaApk = Platform.OS === "android" &&
   process.env.EXPO_PUBLIC_PICQLY_QA_APK === "true" &&
   process.env.EXPO_PUBLIC_USE_TEST_ADS === "true";
 
-export const useTestAdUnits = isAndroidQaApk ||
-  __DEV__ || process.env.EXPO_PUBLIC_USE_TEST_ADS !== "false";
+const testAdsFlag = process.env.EXPO_PUBLIC_USE_TEST_ADS;
+export const useTestAdUnits = testAdsFlag === "true" ||
+  (__DEV__ && testAdsFlag === undefined);
 
 export const earnedAccessDurationMs = isAndroidQaApk ? 60_000 : 2 * 60 * 60 * 1000;
 

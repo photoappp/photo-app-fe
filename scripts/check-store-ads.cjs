@@ -5,7 +5,8 @@ const eas = require("../eas.json");
 
 const testAds = process.env.EXPO_PUBLIC_USE_TEST_ADS;
 const platform = process.env.EAS_BUILD_PLATFORM;
-const qaProfile = process.env.EAS_BUILD_PROFILE === "android-qa-apk";
+const profile = process.env.EAS_BUILD_PROFILE;
+const qaProfile = profile === "android-qa-apk";
 const qaOverride = process.env.EXPO_PUBLIC_PICQLY_QA_APK === "true";
 const qaAndroid = eas.build["android-qa-apk"].android;
 if (qaOverride !== qaProfile ||
@@ -13,8 +14,8 @@ if (qaOverride !== qaProfile ||
       qaAndroid.buildType !== "apk" || qaAndroid.gradleCommand))) {
   throw new Error("One-minute rewards require the Android QA APK profile with test ads.");
 }
-if (process.env.EAS_BUILD_PROFILE === "store" && testAds !== "false") {
-  throw new Error("The EAS store profile must explicitly enable live ads.");
+if ((profile === "store" || profile === "production") && testAds !== "false") {
+  throw new Error("The EAS " + profile + " profile must explicitly enable live ads.");
 }
 if (testAds !== "false") return;
 

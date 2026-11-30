@@ -13,6 +13,7 @@
       "./plugins/withFixedFontScale.cjs",
       "expo-router",
       "expo-dev-client",
+      "./plugins/withAndroidNavigationBar.cjs",
       [
         "react-native-google-mobile-ads",
         {
