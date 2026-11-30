@@ -1,5 +1,6 @@
 import * as SQLite from "expo-sqlite";
 import { Platform } from "react-native";
+import { getOvernightDateBounds } from "../photoDateTime";
 /* 2026.04.15 사진 메타데이터를 앱 내부 SQLite로 관리하기 위한 DB 레이어 파일을 신규 추가 by June */
 
 /* 2026.04.15 메타데이터 전용 DB 파일명/버전을 고정해 추후 마이그레이션 기준점을 만들기 위해 추가 by June */
@@ -822,6 +823,23 @@ export const getDistinctPlaces = async () => {
   );
 };
 
+function buildTimeClause({ dateStartMs, dateEndNextMs, timeStart, timeEnd }: {
+  dateStartMs: number;
+  dateEndNextMs: number;
+  timeStart: number;
+  timeEnd: number;
+}) {
+  if (timeStart <= timeEnd) {
+    return { sql: "taken_minute BETWEEN ? AND ?", args: [timeStart, timeEnd] };
+  }
+
+  const { firstMorningStartMs, lastEveningEndMs } = getOvernightDateBounds(dateStartMs, dateEndNextMs);
+  return {
+    sql: "((taken_at < ? AND taken_minute >= ?) OR (taken_at >= ? AND taken_minute <= ?))",
+    args: [lastEveningEndMs, timeStart, firstMorningStartMs, timeEnd],
+  };
+}
+
 /* 2026.04.15 날짜/시간 필터에 대응하는 DB 조회 경로를 준비해 이후 MediaLibrary 전수탐색 제거 기반을 만들기 위해 추가 by June */
 export const queryPhotoMetadataByDateTime = async (params: {
   dateStartMs: number;
@@ -850,6 +868,7 @@ export const queryPhotoMetadataByDateTime = async (params: {
     ? [after.takenAt, after.takenAt, after.assetId]
     : [];
   const placeFilter = buildPlaceClause(params.place);
+  const timeFilter = buildTimeClause(params);
 
   const rows = await db.getAllAsync<PhotoSummaryRow>(
     `
@@ -866,11 +885,7 @@ export const queryPhotoMetadataByDateTime = async (params: {
       AND taken_at IS NOT NULL
       AND taken_at >= ?
       AND taken_at < ?
-      AND (
-        (? = 1439 AND taken_minute >= ? AND taken_minute <= 1439)
-        OR (? >= ? AND taken_minute >= ? AND taken_minute <= ?)
-        OR (? < ? AND taken_minute >= ? AND taken_minute <= ?)
-      )
+      AND ${timeFilter.sql}
       ${placeFilter.sql}
       ${buildMediaKindClause(params.mediaKinds)}
       ${keysetClause}
@@ -883,16 +898,7 @@ export const queryPhotoMetadataByDateTime = async (params: {
     `,
     params.dateStartMs,
     params.dateEndNextMs,
-    params.timeEnd,
-    params.timeStart,
-    params.timeEnd,
-    params.timeStart,
-    params.timeStart,
-    params.timeEnd,
-    params.timeEnd,
-    params.timeStart,
-    params.timeStart,
-    params.timeEnd,
+    ...timeFilter.args,
     ...placeFilter.args,
     ...keysetArgs,
     params.limit
@@ -918,6 +924,7 @@ export const queryPhotoMapPointsByDateTime = async (params: {
   await initPhotoMetadataDb();
   const db = await getDb();
   const placeFilter = buildPlaceClause(params.place);
+  const timeFilter = buildTimeClause(params);
 
   return db.getAllAsync<PhotoSummaryRow>(
     `
@@ -931,11 +938,7 @@ export const queryPhotoMapPointsByDateTime = async (params: {
       AND taken_at IS NOT NULL
       AND taken_at >= ?
       AND taken_at < ?
-      AND (
-        (? = 1439 AND taken_minute >= ? AND taken_minute <= 1439)
-        OR (? >= ? AND taken_minute >= ? AND taken_minute <= ?)
-        OR (? < ? AND taken_minute >= ? AND taken_minute <= ?)
-      )
+      AND ${timeFilter.sql}
       /* 0/0은 'GPS 없음 확인' 표시이므로 제외 */
       AND latitude IS NOT NULL
       AND longitude IS NOT NULL
@@ -947,16 +950,7 @@ export const queryPhotoMapPointsByDateTime = async (params: {
     `,
     params.dateStartMs,
     params.dateEndNextMs,
-    params.timeEnd,
-    params.timeStart,
-    params.timeEnd,
-    params.timeStart,
-    params.timeStart,
-    params.timeEnd,
-    params.timeEnd,
-    params.timeStart,
-    params.timeStart,
-    params.timeEnd,
+    ...timeFilter.args,
     ...placeFilter.args,
     params.limit
   );
@@ -1085,6 +1079,7 @@ export const countPhotosMissingCoordsByDateTime = async (params: {
 }) => {
   await initPhotoMetadataDb();
   const db = await getDb();
+  const timeFilter = buildTimeClause(params);
 
   const row = await db.getFirstAsync<{ count: number }>(
     `
@@ -1095,24 +1090,11 @@ export const countPhotosMissingCoordsByDateTime = async (params: {
       AND taken_at IS NOT NULL
       AND taken_at >= ?
       AND taken_at < ?
-      AND (
-        (? = 1439 AND taken_minute >= ? AND taken_minute <= 1439)
-        OR (? >= ? AND taken_minute >= ? AND taken_minute <= ?)
-        OR (? < ? AND taken_minute >= ? AND taken_minute <= ?)
-      )
+      AND ${timeFilter.sql}
     `,
     params.dateStartMs,
     params.dateEndNextMs,
-    params.timeEnd,
-    params.timeStart,
-    params.timeEnd,
-    params.timeStart,
-    params.timeStart,
-    params.timeEnd,
-    params.timeEnd,
-    params.timeStart,
-    params.timeStart,
-    params.timeEnd
+    ...timeFilter.args
   );
 
   return row?.count ?? 0;
@@ -1181,6 +1163,7 @@ export const countPhotoMetadataByDateTime = async (params: {
   const cacheKey = JSON.stringify([params, placeFilter.sql]);
   const cached = countCache.get(cacheKey);
   if (cached !== undefined) return cached;
+  const timeFilter = buildTimeClause(params);
 
   const row = await db.getFirstAsync<{ count: number }>(
     `
@@ -1192,26 +1175,13 @@ export const countPhotoMetadataByDateTime = async (params: {
       AND taken_at IS NOT NULL
       AND taken_at >= ?
       AND taken_at < ?
-      AND (
-        (? = 1439 AND taken_minute >= ? AND taken_minute <= 1439)
-        OR (? >= ? AND taken_minute >= ? AND taken_minute <= ?)
-        OR (? < ? AND taken_minute >= ? AND taken_minute <= ?)
-      )
+      AND ${timeFilter.sql}
       ${placeFilter.sql}
       ${buildMediaKindClause(params.mediaKinds)}
     `,
     params.dateStartMs,
     params.dateEndNextMs,
-    params.timeEnd,
-    params.timeStart,
-    params.timeEnd,
-    params.timeStart,
-    params.timeStart,
-    params.timeEnd,
-    params.timeEnd,
-    params.timeStart,
-    params.timeStart,
-    params.timeEnd,
+    ...timeFilter.args,
     ...placeFilter.args
   );
 

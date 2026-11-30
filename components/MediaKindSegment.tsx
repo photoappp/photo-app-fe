@@ -89,7 +89,8 @@ const styles = StyleSheet.create({
   segmentFill: {
     flex: 1,
     marginVertical: 3,
-    borderRadius: 9,
+    borderRadius: 12,
+    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 6,

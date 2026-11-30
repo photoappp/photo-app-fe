@@ -19,18 +19,18 @@ type Props<T> = {
 };
 
 export function DateFilterWheels({
-  boundary, value, onChange, onWheelScrolling, resetKey, today,
-}: Props<Date> & { today: Date }) {
+  boundary, value, onChange, onWheelScrolling, resetKey, maxDate,
+}: Props<Date> & { maxDate: Date }) {
   const { t, language } = useI18n();
   const title = t(boundary === "start" ? "dateRangeStart" : "dateRangeEnd");
   const year = value.getFullYear();
   const month = value.getMonth() + 1;
   const day = value.getDate();
-  const lastYear = today.getFullYear();
+  const lastYear = maxDate.getFullYear();
   const firstYear = Math.min(1900, year);
-  const lastMonth = year === lastYear ? today.getMonth() + 1 : 12;
+  const lastMonth = year === lastYear ? maxDate.getMonth() + 1 : 12;
   const lastDay = year === lastYear && month === lastMonth
-    ? today.getDate()
+    ? maxDate.getDate()
     : new Date(year, month, 0).getDate();
   const years = useMemo(() => range(firstYear, lastYear), [firstYear, lastYear]);
   const months = useMemo(() => range(1, lastMonth), [lastMonth]);
@@ -41,11 +41,11 @@ export function DateFilterWheels({
   );
   const change = (nextYear: number, requestedMonth: number, requestedDay: number) => {
     const nextMonth = nextYear === lastYear
-      ? Math.min(requestedMonth, today.getMonth() + 1)
+      ? Math.min(requestedMonth, maxDate.getMonth() + 1)
       : requestedMonth;
     const maxDay = new Date(nextYear, nextMonth, 0).getDate();
     const nextDate = new Date(nextYear, nextMonth - 1, Math.min(requestedDay, maxDay));
-    onChange(nextDate > today ? today : nextDate);
+    onChange(nextDate > maxDate ? maxDate : nextDate);
   };
   const columns = [
     { field: "month", label: t("filterWheelMonth"), values: months, value: month,

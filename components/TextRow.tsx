@@ -43,11 +43,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     minHeight: 50,
   },
-  column: {
-    flexDirection: 'column',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-  },
   multilineRow: {
     flexDirection: 'column',
     alignItems: 'flex-start',

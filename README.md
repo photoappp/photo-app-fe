@@ -26,10 +26,12 @@ PicQly is an Expo SDK 54 and React Native app for searching the device photo lib
 
 ## Home and filters
 
-- The home screen places the PicQly wordmark beside circular Play, Map, and Settings buttons. Play uses the accent gradient while the slideshow is active. The photo card shows the matching count on one localized line. Photo details use a localized label when location is unavailable.
-- **Photos**, **Screenshots**, and **Others** can be selected together, with at least one category selected. Each enabled date, time, or location row is one button with a pressed highlight and a centered value.
-- The date sheet has stacked start and end month, day, and year wheels. The time sheet has side-by-side start and end hour and minute wheels in 24-hour format. Presets update the draft, **Search** applies it, and closing the sheet discards it. The past-month preset covers the last 30 days, and times must form a range within one day. The separate location selector uses indexed countries and cities. Tap anywhere on an enabled home filter row to open its selector. The selectors provide **All dates**, **All time**, and **All Locations** to clear the corresponding restriction.
-- The date and time sheets share the same header spacing and 21-point wheel values. Wheel captions and neighboring values use a darker gray for contrast. Each sheet highlights at most one preset, including **All dates** or **All time**. With no matching range, every preset is unselected. **Search** stays visible below the scrollable controls, with padding beneath it. It uses a blue-to-purple gradient when enabled and a solid gray background with dark text when disabled.
+- The home screen places the PicQly wordmark beside circular Play, Map, and Settings buttons. Play uses the accent gradient while the slideshow is active. The photo grid loads 30 photos per page and shows the confirmed total for the active filters on one localized line. While the total is unknown, that line shows **Counting photos…** only during a count query that takes at least 500 ms. Photo details use a localized label when location is unavailable.
+- **Photos**, **Screenshots**, and **Others** support multiple selections. At least one category stays selected, and selected categories have a rounded highlight. Each enabled date, time, or location row opens its selector. The rows show centered values, and each selector provides an option to clear its filter.
+- The date sheet stacks the start and end date wheels. Presets update the draft, **Search** applies it, and closing the sheet discards it. **Search** swaps the dates if the start is after the end. **Past Month** covers the last 30 days. **All Date** starts at the oldest available photo date.
+- The time sheet uses side-by-side 24-hour wheels and the same draft and **Search** behavior. An end time earlier than the start time extends the end date by one day on the first overnight search. The list, total count, and map use the same overnight window for each selected start date. For example, **20:00–02:00** includes the evening of each selected day and the following morning through 02:00. Returning to a same-day range, including **All Time**, removes the extra day.
+- The location selector lists indexed countries and cities in separate columns, with 15-point text for the title, column headings, and list items. **All Locations** clears the location restriction.
+- The date and time sheets share the same header spacing, 21-point wheel values, and 15-point preset labels. Each sheet highlights at most one preset in blue, including **All Date** or **All Time**. Presets use a neutral background when unselected. **Search** stays visible below the scrollable controls with padding beneath it. The blue-to-purple gradient darkens while pressed, and the disabled state uses a solid gray background with dark text. While **All Date** resolves the oldest photo date, **Search** keeps its current appearance and waits before accepting a tap.
 
 ## Advertising and Android QA
 
@@ -54,6 +56,7 @@ The wrapper does not expose a native disposal API for individual rewarded instan
 - `npm run lint` runs Expo ESLint.
 - `npm test` runs the Node test suite for advertising profiles, reward duration and storage keys, live-ad preflight rejection, and mocked rewarded-ad lifecycle events. Lifecycle cases cover privacy recovery, exhausted loads, and late or duplicate earned callbacks.
 - Device checks cover native ad playback and UMP, language startup and manual recovery, and the date, time, and location sheets. Check that opening and closing the sheets keeps the main screen stable. In the map, check that country shading follows the filtered results and that photo markers remain tappable.
+- For overnight filtering, use photos before and after midnight to check both ends of the range. Confirm that repeating **Search** keeps the same end date and that the list, total, and map agree.
 
 ## Project layout
 

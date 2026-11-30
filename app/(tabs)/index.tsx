@@ -3,9 +3,11 @@ import DateTimeFilter from "@/components/DateTimeFilter";
 import MediaKindSegment from "@/components/MediaKindSegment";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
 import ShowOnMap from "@/components/ShowOnMap";
+import { getOvernightDateBounds, shiftLocalDay } from "@/lib/photoDateTime";
 import { Photo } from "@/types/Photo";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
+import { differenceInCalendarDays } from "date-fns";
 // import { useNavigation } from '@react-navigation/native';
 /* 2026.10.12 그리드 썸네일을 expo-image로 교체 — 메모리/디스크 캐시, 리스트 리사이클링, 재렌더 시 재요청 방지 by Claude */
 import { Image as ExpoImage } from "expo-image";
@@ -239,7 +241,11 @@ type MediaKindCacheEntry = {
   after: PhotoPageCursor | null;
   hasNextPage: boolean;
   totalCount: number | null;
+  matchingTotalCount: number | null;
 };
+
+type MatchingPhotoCount = { filterKey: string; total: number | null };
+const COUNTING_PHOTOS_DELAY_MS = 500;
 /* 2026.11.15 getAssetInfoAsync의 exif에서 카메라 정보(Make/Model) 여부를 1/0으로 판별.
    Android는 평면 맵(Make/Model), iOS는 {TIFF} 사전 안에 있음.
    exif 자체를 못 읽은 경우(iCloud 원본 미다운로드 등)는 사진으로 두기 위해 1로 처리 by yen */
@@ -282,6 +288,22 @@ const withLocationIgnoredForScreenshots = (filter: FilterState): FilterState =>
   !isLocationApplicableForMediaKinds(filter.mediaKinds)
     ? { ...filter, countries: [], cities: [] }
     : filter;
+
+const distinguishesPhotosAndOthers = (filter: FilterState) =>
+  filter.mediaKinds.includes("photos") !== filter.mediaKinds.includes("others");
+
+const countExhaustedMediaLibraryMatches = (
+  filter: FilterState,
+  hasNextPage: boolean,
+  visibleCount: number,
+) => {
+  const effective = withLocationIgnoredForScreenshots(filter);
+  return !hasNextPage &&
+    !distinguishesPhotosAndOthers(effective) &&
+    effective.countries.length === 0 && effective.cities.length === 0
+    ? visibleCount
+    : null;
+};
 type PhotoLoadStartSource = "idle" | "medialibrary";
 
 type LocationSearchEntryPoint = "location-filter" | "map";
@@ -428,10 +450,14 @@ export default function HomeScreen() {
   const [error] = useState<string | null>(null);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [isScanning] = useState(false);
-  const [progress, setProgress] = useState<{
-    loaded: number;
-    total: number | null;
-  }>({ loaded: 0, total: null });
+  const [matchingPhotoCount, setMatchingPhotoCount] = useState<MatchingPhotoCount | null>(null);
+  const matchingPhotoCountRef = useRef<MatchingPhotoCount | null>(null);
+  const [slowMatchingCountKey, setSlowMatchingCountKey] = useState<string | null>(null);
+  const matchingCountIndicatorMountedRef = useRef(false);
+  const matchingCountRequestRef = useRef<{
+    filterKey: string;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
   /* 2026.05.06 썸네일 선노출 이후 위치 팔로업 작업의 중복 실행을 막기 위해 in-flight ref를 추가 by June */
   /* 2026.05.06 기본 화면 위치 팔로업이 겹쳐 돌며 state 갱신 순서가 꼬이지 않도록 단일 실행 가드를 두기 위해 추가 by June */
   const locationFollowUpInFlightRef = useRef(false);
@@ -644,6 +670,72 @@ export default function HomeScreen() {
     mediaKinds: [...ALL_MEDIA_KINDS],
   });
   const filterRef = useRef<FilterState>(filter);
+  const mediaKindCacheSignature = useCallback(
+    (f: FilterState) => JSON.stringify([
+      dayStartMs(f.dateStart),
+      dayEndNextMs(f.dateEnd),
+      f.timeStart,
+      f.timeEnd,
+      f.countries,
+      f.cities,
+    ]),
+    [dayEndNextMs, dayStartMs],
+  );
+  const matchingFilterKey = useCallback(
+    (f: FilterState) => `${mediaKindCacheSignature(f)}|${mediaKindsKey(f.mediaKinds)}`,
+    [mediaKindCacheSignature],
+  );
+  const activeMatchingFilterKey = matchingFilterKey(filter);
+  const clearMatchingCountIndicator = useCallback(() => {
+    const request = matchingCountRequestRef.current;
+    if (!request) return;
+    clearTimeout(request.timer);
+    matchingCountRequestRef.current = null;
+    setSlowMatchingCountKey(null);
+  }, []);
+  const startMatchingCountIndicator = useCallback((filterKey: string) => {
+    if (!matchingCountIndicatorMountedRef.current ||
+        filterKey !== matchingFilterKey(filterRef.current)) return;
+    const known = matchingPhotoCountRef.current;
+    if (known?.filterKey === filterKey && known.total !== null) return;
+    clearMatchingCountIndicator();
+    const request = {
+      filterKey,
+      timer: setTimeout(() => {
+        if (matchingCountRequestRef.current === request &&
+            filterKey === matchingFilterKey(filterRef.current)) {
+          setSlowMatchingCountKey(filterKey);
+        }
+      }, COUNTING_PHOTOS_DELAY_MS),
+    };
+    matchingCountRequestRef.current = request;
+    return () => {
+      if (matchingCountRequestRef.current === request) clearMatchingCountIndicator();
+    };
+  }, [clearMatchingCountIndicator, matchingFilterKey]);
+  useEffect(() => {
+    const request = matchingCountRequestRef.current;
+    if (request && request.filterKey !== activeMatchingFilterKey) {
+      clearMatchingCountIndicator();
+    }
+  }, [activeMatchingFilterKey, clearMatchingCountIndicator]);
+  useEffect(() => {
+    matchingCountIndicatorMountedRef.current = true;
+    return () => {
+      matchingCountIndicatorMountedRef.current = false;
+      clearTimeout(matchingCountRequestRef.current?.timer);
+      matchingCountRequestRef.current = null;
+    };
+  }, []);
+  const publishMatchingCount = useCallback((f: FilterState, total: number | null) => {
+    const filterKey = matchingFilterKey(f);
+    if (filterKey !== matchingFilterKey(filterRef.current)) return;
+    const previous = matchingPhotoCountRef.current;
+    if (previous?.filterKey === filterKey && previous.total === total) return;
+    const next = { filterKey, total };
+    matchingPhotoCountRef.current = next;
+    setMatchingPhotoCount(next);
+  }, [matchingFilterKey]);
   /* 2026.11.04 세그먼트 캐시 — 날짜/시간/위치 조건 시그니처가 같을 때만 유효 by yen */
   const mediaKindCacheRef = useRef<{
     signature: string;
@@ -672,6 +764,7 @@ export default function HomeScreen() {
   const refreshMediaKindAfterIndexRef = useRef<(force?: boolean) => void>(
     () => {},
   );
+  const [indexRefreshDeferred, setIndexRefreshDeferred] = useState(false);
   const [mediaKindIndexWaiting, setMediaKindIndexWaiting] = useState(false);
   const mediaKindIndexWaitTokenRef = useRef(0);
   const startMediaKindIndexWait = useCallback(() => {
@@ -773,17 +866,9 @@ export default function HomeScreen() {
   deferredLocationFeatureOpenRef.current = deferredLocationFeatureOpen;
 
   const getDateRangeDayCountInclusive = useCallback((currentFilter: FilterState) => {
-    const start = new Date(
-      currentFilter.dateStart.getFullYear(),
-      currentFilter.dateStart.getMonth(),
-      currentFilter.dateStart.getDate(),
-    ).getTime();
-    const end = new Date(
-      currentFilter.dateEnd.getFullYear(),
-      currentFilter.dateEnd.getMonth(),
-      currentFilter.dateEnd.getDate(),
-    ).getTime();
-    return Math.floor((end - start) / 86400000) + 1;
+    const days = differenceInCalendarDays(currentFilter.dateEnd, currentFilter.dateStart);
+    // For overnight filters, the final morning belongs to the previous day's search window.
+    return days + (currentFilter.timeStart > currentFilter.timeEnd ? 0 : 1);
   }, []);
 
   const currentDateRangeDayCount = useMemo(
@@ -916,7 +1001,8 @@ export default function HomeScreen() {
       if (
         currentFilter.countries.length > 0 ||
         currentFilter.cities.length > 0 ||
-        !isAllMediaKinds(currentFilter.mediaKinds)
+        !isAllMediaKinds(currentFilter.mediaKinds) ||
+        currentFilter.timeStart > currentFilter.timeEnd
       ) {
         lastLoadedBaseFilterRef.current = null;
         lastLoadedBaseFullyLoadedRef.current = false;
@@ -962,9 +1048,6 @@ export default function HomeScreen() {
     ) {
       return locationSearchTargetTotalCount;
     }
-    if (typeof progress.total === "number" && progress.total > 0) {
-      return progress.total;
-    }
     if (photosAll.length > 0) return photosAll.length;
     if (photos.length > 0) return photos.length;
     return 30;
@@ -972,7 +1055,6 @@ export default function HomeScreen() {
     locationSearchTargetTotalCount,
     photos.length,
     photosAll.length,
-    progress.total,
   ]);
 
   const locationSearchTargetCountLabel = useMemo(
@@ -1657,21 +1739,6 @@ export default function HomeScreen() {
     });
   }, []);
 
-  /* 2026.04.22 날짜 필터 대상 전체 건수와 현재 표출 건수를 함께 표시하기 위해 필터 기준 progress 계산 함수를 추가 by June */
-  const refreshFilterProgress = useCallback(
-    async (currentFilter: FilterState, loadedCount: number) => {
-      try {
-        void currentFilter;
-        setProgress({ loaded: loadedCount, total: null });
-      } catch (err) {
-        /* 2026.04.22 progress 계산 실패가 메인 로딩을 막지 않도록 loaded만 유지하고 total은 null로 폴백하기 위해 예외 처리 by June */
-        console.log("refreshFilterProgress error:", err);
-        setProgress({ loaded: loadedCount, total: null });
-      }
-    },
-    [],
-  );
-
   useEffect(() => {
     return () => {
       // 앱 체류시간 측정
@@ -1922,18 +1989,21 @@ export default function HomeScreen() {
     currentFilter: FilterState,
   ) => {
     const tsMs = getAssetTimestampMs(asset);
+    const { timeStart, timeEnd } = currentFilter;
+    const isOvernight = timeStart > timeEnd;
 
-    // timestamp 없는 사진도 포함
-    if (!tsMs) return true;
+    if (!tsMs) return !isOvernight;
 
-    if (
-      tsMs < dayStartMs(currentFilter.dateStart) ||
-      tsMs >= dayEndNextMs(currentFilter.dateEnd)
-    ) {
-      return false;
-    }
+    const dateStartMs = dayStartMs(currentFilter.dateStart);
+    const dateEndNextMs = dayEndNextMs(currentFilter.dateEnd);
+    if (tsMs < dateStartMs || tsMs >= dateEndNextMs) return false;
+    if (!isOvernight) return inTimeWindow(tsMs, timeStart, timeEnd);
 
-    return inTimeWindow(tsMs, currentFilter.timeStart, currentFilter.timeEnd);
+    const { firstMorningStartMs, lastEveningEndMs } = getOvernightDateBounds(dateStartMs, dateEndNextMs);
+    return (
+      (tsMs < lastEveningEndMs && inTimeWindow(tsMs, timeStart, 1439)) ||
+      (tsMs >= firstMorningStartMs && inTimeWindow(tsMs, 0, timeEnd))
+    );
   };
 
   /** 페이지 1번 fetch */
@@ -2379,27 +2449,16 @@ export default function HomeScreen() {
   }, [currentDateTimeFilterSignature, resetLocationSearchProgress]);
 
   const handleExtendedFeatureDecline = useCallback(() => {
-    const nextStart = new Date(filterRef.current.dateEnd);
-    nextStart.setDate(nextStart.getDate() - (DEFAULT_LOCATION_RANGE_DAYS - 1));
-    const normalizedStart = new Date(
-      nextStart.getFullYear(),
-      nextStart.getMonth(),
-      nextStart.getDate(),
-    );
-    const normalizedEnd = new Date(
-      filterRef.current.dateEnd.getFullYear(),
-      filterRef.current.dateEnd.getMonth(),
-      filterRef.current.dateEnd.getDate(),
-    );
+    const currentFilter = filterRef.current;
+    const endDayOffset = currentFilter.timeStart > currentFilter.timeEnd ? 0 : 1;
+    const dateStart = shiftLocalDay(currentFilter.dateEnd, endDayOffset - DEFAULT_LOCATION_RANGE_DAYS);
     const nextFilter = {
-      ...filterRef.current,
-      dateStart: normalizedStart,
-      dateEnd: normalizedEnd,
+      ...currentFilter,
+      dateStart,
     };
     setFilter((prev) => ({
       ...prev,
-      dateStart: normalizedStart,
-      dateEnd: normalizedEnd,
+      dateStart,
     }));
     void prefetchLocationSearchTargetTotalCount(nextFilter);
     armLocationSearchWorkflowForFilter(nextFilter);
@@ -3147,9 +3206,11 @@ export default function HomeScreen() {
       currentFilter: FilterState,
       limit: number,
       after: PhotoPageCursor | null = null,
+      showCountProgress = true,
     ) => {
       /* 2026.04.22 DB 날짜/시간 조회 지연을 계측해 MediaLibrary fallback 대비 성능 차이를 수치화하기 위해 타이머를 추가 by June */
       const dbLoadStartedAt = Date.now();
+      const countFilterKey = matchingFilterKey(currentFilter);
       /* 2026.11.04 Screenshots 선택 중에는 장소 SQL 조건을 걸지 않음 by yen */
       currentFilter = withLocationIgnoredForScreenshots(currentFilter);
       await showLocationSearchPhaseText(locationSearchPhaseLabels.db);
@@ -3166,6 +3227,7 @@ export default function HomeScreen() {
         getPhotoSyncState(),
       ]);
       const metaMs = Date.now() - metaStartedAt;
+      if (!hasMetadata || syncState.hasNextPage) listLoadedWhileIndexingRef.current = true;
       if (!hasMetadata) {
         /* 2026.04.22 DB 미적재 상태 분기를 계측해 초기 동기화 완료 전 fallback 비율을 확인하기 위해 추가 by June */
         recordPerfMetric(
@@ -3183,13 +3245,13 @@ export default function HomeScreen() {
           nextAfter: after,
           isIndexComplete: false,
           totalCount: 0,
+          matchingTotalCount: null,
         };
       }
       /* 2026.04.22 인덱싱 완료 여부를 함께 확인해 DB 단독 신뢰 여부를 결정하기 위해 동기화 상태 조회 추가 by June */
       /* 2026.11.16 동기화 상태는 위에서 함께 조회 by yen */
       const isIndexComplete = !syncState.hasNextPage;
       /* 2026.11.08 인덱싱 중 조회한 결과는 판별이 덜 된 상태 — 인덱싱 완료 후 새로 고침 대상으로 표시 by yen */
-      if (!isIndexComplete) listLoadedWhileIndexingRef.current = true;
       const queryDateStartMs = dayStartMs(currentFilter.dateStart);
       const queryDateEndNextMs = dayEndNextMs(currentFilter.dateEnd);
       /* 2026.11.11 장소 조건 계산을 buildDbPlaceFilter로 분리(지도 마커 조회와 같은 기준 사용) by yen */
@@ -3217,11 +3279,16 @@ export default function HomeScreen() {
           nextAfter: after,
           isIndexComplete: false,
           totalCount: 0,
+          matchingTotalCount: null,
         };
       }
 
       /* 2026.11.16 전체 건수(COUNT)와 첫 페이지 조회를 순서대로 기다리지 않고 동시에 실행 by yen */
       const queryStartedAt = Date.now();
+      const readVersion = dataVersionRef.current;
+      const finishCountIndicator = showCountProgress
+        ? startMatchingCountIndicator(countFilterKey)
+        : undefined;
       const totalCountPromise = countPhotoMetadataByDateTime({
         dateStartMs: queryDateStartMs,
         dateEndNextMs: queryDateEndNextMs,
@@ -3230,7 +3297,7 @@ export default function HomeScreen() {
         place: placeFilter,
         /* 2026.11.04 사진/스크린샷 조건도 SQL로 by yen */
         mediaKinds: currentFilter.mediaKinds,
-      });
+      }).finally(finishCountIndicator);
 
       const rowsPromise = queryPhotoMetadataByDateTime({
         dateStartMs: queryDateStartMs,
@@ -3248,7 +3315,14 @@ export default function HomeScreen() {
       const [totalCount, rows] = await Promise.all([
         totalCountPromise,
         rowsPromise,
-      ]);
+      ]).finally(finishCountIndicator);
+      const indexingMatchMetadata =
+        ((distinguishesPhotosAndOthers(currentFilter) || hasLocationFilter) && coordBackfillRunningRef.current) ||
+        (hasLocationFilter && placeBackfillRunningRef.current);
+      const matchingTotalCount =
+        isIndexComplete && !indexingMatchMetadata && readVersion === dataVersionRef.current
+          ? totalCount
+          : null;
       const queryMs = Date.now() - queryStartedAt;
 
       console.log("[PhotoLoad] db query range", {
@@ -3296,6 +3370,7 @@ export default function HomeScreen() {
           nextAfter: after,
           isIndexComplete,
           totalCount,
+          matchingTotalCount: null,
         };
       }
 
@@ -3322,6 +3397,7 @@ export default function HomeScreen() {
         dbHasMore,
         isIndexComplete,
         totalCount,
+        matchingTotalCount,
         /* 2026.09.02 다음 append 시작점을 마지막 raw row의 (takenAt, assetId) keyset 커서로 계산해 OFFSET 드리프트를 제거 by Claude */
         nextAfter:
           trimmedRows.length > 0 &&
@@ -3340,8 +3416,10 @@ export default function HomeScreen() {
       locationSearchPhaseLabels.db,
       locationSearchPhaseLabels.sort,
       mapDbRowsToPhotos,
+      matchingFilterKey,
       sortPhotosForDisplay,
       showLocationSearchPhaseText,
+      startMatchingCountIndicator,
       buildDbPlaceFilter,
     ],
   );
@@ -3632,7 +3710,6 @@ export default function HomeScreen() {
       dbDateTimePagingRef.current = { enabled: false, after: null };
       setLocationSearchTargetTotalCount(nextVisible.length);
       await showLocationSearchPhaseText(locationSearchPhaseLabels.apply);
-      void refreshFilterProgress(currentFilter, nextVisible.length);
       markLoadedBaseRange(currentFilter, true);
       setEmptyMessage(nextVisible.length === 0 ? EMPTY_DEFAULT_MESSAGE : null);
       return true;
@@ -3650,7 +3727,6 @@ export default function HomeScreen() {
       loadPhotosForDateTimeSegment,
       markLoadedBaseRange,
       pruneDisplayUriCacheForPhotos,
-      refreshFilterProgress,
       sortPhotosForDisplay,
       showLocationSearchPhaseText,
     ],
@@ -3688,7 +3764,6 @@ export default function HomeScreen() {
         /* 2026.09.09 main 병합: 신규 fast-path가 구 오프셋 형태를 쓰던 것을 keyset 커서 형태로 정합 by Claude */
         dbDateTimePagingRef.current = { enabled: false, after: null };
         setLocationSearchTargetTotalCount(nextBase.length);
-        void refreshFilterProgress(currentFilter, nextVisible.length);
         markLoadedBaseRange(currentFilter, true);
         setEmptyMessage(nextVisible.length === 0 ? EMPTY_DEFAULT_MESSAGE : null);
         return true;
@@ -3789,7 +3864,6 @@ export default function HomeScreen() {
         after: oldestCursorOfPhotos(nextBase),
       };
       setLocationSearchTargetTotalCount(nextBase.length);
-      void refreshFilterProgress(currentFilter, nextVisible.length);
       markLoadedBaseRange(currentFilter, true);
       return true;
     },
@@ -3807,7 +3881,6 @@ export default function HomeScreen() {
       loadPhotosForDateTimeSegment,
       markLoadedBaseRange,
       pruneDisplayUriCacheForPhotos,
-      refreshFilterProgress,
       sortPhotosForDisplay,
       showLocationSearchPhaseText,
     ],
@@ -4094,20 +4167,11 @@ export default function HomeScreen() {
       setPhotosAll(initialBase);
       /* 2026.11.08 바로 아래 markLoadedBaseRange가 ref를 읽으므로 즉시 동기화(effect 반영 전엔 이전 목록이 기록됐음) by yen */
       photosAllRef.current = initialBase;
-      /* 2026.04.22 초기 MediaLibrary 경로에서도 현재 표출 건수를 progress에 반영해 사용자에게 로드 상태를 보여주기 위해 추가 by June */
-      void refreshFilterProgress(
-        {
-          dateStart: defaultRangeStart,
-          dateEnd: new Date(),
-          timeStart: 0,
-          timeEnd: 1439,
-          countries: [],
-          cities: [],
-          /* 2026.11.04 FilterState 필수 필드 by yen */
-          mediaKinds: filterRef.current.mediaKinds,
-        },
-        initial.length,
-      );
+      const initialMatchingTotal = initialLoadPath === "db" ||
+        (initialDbResult.matchingTotalCount === 0 && initial.length === 0)
+        ? initialDbResult.matchingTotalCount
+        : countExhaustedMediaLibraryMatches(initialFilterForLoad, nextHasPage, initial.length);
+      publishMatchingCount(initialFilterForLoad, initialMatchingTotal);
       setEndCursor(nextCursor);
       setHasNextPage(nextHasPage);
       markLoadedBaseRange(initialFilterForLoad, !nextHasPage);
@@ -4153,7 +4217,7 @@ export default function HomeScreen() {
     isLatestPhotoLoad,
     markLoadedBaseRange,
     defaultRangeStart,
-    refreshFilterProgress,
+    publishMatchingCount,
     sortPhotosForDisplay,
     skipStalePhotoLoad,
     tryLoadPhotosFromDbForDateTime,
@@ -4208,7 +4272,7 @@ export default function HomeScreen() {
     /* 2026.04.22 필터 변경 시 이전 상세 URI 캐시를 비워 누적 메모리 증가를 방지하기 위해 초기화 추가 by June */
     setViewerDetailUriMap({});
     /* 2026.04.22 필터 재검색 시작 시 progress를 초기화해 이전 필터 값이 남아 혼동되는 것을 방지하기 위해 추가 by June */
-    setProgress({ loaded: 0, total: null });
+    publishMatchingCount(currentFilter, null);
     setLocationSearchTargetTotalCount(null);
     setEndCursor(null); // 새 필터는 처음부터 다시 시작
     setHasNextPage(true); // 새 필터는 다시 탐색 가능 상태로 초기화
@@ -4228,10 +4292,12 @@ export default function HomeScreen() {
          같은 필터를 다시 선택해도 매번 전체를 다시 올리는 원인이었다.
          키셋 페이지 조회는 첫 페이지만 읽고 나머지는 스크롤에서 이어 읽는다 by Claude */
       const indexReadyForPagedQuery = !(await getPhotoSyncState()).hasNextPage;
+      if (!indexReadyForPagedQuery) listLoadedWhileIndexingRef.current = true;
+      // Reusing calendar-day slices can drop the morning or evening at an overnight boundary.
+      const canReuseDateSlices = !indexReadyForPagedQuery && currentFilter.timeStart <= currentFilter.timeEnd;
 
-      const reusedLoadedBase = indexReadyForPagedQuery
-        ? false
-        : await tryReuseLoadedBaseRangeFromMemory(currentFilter);
+      const reusedLoadedBase = canReuseDateSlices &&
+        await tryReuseLoadedBaseRangeFromMemory(currentFilter);
       if (reusedLoadedBase) {
         reloadPath = "db";
         await showLocationSearchPhaseText(locationSearchPhaseLabels.apply);
@@ -4250,9 +4316,8 @@ export default function HomeScreen() {
       }
 
       await showLocationSearchPhaseText(locationSearchPhaseLabels.db);
-      const incrementalApplied = indexReadyForPagedQuery
-        ? false
-        : await tryApplyIncrementalDateRangeReload(currentFilter);
+      const incrementalApplied = canReuseDateSlices &&
+        await tryApplyIncrementalDateRangeReload(currentFilter);
       if (incrementalApplied) {
         reloadPath = "db";
         await showLocationSearchPhaseText(locationSearchPhaseLabels.apply);
@@ -4338,13 +4403,20 @@ export default function HomeScreen() {
       await showLocationSearchPhaseText(locationSearchPhaseLabels.thumbnail);
       void hydratePersistedDisplayUriCache(sortedBase, "filter-medialibrary");
       await showLocationSearchPhaseText(locationSearchPhaseLabels.apply);
+      if (!isLatestPhotoLoad(requestId)) {
+        skipStalePhotoLoad(requestId, "filter results apply");
+        return;
+      }
       setPhotos(sorted);
       setPhotosAll(sortedBase);
       /* 2026.11.08 바로 아래 markLoadedBaseRange가 ref를 읽으므로 즉시 동기화(effect 반영 전엔 이전 목록이 기록됐음) by yen */
       photosAllRef.current = sortedBase;
       pruneDisplayUriCacheForPhotos(sortedBase);
-      /* 2026.04.22 MediaLibrary 경로에서도 현재 필터의 표출/전체 건수를 동기화해 append 전 진행률 기준을 맞추기 위해 추가 by June */
-      void refreshFilterProgress(currentFilter, sorted.length);
+      const reloadedMatchingTotal = reloadPath === "db" ||
+        (dbResult.matchingTotalCount === 0 && sorted.length === 0)
+        ? dbResult.matchingTotalCount
+        : countExhaustedMediaLibraryMatches(currentFilter, nextHasPage, sorted.length);
+      publishMatchingCount(currentFilter, reloadedMatchingTotal);
       setEndCursor(nextCursor);
       setHasNextPage(nextHasPage);
       markLoadedBaseRange(currentFilter, !nextHasPage);
@@ -4400,7 +4472,7 @@ export default function HomeScreen() {
       isLatestPhotoLoad,
       markLoadedBaseRange,
       pruneDisplayUriCacheForPhotos,
-      refreshFilterProgress,
+      publishMatchingCount,
       tryReuseLoadedBaseRangeFromMemory,
       skipStalePhotoLoad,
       t,
@@ -4464,8 +4536,10 @@ export default function HomeScreen() {
         let nextCursor: string | null = endCursor;
         let nextHasPage = false;
         let sourceLabel: "db" | "medialibrary" = "medialibrary";
+        const startedWithDbPagination = dbDateTimePagingRef.current.enabled;
+        let dbMatchingTotal: number | null = null;
 
-        if (dbDateTimePagingRef.current.enabled) {
+        if (startedWithDbPagination) {
           /* 2026.10.19 이어 읽기도 같은 장소 조건으로 — 비우면 스크롤할 때 다른 나라 사진이
              다시 섞여 들어온다. 키셋 커서는 (taken_at, asset_id) 기준이라 조건이 같으면 안전 by Claude */
           const dbResult = await tryLoadPhotosFromDbForDateTime(
@@ -4476,6 +4550,7 @@ export default function HomeScreen() {
 
           if (dbResult.usedDb) {
             sourceLabel = "db";
+            dbMatchingTotal = dbResult.matchingTotalCount;
             fetchedPhotos = dbResult.photos;
             nextHasPage = dbResult.dbHasMore || !dbResult.isIndexComplete;
             dbDateTimePagingRef.current = {
@@ -4539,8 +4614,12 @@ export default function HomeScreen() {
         /* 2026.11.08 바로 아래 markLoadedBaseRange가 ref를 읽으므로 즉시 동기화(effect 반영 전엔 이전 목록이 기록됐음) by yen */
         photosAllRef.current = sortedBase;
         pruneDisplayUriCacheForPhotos(sortedBase);
-        /* 2026.04.22 MediaLibrary append에서도 누적 표출 건수를 프로그레스바에 반영해 사용자 체감 진행률을 맞추기 위해 추가 by June */
-        void refreshFilterProgress(currentFilter, sorted.length);
+        const confirmedTotal = sourceLabel === "db" ? dbMatchingTotal
+          : startedWithDbPagination ? null
+            : countExhaustedMediaLibraryMatches(currentFilter, nextHasPage, sorted.length);
+        if (sourceLabel === "db" || confirmedTotal !== null) {
+          publishMatchingCount(currentFilter, confirmedTotal);
+        }
         setEndCursor(nextCursor);
         setHasNextPage(nextHasPage);
         markLoadedBaseRange(currentFilter, !nextHasPage);
@@ -4587,7 +4666,7 @@ export default function HomeScreen() {
       isLatestPhotoLoad,
       markLoadedBaseRange,
       pruneDisplayUriCacheForPhotos,
-      refreshFilterProgress,
+      publishMatchingCount,
       skipStalePhotoLoad,
       sortPhotosForDisplay,
       tryLoadPhotosFromDbForDateTime,
@@ -4834,11 +4913,10 @@ export default function HomeScreen() {
           coordBackfillRunningRef.current = false;
           /* 2026.11.15 판별 중 캐시하지 않던 Photos/Others 조합을 이제 정확한 결과로 다시 표시 by yen */
           /* Photos+Others를 같이 고른 경우엔 결과가 바뀌지 않으므로 새로 고치지 않음(스크롤 위치 유지) */
-          const doneKinds = filterRef.current.mediaKinds;
           if (
             !backgroundMetadataSyncCancelledRef.current &&
             batchCount > 0 &&
-            doneKinds.includes("photos") !== doneKinds.includes("others")
+            distinguishesPhotosAndOthers(filterRef.current)
           ) {
             refreshMediaKindAfterIndexRef.current(true);
           }
@@ -5009,6 +5087,10 @@ export default function HomeScreen() {
              장소 보강이 끝나면 화면 라벨과 위치 목록만 갱신하고 백그라운드 작업 종료 by Claude */
           void followUpVisibleLocations({ maxLookups: 0 });
           void refreshDbPlaceOptions();
+          const effective = withLocationIgnoredForScreenshots(filterRef.current);
+          if (effective.countries.length > 0 || effective.cities.length > 0) {
+            refreshMediaKindAfterIndexRef.current(true);
+          }
         });
       });
     })();
@@ -5266,7 +5348,7 @@ export default function HomeScreen() {
     ],
   );
 
-  // 시각(분) 윈도우 판정: timeStart~timeEnd(분), 1439=23:59 처리 포함
+  // 하루 안의 시각 범위를 분 단위로 비교한다.
   const inTimeWindow = (
     tsMs: string | number | Date,
     timeStart: number,
@@ -5274,11 +5356,7 @@ export default function HomeScreen() {
   ) => {
     const local = new Date(tsMs);
     const mins = local.getHours() * 60 + local.getMinutes();
-    if (timeEnd === 1439) return mins >= timeStart && mins <= 1439; // 24:00은 하루 끝까지
-    if (timeEnd >= timeStart) return mins >= timeStart && mins <= timeEnd;
-    // (필요시) 밤을 가르는 구간도 지원하려면 아래처럼:
-    // return mins >= timeStart || mins <= timeEnd;
-    return mins >= timeStart && mins <= timeEnd; // 기본: 정상 구간
+    return mins >= timeStart && mins <= timeEnd;
   };
 
   /** 2026.03.26 By June */
@@ -5473,20 +5551,6 @@ export default function HomeScreen() {
     ],
   );
 
-  /* 2026.11.04 세그먼트 캐시 키 — 세그먼트 자체는 제외한 날짜/시간/위치 조건 by yen */
-  const mediaKindCacheSignature = useCallback(
-    (f: FilterState) =>
-      [
-        dayStartMs(f.dateStart),
-        dayEndNextMs(f.dateEnd),
-        f.timeStart,
-        f.timeEnd,
-        f.countries.join(","),
-        f.cities.join(","),
-      ].join("|"),
-    [dayEndNextMs, dayStartMs],
-  );
-
   /* 2026.11.04 시그니처가 바뀌었으면 캐시를 새로 시작 by yen */
   const getMediaKindCacheEntries = useCallback((signature: string) => {
     if (mediaKindCacheRef.current?.signature !== signature) {
@@ -5498,6 +5562,7 @@ export default function HomeScreen() {
   /* 2026.11.04 캐시/조회 결과를 화면에 반영 — 전체 재조회 없이 목록과 페이징 상태만 교체 by yen */
   const applyMediaKindEntry = useCallback(
     (currentFilter: FilterState, entry: MediaKindCacheEntry) => {
+      if (matchingFilterKey(filterRef.current) !== matchingFilterKey(currentFilter)) return;
       /* 2026.11.15 표시 목록의 데이터 버전 기록 by yen */
       visibleListVersionRef.current = entry.version;
       dbDateTimePagingRef.current = { enabled: true, after: entry.after };
@@ -5509,7 +5574,10 @@ export default function HomeScreen() {
       setEndCursor(null);
       setHasNextPage(entry.hasNextPage);
       setLocationSearchTargetTotalCount(entry.totalCount);
-      void refreshFilterProgress(currentFilter, visible.length);
+      publishMatchingCount(
+        currentFilter,
+        entry.version === dataVersionRef.current ? entry.matchingTotalCount : null,
+      );
       setEmptyMessage(visible.length === 0 ? EMPTY_DEFAULT_MESSAGE : null);
       void hydratePersistedDisplayUriCache(entry.photos, "media-kind-switch");
       photoGridListRef.current?.scrollToOffset({ offset: 0, animated: false });
@@ -5517,7 +5585,8 @@ export default function HomeScreen() {
     [
       deriveVisiblePhotos,
       hydratePersistedDisplayUriCache,
-      refreshFilterProgress,
+      matchingFilterKey,
+      publishMatchingCount,
     ],
   );
 
@@ -5528,11 +5597,14 @@ export default function HomeScreen() {
     async (prevFilter: FilterState, nextFilter: FilterState) => {
       const signature = mediaKindCacheSignature(nextFilter);
       const entries = getMediaKindCacheEntries(signature);
+      const currentCount = matchingPhotoCountRef.current;
       /* 떠나는 세그먼트의 현재 상태(스크롤로 더 읽은 분량 포함)를 저장 */
       /* 2026.11.08 빈 Photos/Screenshots(인덱싱 대기 중일 수 있음)는 저장하지 않음 — 다시 들어오면 새로 확인 by yen */
       if (
         /* 2026.11.15 DB가 바뀐 뒤의 낡은 목록은 저장하지 않음 by yen */
         visibleListVersionRef.current === dataVersionRef.current &&
+        currentCount?.filterKey === matchingFilterKey(prevFilter) &&
+        currentCount.total !== null &&
         !(
           !isAllMediaKinds(prevFilter.mediaKinds) &&
           photosAllRef.current.length === 0
@@ -5544,6 +5616,7 @@ export default function HomeScreen() {
           after: dbDateTimePagingRef.current.after,
           hasNextPage,
           totalCount: locationSearchTargetTotalCount,
+          matchingTotalCount: currentCount.total,
         };
       }
 
@@ -5557,6 +5630,7 @@ export default function HomeScreen() {
         applyMediaKindEntry(nextFilter, cached);
         return;
       }
+      publishMatchingCount(nextFilter, null);
 
       /* 다른 조회가 진행 중이면 커서가 엇갈리지 않도록 기존 전체 재조회 경로(대기열 지원)로 양보 */
       if (requestInFlightRef.current) {
@@ -5588,6 +5662,7 @@ export default function HomeScreen() {
             after: null,
             hasNextPage: false,
             totalCount: null,
+            matchingTotalCount: null,
           });
           startMediaKindIndexWait();
         } else if (!dbResult.usedDb) {
@@ -5599,6 +5674,7 @@ export default function HomeScreen() {
             after: dbResult.nextAfter,
             hasNextPage: dbResult.dbHasMore || !dbResult.isIndexComplete,
             totalCount: dbResult.totalCount > 0 ? dbResult.totalCount : null,
+            matchingTotalCount: dbResult.matchingTotalCount,
           };
           /* 인덱스가 완성된 결과만 캐시(인덱싱 중 결과는 곧 낡음) */
           /* 2026.11.15 Others 판별(좌표/EXIF 백그라운드)이 진행 중이면 결과가 곧 바뀌므로 캐시하지 않음 by yen */
@@ -5650,6 +5726,8 @@ export default function HomeScreen() {
       hasNextPage,
       locationSearchTargetTotalCount,
       mediaKindCacheSignature,
+      matchingFilterKey,
+      publishMatchingCount,
       startMediaKindIndexWait,
       tryLoadPhotosFromDbForDateTime,
     ],
@@ -5692,7 +5770,13 @@ export default function HomeScreen() {
 
       const nextVisible = deriveVisiblePhotos(photosAllRef.current, nextFilter);
       setPhotos(nextVisible);
-      void refreshFilterProgress(nextFilter, nextVisible.length);
+      const hasCompleteBase =
+        matchingPhotoCountRef.current?.filterKey === matchingFilterKey(prev) &&
+        lastLoadedBaseFullyLoadedRef.current;
+      publishMatchingCount(
+        nextFilter,
+        countExhaustedMediaLibraryMatches(nextFilter, !hasCompleteBase, nextVisible.length),
+      );
       /* 2026.11.08 메모리 경로(SQL 페이징 꺼짐 = 인덱싱 중)에서 Photos/Screenshots가 비면 DB 재확인 대기 by yen */
       if (!isAllMediaKinds(mediaKinds) && nextVisible.length === 0) {
         startMediaKindIndexWait();
@@ -5702,7 +5786,8 @@ export default function HomeScreen() {
     },
     [
       deriveVisiblePhotos,
-      refreshFilterProgress,
+      matchingFilterKey,
+      publishMatchingCount,
       startMediaKindIndexWait,
       stopMediaKindIndexWait,
       switchMediaKindFromDb,
@@ -5714,11 +5799,17 @@ export default function HomeScreen() {
   /* 2026.11.15 force: Others 판별(좌표/EXIF 백그라운드)이 끝났을 때도 현재 선택을 한 번 새로 고침 by yen */
   const refreshMediaKindAfterIndex = useCallback(async (force = false) => {
     if (!force && !listLoadedWhileIndexingRef.current) return;
-    listLoadedWhileIndexingRef.current = false;
     const currentFilter = filterRef.current;
-    if (isAllMediaKinds(currentFilter.mediaKinds)) return;
-    if (requestInFlightRef.current) return;
+    if (locationSearchWorkflowStatus !== "idle") return;
+    const refreshCountOnly = isAllMediaKinds(currentFilter.mediaKinds);
+    if (refreshCountOnly && matchingPhotoCountRef.current?.filterKey !== matchingFilterKey(currentFilter)) return;
+    if (requestInFlightRef.current) {
+      setIndexRefreshDeferred(true);
+      return;
+    }
+    listLoadedWhileIndexingRef.current = false;
     const switchToken = mediaKindSwitchTokenRef.current;
+    const requestId = photoLoadRequestIdRef.current;
     /* 2026.11.15 조회 시작 시점의 데이터 버전 by yen */
     const readVersion = dataVersionRef.current;
     try {
@@ -5730,17 +5821,24 @@ export default function HomeScreen() {
       if (
         filterRef.current !== currentFilter ||
         requestInFlightRef.current ||
+        requestId !== photoLoadRequestIdRef.current ||
         switchToken !== mediaKindSwitchTokenRef.current
       ) {
         return;
       }
       if (!result.usedDb || !result.isIndexComplete) return;
+      if (refreshCountOnly) {
+        // Refresh the total without replacing the loaded pages or moving the scroll position.
+        publishMatchingCount(currentFilter, result.matchingTotalCount);
+        return;
+      }
       const entry: MediaKindCacheEntry = {
         version: readVersion,
         photos: result.photos,
         after: result.nextAfter,
         hasNextPage: result.dbHasMore,
         totalCount: result.totalCount > 0 ? result.totalCount : null,
+        matchingTotalCount: result.matchingTotalCount,
       };
       if (readVersion === dataVersionRef.current) {
         getMediaKindCacheEntries(mediaKindCacheSignature(currentFilter))[
@@ -5761,7 +5859,10 @@ export default function HomeScreen() {
     FILTER_RESET_TARGET_COUNT,
     applyMediaKindEntry,
     getMediaKindCacheEntries,
+    locationSearchWorkflowStatus,
+    matchingFilterKey,
     mediaKindCacheSignature,
+    publishMatchingCount,
     stopMediaKindIndexWait,
     tryLoadPhotosFromDbForDateTime,
   ]);
@@ -5770,6 +5871,20 @@ export default function HomeScreen() {
       void refreshMediaKindAfterIndex(force);
     };
   }, [refreshMediaKindAfterIndex]);
+  useEffect(() => {
+    if (!indexRefreshDeferred || requestInFlightRef.current || locationSearchWorkflowStatus !== "idle") return;
+    setIndexRefreshDeferred(false);
+    void refreshMediaKindAfterIndex(true);
+  }, [
+    appendLoading,
+    backgroundLoading,
+    filterLoading,
+    indexRefreshDeferred,
+    initialLoading,
+    locationSearchWorkflowStatus,
+    photos,
+    refreshMediaKindAfterIndex,
+  ]);
 
   /* 2026.11.08 Photos/Screenshots 인덱싱 대기 — 2초마다 DB를 다시 확인해 결과가 생기면 바로 표시.
      인덱싱이 끝났는데도 없으면 빈 안내(No photos found)를 띄우고 대기 종료 by yen */
@@ -5814,6 +5929,7 @@ export default function HomeScreen() {
           after: result.nextAfter,
           hasNextPage: result.dbHasMore || !result.isIndexComplete,
           totalCount: result.totalCount > 0 ? result.totalCount : null,
+          matchingTotalCount: result.matchingTotalCount,
         };
         if (
           result.isIndexComplete &&
@@ -5889,6 +6005,7 @@ export default function HomeScreen() {
               { ...baseFilter, mediaKinds: candidateKinds },
               FILTER_RESET_TARGET_COUNT,
               null,
+              false,
             );
             if (!result.usedDb || !result.isIndexComplete) return;
             if (mediaKindCacheRef.current?.signature !== signature) return;
@@ -5901,6 +6018,7 @@ export default function HomeScreen() {
               after: result.nextAfter,
               hasNextPage: result.dbHasMore,
               totalCount: result.totalCount > 0 ? result.totalCount : null,
+              matchingTotalCount: result.matchingTotalCount,
             };
             console.log("[MediaKind] prefetched", { kind, count: result.photos.length });
           } catch (error) {
@@ -6244,12 +6362,16 @@ export default function HomeScreen() {
     viewerVisible,
   ]);
 
-  const isLoadingMorePhotos = appendLoading || backgroundLoading;
-  const loadedPhotoCount = progress.loaded.toLocaleString(language);
-  const resultCount =
-    progress.total !== null && progress.total !== progress.loaded
-      ? `${loadedPhotoCount} / ${progress.total.toLocaleString(language)}`
-      : loadedPhotoCount;
+  const showResultFooter = !initialLoading && !filterLoading && !mediaKindIndexWaiting;
+  const isLoadingMorePhotos = showResultFooter && (appendLoading || backgroundLoading);
+  const matchingTotal = showResultFooter &&
+    matchingPhotoCount?.filterKey === activeMatchingFilterKey &&
+    matchingPhotoCount.total !== null && matchingPhotoCount.total >= photos.length
+    ? matchingPhotoCount.total
+    : null;
+  const matchingSummary = matchingTotal !== null
+    ? t("filteredPhotos").replace("{count}", matchingTotal.toLocaleString(language))
+    : slowMatchingCountKey === activeMatchingFilterKey ? t("countingPhotos") : null;
 
   return (
     <LinearGradient
@@ -6421,7 +6543,7 @@ export default function HomeScreen() {
                   handleAutoLoadMoreOnScroll();
                 }}
                 ListFooterComponent={
-                  !initialLoading && !filterLoading && !mediaKindIndexWaiting ? (
+                  isLoadingMorePhotos || matchingSummary !== null ? (
                     <View style={{ paddingTop: 12, paddingBottom: 7, alignItems: "center" }}>
                       {isLoadingMorePhotos && (
                         <View style={{ alignItems: "center", gap: 8 }}>
@@ -6431,14 +6553,14 @@ export default function HomeScreen() {
                           </Text>
                         </View>
                       )}
-                      <Text
-                        style={[
+                      {matchingSummary !== null && (
+                        <Text style={[
                           styles.loadMoreProgressText,
                           isLoadingMorePhotos && styles.loadMoreProgressSpacing,
-                        ]}
-                      >
-                        {t("filteredPhotos").replace("{count}", resultCount)}
-                      </Text>
+                        ]}>
+                          {matchingSummary}
+                        </Text>
+                      )}
                     </View>
                   ) : null
                 }

@@ -468,7 +468,7 @@ export default function LocationSelector(props: Props) {
                 }}
               >
 								
-							<Text>{t("selectLocation")}</Text>
+							<Text style={styles.selectorTitle}>{t("selectLocation")}</Text>
                 <View
                   style={{
                     flexDirection: "row",
@@ -695,8 +695,11 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     backgroundColor: "rgba(0, 0, 0, 0.4)", // 반투명 검은 배경
   },
+  selectorTitle: {
+    fontSize: 15,
+  },
   listItem: {
-    fontSize: 14,
+    fontSize: 15,
     paddingTop: 8,
     paddingLeft: 8,
     paddingBottom: 8,
@@ -713,6 +716,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   tableTitle: {
+    fontSize: 15,
     paddingTop: 8,
     paddingLeft: 8,
     paddingBottom: 8,

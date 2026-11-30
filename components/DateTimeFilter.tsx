@@ -16,7 +16,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  //Button, FlatList, PermissionsAndroid,
   View,
 } from "react-native";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
@@ -33,6 +32,7 @@ import ICON_DATE from "@/assets/icons/ic_date.svg";
 import ICON_LOCATION from "@/assets/icons/ic_location.svg";
 import ICON_TIME from "@/assets/icons/ic_time.svg";
 import { clampToToday, shiftMonthsClamped } from "@/components/dateUtil";
+import { shiftLocalDay } from "@/lib/photoDateTime";
 import * as amplitude from "@amplitude/analytics-react-native";
 
 const pad = (n: number) => `${n}`.padStart(2, "0");
@@ -43,7 +43,7 @@ const fmtTime = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 const SEARCH_GRADIENT = ["#064AD9", "#713CDD"] as const;
 const SEARCH_GRADIENT_PRESSED = ["#0439A8", "#5729B5"] as const;
 
-const today = new Date();
+const today = clampToToday(new Date());
 const recent31DaysStart = new Date(
   today.getFullYear(),
   today.getMonth(),
@@ -267,13 +267,17 @@ function FilterSheet({ visible, title, closeLabel, onClose, children, footer }: 
   );
 }
 
-function FilterButton({ label, onPress, disabled = false, paired = false, selected }: {
+function FilterButton({
+  label, onPress, disabled = false, temporarilyBlocked = false, paired = false, selected,
+}: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  temporarilyBlocked?: boolean;
   paired?: boolean;
   selected?: boolean;
 }) {
+  const canPress = !disabled && !temporarilyBlocked;
   const labelElement = (
     <Text style={[
       styles.presetTxt,
@@ -287,14 +291,14 @@ function FilterButton({ label, onPress, disabled = false, paired = false, select
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled, selected }}
-      disabled={disabled}
+      accessibilityState={{ disabled: !canPress, selected }}
+      disabled={!canPress}
       onPress={onPress}
       style={[styles.presetBtn, paired && styles.pairedBtn]}
     >
       {({ pressed }) => selected === undefined && !disabled ? (
         <LinearGradient
-          colors={pressed ? SEARCH_GRADIENT_PRESSED : SEARCH_GRADIENT}
+          colors={pressed && canPress ? SEARCH_GRADIENT_PRESSED : SEARCH_GRADIENT}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
           style={styles.filterButtonBody}
@@ -306,7 +310,7 @@ function FilterButton({ label, onPress, disabled = false, paired = false, select
           style={[
             styles.filterButtonBody,
             disabled ? styles.searchDisabled : selected ? styles.presetSelected : styles.presetIdle,
-            pressed && !disabled && (selected ? styles.presetSelectedPressed : styles.presetIdlePressed),
+            pressed && canPress && (selected ? styles.presetSelectedPressed : styles.presetIdlePressed),
           ]}
         >
           {labelElement}
@@ -373,20 +377,13 @@ export default function DateTimeFilter({
   const [dateStart, setDateStart] = useState(recent31DaysStart);
   const [dateEnd, setDateEnd] = useState(today);
 
-  // 시간은 분 단위 (0~1439; 1439=24:00 허용)
+  // 시간은 분 단위 (0~1439; 1439=23:59)
   const [timeStart, setTimeStart] = useState(0);
   const [timeEnd, setTimeEnd] = useState(1439);
 
   const normalizeTimeRange = useCallback((nextStart: number, nextEnd: number) => {
     const clampTime = (value: number) => Math.max(0, Math.min(1439, value));
-    const start = clampTime(nextStart);
-    const end = clampTime(nextEnd);
-
-    if (start > end) {
-      return { timeStart: start, timeEnd: start };
-    }
-
-    return { timeStart: start, timeEnd: end };
+    return { timeStart: clampTime(nextStart), timeEnd: clampTime(nextEnd) };
   }, []);
 
   // ---- 모달 표시 상태 ----
@@ -616,8 +613,10 @@ export default function DateTimeFilter({
     if (!value) return;
     if (dateModalVisible || timeModalVisible) return;
 
-    const nextDateStart = clampToToday(value.dateStart);
-    const nextDateEnd = clampToToday(value.dateEnd);
+    const now = new Date();
+    const nextDateStart = clampToToday(value.dateStart, now);
+    const latestEnd = value.timeStart > value.timeEnd ? shiftLocalDay(now, 1) : now;
+    const nextDateEnd = clampToToday(value.dateEnd, latestEnd);
     const externalSig = `${nextDateStart.getTime()}|${nextDateEnd.getTime()}|${value.timeStart}|${value.timeEnd}`;
 
     if (externalSig === lastSeenValueSigRef.current) return;
@@ -707,7 +706,7 @@ export default function DateTimeFilter({
     }
     chosenDatePresetRef.current = key;
     setDateStart(nextStart);
-    setDateEnd(nextEnd);
+    setDateEnd(timeStart > timeEnd ? shiftLocalDay(nextEnd, 1) : nextEnd);
   };
 
   const applyTimePreset = (s: number, e: number) => {
@@ -733,54 +732,6 @@ export default function DateTimeFilter({
     setTimeEnd(normalized.timeEnd);
   };
 
-  /*
-  // ---- 즐겨찾기 ----
-  const favOneYearAgo = () => {
-    amplitude.track("tap_date_favorite", {
-      screen_name: "home",
-      favorite_key: "one_year_ago",
-    });
-
-    const now = new Date();
-    const d = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
-    setDateStart(d);
-    setDateEnd(d);
-  };
-  const favOneMonthAgo = () => {
-    amplitude.track("tap_date_favorite", {
-      screen_name: "home",
-      favorite_key: "one_month_ago",
-    });
-    const now = new Date();
-    const d = shiftMonthsClamped(now, -1);
-    setDateStart(d);
-    setDateEnd(d);
-  };
-  const favPastMonth = () => {
-    amplitude.track("tap_date_favorite", {
-      screen_name: "home",
-      favorite_key: "past_month",
-    });
-    const now = new Date();
-    const first = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const last = new Date(now.getFullYear(), now.getMonth(), 0);
-    setDateStart(first);
-    setDateEnd(last);
-  };
-  const favPastWeek = () => {
-    amplitude.track("tap_date_favorite", {
-      screen_name: "home",
-      favorite_key: "past_week",
-    });
-    const now = new Date();
-    const s = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
-    const e = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-    setDateStart(s);
-    setDateEnd(e);
-  }; */
-
-  // ---- Time 수정 유틸 (시/분을 분단위로) ----
-  // ---- 렌더 ----
   const dateSnapshot = dateModalVisible ? dateDraftSnapshotRef.current : null;
   const timeSnapshot = timeModalVisible ? timeDraftSnapshotRef.current : null;
   const dateLabel = `${fmtDate(dateSnapshot?.dateStart ?? dateStart)} – ${fmtDate(dateSnapshot?.dateEnd ?? dateEnd)}`;
@@ -812,6 +763,8 @@ export default function DateTimeFilter({
   };
 
   const currentDay = clampToToday(new Date());
+  const isOvernight = (timeSnapshot?.timeStart ?? timeStart) > (timeSnapshot?.timeEnd ?? timeEnd);
+  const latestEnd = isOvernight ? shiftLocalDay(currentDay, 1) : currentDay;
   // iOS can keep the sheet mounted through the native dismissal animation.
   const sheetDate = dateModalVisible ? null : closingDateRef.current;
   const sheetTime = timeModalVisible ? null : closingTimeRef.current;
@@ -825,7 +778,7 @@ export default function DateTimeFilter({
     ? ALL_TIME_PRESET
     : PRESETS.find(matchesTimeRange);
   const draftStartDay = fmtDate(visibleDateStart);
-  const draftEndDay = fmtDate(visibleDateEnd);
+  const draftEndDay = fmtDate(isOvernight ? shiftLocalDay(visibleDateEnd, -1) : visibleDateEnd);
   const matchesDraft = ({ start, end }: { start: Date; end: Date }) =>
     fmtDate(start) === draftStartDay && fmtDate(end) === draftEndDay;
   const relativePreset = RELATIVE_DATE_PRESETS.find(preset =>
@@ -839,34 +792,47 @@ export default function DateTimeFilter({
   const selectedDatePreset = shouldSelectAllDates ? "all_times" : relativePreset?.key;
 
   /* 2026.10.19 Search 버튼 — 시트 안의 초안을 확정해 검색을 돌린다. 검색의 유일한 트리거 by Claude */
-  const isDateRangeInvalid =
-    clampToToday(visibleDateStart, currentDay) > clampToToday(visibleDateEnd, currentDay);
+  const isDateRangeReversed = visibleDateStart > visibleDateEnd;
   const isSearchDisabled = searching || interactionBlocked || wheelsScrolling;
-  const isDateSearchDisabled = isSearchDisabled || isDateRangeInvalid || datePresetPending;
 
   const runDateSearch = () => {
-    if (!dateDraftSnapshotRef.current || isDateSearchDisabled || scrollingFields.current.size) return;
+    if (!dateDraftSnapshotRef.current || isSearchDisabled || datePresetPending || scrollingFields.current.size) return;
+    const [appliedStart, sortedEnd] = isDateRangeReversed
+      ? [dateEnd, dateStart]
+      : [dateStart, dateEnd];
+    const appliedEnd = isOvernight && sortedEnd.getTime() === appliedStart.getTime()
+      ? shiftLocalDay(sortedEnd, 1)
+      : sortedEnd;
     console.log("[FilterSheet] search", { type: "date" });
     /* 닫기와 같은 전환 잠금 — 닫히는 애니메이션 중 재오픈으로 시트가 꼬이지 않게 by Claude */
     lockSheetTransition();
     /* 되돌릴 대상이 없어지므로 스냅샷을 비운다 — 이후 닫기에서 복원되지 않도록 */
     dateDraftSnapshotRef.current = null;
+    // Keep the displayed draft stable until the native sheet finishes dismissing.
     closingDateRef.current = { start: dateStart, end: dateEnd, presetKey: chosenDatePresetRef.current };
+    setDateStart(appliedStart);
+    setDateEnd(appliedEnd);
     cancelDatePreset();
     resetWheels();
     setDateModalVisible(false);
-    emitChange({ dateStart, dateEnd, timeStart, timeEnd });
+    emitChange({ dateStart: appliedStart, dateEnd: appliedEnd, timeStart, timeEnd });
   };
 
   const runTimeSearch = () => {
-    if (!timeDraftSnapshotRef.current || isSearchDisabled || scrollingFields.current.size) return;
+    const snapshot = timeDraftSnapshotRef.current;
+    if (!snapshot || isSearchDisabled || scrollingFields.current.size) return;
+    const wasOvernight = snapshot.timeStart > snapshot.timeEnd;
+    const nextOvernight = timeStart > timeEnd;
+    const endDayOffset = Number(nextOvernight) - Number(wasOvernight);
+    const appliedEnd = endDayOffset === 0 ? dateEnd : shiftLocalDay(dateEnd, endDayOffset);
     console.log("[FilterSheet] search", { type: "time" });
     lockSheetTransition();
     timeDraftSnapshotRef.current = null;
     closingTimeRef.current = { start: timeStart, end: timeEnd };
+    setDateEnd(appliedEnd);
     resetWheels();
     setTimeModalVisible(false);
-    emitChange({ dateStart, dateEnd, timeStart, timeEnd });
+    emitChange({ dateStart, dateEnd: appliedEnd, timeStart, timeEnd });
   };
 
   /* 2026.04.15 렌더링 반복 시 콘솔 스팸으로 실제 에러 분석이 어려워져 ICON_DATE 디버그 로그를 제거 by June */
@@ -903,12 +869,13 @@ export default function DateTimeFilter({
         onClose={closeDateSheet}
         footer={
           <>
-            {isDateRangeInvalid && (
+            {isDateRangeReversed && (
               <Text style={styles.searchHintTxt}>{t("invalidDateRange")}</Text>
             )}
             <FilterButton
               label={t(searching ? "searching" : "search")}
-              disabled={isDateSearchDisabled}
+              disabled={isSearchDisabled}
+              temporarilyBlocked={datePresetPending}
               onPress={runDateSearch}
             />
           </>
@@ -916,7 +883,7 @@ export default function DateTimeFilter({
       >
         <DateFilterWheels
           boundary="start"
-          today={currentDay}
+          maxDate={currentDay}
           value={visibleDateStart}
           onChange={date => {
             if (!dateDraftSnapshotRef.current) return;
@@ -928,7 +895,7 @@ export default function DateTimeFilter({
         />
         <DateFilterWheels
           boundary="end"
-          today={currentDay}
+          maxDate={latestEnd}
           value={visibleDateEnd}
           onChange={date => {
             if (!dateDraftSnapshotRef.current) return;
