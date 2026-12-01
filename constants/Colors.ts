@@ -7,8 +7,11 @@ const tintColorLight = '#0a7ea4';
 const tintColorDark = '#fff';
 
 export const filterPresetColors = {
-  selected: '#064AD9',
-  selectedPressed: '#0439A8',
+  /* 2026.12.01 선택된 프리셋: 진한 남색 배경 → 연한 파랑 배경(필터 아이콘과 같은 색) + #2B7FFF 글자·얇은 테두리 — Search 그라데이션과 겹치지 않게 by yen */
+  selected: '#DBE9FF',
+  selectedPressed: '#C9DDFF',
+  selectedText: '#2B7FFF',
+  selectedBorder: '#2B7FFF',
   idle: '#F2F4F8',
   idlePressed: '#E7EEFF',
   idleText: '#344054',

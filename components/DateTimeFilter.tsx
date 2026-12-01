@@ -286,6 +286,8 @@ function FilterButton({
     <Text style={[
       styles.presetTxt,
       selected === false && styles.presetIdleText,
+      /* 2026.12.01 선택된 프리셋 글자색(#2B7FFF) by yen */
+      selected === true && styles.presetSelectedText,
       disabled && styles.searchDisabledText,
     ]}>
       {label}
@@ -1108,7 +1110,13 @@ const styles = StyleSheet.create({
   presetBtn: { minWidth: 0, borderRadius: 15 },
   pairedBtn: { flex: 1 },
   presetTxt: { textAlign: "center", fontSize: 15, fontWeight: "600", color: "#FFF" },
-  presetSelected: { backgroundColor: filterPresetColors.selected },
+  /* 2026.12.01 선택된 프리셋: 연한 파랑 배경 + 얇은 #2B7FFF 테두리 + #2B7FFF 글자 by yen */
+  presetSelected: {
+    backgroundColor: filterPresetColors.selected,
+    borderWidth: 1,
+    borderColor: filterPresetColors.selectedBorder,
+  },
+  presetSelectedText: { color: filterPresetColors.selectedText },
   presetSelectedPressed: { backgroundColor: filterPresetColors.selectedPressed },
   presetIdle: { backgroundColor: filterPresetColors.idle },
   presetIdlePressed: { backgroundColor: filterPresetColors.idlePressed },
