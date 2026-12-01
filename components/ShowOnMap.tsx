@@ -3,6 +3,8 @@ import { useSlideshowTime } from "@/components/context/SlideshowTimeContext";
 /* 2026.10.25 CARTO 베이스맵 키 — 키가 없으면 타일이 'API KEY REQUIRED' 이미지로 온다 by Claude */
 import { CARTO_API_KEY } from "@/constants/env";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
+/* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩 by yen */
+import { useSlideshowWarmup, WARMUP_WAIT_UNTIL_READY_MS } from "@/components/SlideshowWarmup";
 import * as amplitude from "@amplitude/analytics-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import IconMapPin from "@/assets/icons/ic_map_pin.svg";
@@ -175,14 +177,21 @@ export default function MapView({
     [clearSlideshowTimer, closeDetailSlideshow, detailUris.length, slideshowDelayMs],
   );
 
-  const startDetailSlideshow = useCallback(() => {
+  /* 2026.11.30 슬라이드쇼 화면으로 바꾸기 전에 현재 장을 같은 크기로 미리 디코딩해 전환 시 검은 화면을 없앰 by yen */
+  const { warmUp: warmUpSlideshow, warmupElement: slideshowWarmupElement } =
+    useSlideshowWarmup();
+  const startDetailSlideshow = useCallback(async () => {
     if (detailUris.length <= 0) return;
     slideshowRunTokenRef.current += 1;
     const token = slideshowRunTokenRef.current;
     clearSlideshowTimer();
+    /* 2026.11.30 지도에서는 사진이 이미 보이고 있으므로 짧은 제한 없이 준비될 때까지 기다린 뒤 전환(검은 화면 방지) by yen */
+    await warmUpSlideshow(detailUris[detailIndex], WARMUP_WAIT_UNTIL_READY_MS);
+    /* 미리 디코딩 중에 닫았으면 시작하지 않음 */
+    if (token !== slideshowRunTokenRef.current) return;
     setSlideshowOn(true);
     scheduleNextDetailSlide(token);
-  }, [clearSlideshowTimer, detailUris.length, scheduleNextDetailSlide]);
+  }, [clearSlideshowTimer, detailIndex, detailUris, scheduleNextDetailSlide, warmUpSlideshow]);
 
   const isFallbackMarker = (markerUri: string | undefined) =>
     !markerUri || markerUri === FALLBACK_MARKER_URI;
@@ -1322,6 +1331,8 @@ export default function MapView({
               </View>
             </View>
           ) : null}
+          {/* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩용(보이지 않음) by yen */}
+          {slideshowWarmupElement}
           <PhotoDetailViewer
             visible={detailVisible && !detailLoading && detailUris.length > 0}
             images={detailUris.map((uri) => ({ uri }))}
@@ -1342,6 +1353,8 @@ export default function MapView({
                닫기를 누르면 슬라이드쇼를 멈추고 지도로 돌아감(onRequestClose) by yen */
             showPrimaryButton={!slideshowOn}
             showCloseButton
+            /* 2026.11.30 홈과 같은 깜박임 없는 슬라이드쇼 화면 사용 by yen */
+            slideshow={slideshowOn}
             /* 2026.11.27 홈 사진 보기와 같은 배경색(기본값 rgba(0,0,0,0.98))으로 변경 — 투명이라 뒤의 지도가 비쳐 보였음.
                overFullScreen은 유지해 닫을 때 지도가 다시 로드되지 않도록 함 by yen */
             backgroundColor="rgba(0,0,0,0.98)"

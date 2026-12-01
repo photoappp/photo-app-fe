@@ -2,10 +2,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useMemo, type ComponentType } from "react";
 import {
+  Modal,
   StyleSheet,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from "react-native";
+/* 2026.11.30 슬라이드쇼 전용 표시(화면 크기 디코딩 + 다음 사진 미리 로드 + 크로스페이드) by yen */
+import { Image as ExpoImage } from "expo-image";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
 import { Text } from "@/components/FixedText";
 import ImageViewing from "react-native-image-viewing";
@@ -35,7 +39,46 @@ type Props = {
   locationText?: string;
   onPressShare?: () => void;
   onPressDelete?: () => void;
+  /* 2026.11.30 슬라이드쇼 재생 중 여부 — true면 react-native-image-viewing 대신 슬라이드쇼 전용 화면으로 표시 by yen */
+  slideshow?: boolean;
 };
+
+/* 2026.11.30 슬라이드쇼 깜박임 수정: 기존 뷰어는 장마다 원본(12MP 등)을 그 순간에 디코딩해
+   검은 화면+로딩 표시 후 페이드인되는 깜박임이 있었음(에뮬레이터 측정: 시작 시 약 1.25초 검은 화면).
+   expo-image로 화면 크기에 맞춰 디코딩하고, 다음 사진을 같은 크기로 미리 로드(숨김 레이어)해 두며,
+   사진이 바뀔 때는 새 사진이 준비된 뒤 크로스페이드(이전 사진을 유지한 채 전환)되도록 함 by yen */
+const SLIDESHOW_TRANSITION = { duration: 350, effect: "cross-dissolve" as const };
+
+function SlideshowStage({ images, index }: { images: { uri: string }[]; index: number }) {
+  const current = images[index]?.uri;
+  const next = images[index + 1]?.uri;
+  /* 2026.11.30 첫 장 미리 디코딩(components/SlideshowWarmup.tsx)과 같은 크기를 써야 이미지 캐시가 그대로 재사용됨 by yen */
+  const { width, height } = useWindowDimensions();
+  const size = { width, height };
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      {next ? (
+        /* 다음 사진을 같은 크기로 미리 디코딩해 메모리 캐시에 올려 둠(보이지 않음) */
+        <ExpoImage
+          source={{ uri: next }}
+          style={[styles.stageImage, size, styles.preloadLayer]}
+          contentFit="contain"
+          /* 2026.11.30 기본값(disk)은 디코딩된 이미지를 메모리에 남기지 않아 미리 로드가 재사용되지 않음(iOS) — 메모리 캐시 사용 by yen */
+          cachePolicy="memory-disk"
+        />
+      ) : null}
+      {current ? (
+        <ExpoImage
+          source={{ uri: current }}
+          style={[styles.stageImage, size]}
+          contentFit="contain"
+          cachePolicy="memory-disk"
+          transition={SLIDESHOW_TRANSITION}
+        />
+      ) : null}
+    </View>
+  );
+}
 
 export default function PhotoDetailViewer({
   visible,
@@ -54,6 +97,7 @@ export default function PhotoDetailViewer({
   locationText,
   onPressShare,
   onPressDelete,
+  slideshow = false,
 }: Props) {
   const insets = useSafeAreaInsets();
 
@@ -136,6 +180,31 @@ export default function PhotoDetailViewer({
     [dateText, insets.bottom, locationText, onPressDelete, onPressShare]
   );
 
+  /* 2026.11.30 슬라이드쇼 중에는 같은 헤더/푸터를 쓰는 전용 화면으로 표시 by yen */
+  if (slideshow) {
+    if (!visible) return null;
+    return (
+      <Modal
+        visible={visible}
+        transparent={presentationStyle === "overFullScreen"}
+        presentationStyle={presentationStyle}
+        animationType={animationType}
+        onRequestClose={onRequestClose}
+        statusBarTranslucent
+        supportedOrientations={["portrait"]}
+        hardwareAccelerated
+      >
+        <View style={[styles.slideshowRoot, { backgroundColor }]}>
+          <SlideshowStage images={images} index={imageIndex} />
+          <Header />
+          <View style={styles.slideshowFooter}>
+            <Footer />
+          </View>
+        </View>
+      </Modal>
+    );
+  }
+
   return (
     <ImageViewingComponent
       images={images}
@@ -155,6 +224,24 @@ export default function PhotoDetailViewer({
 }
 
 const styles = StyleSheet.create({
+  /* 2026.11.30 슬라이드쇼 화면 by yen */
+  slideshowRoot: {
+    flex: 1,
+  },
+  slideshowFooter: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  preloadLayer: {
+    opacity: 0,
+  },
+  stageImage: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+  },
   header: {
     position: "absolute",
     top: 0,
