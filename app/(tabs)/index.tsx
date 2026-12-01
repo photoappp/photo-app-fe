@@ -6423,7 +6423,8 @@ export default function HomeScreen() {
 
   return (
     <LinearGradient
-      colors={["#EFF4FF", "#F7F8FC"]}
+      /* 2026.11.30 홈 배경 그라데이션 복원 — 연한 하늘색 + 약간 보라 느낌 by yen */
+      colors={["#E8F2FF", "#F9F3FF"]}
       style={styles.screen}
     >
       <SafeAreaView style={{ flex: 1 }} edges={safeAreaEdges}>
