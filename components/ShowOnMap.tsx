@@ -1338,7 +1338,10 @@ export default function MapView({
             }}
             primaryButtonMode={slideshowOn ? "pause" : "play"}
             onPressPrimary={slideshowOn ? pauseDetailSlideshow : startDetailSlideshow}
-            showCloseButton={!slideshowOn}
+            /* 2026.11.30 홈 슬라이드쇼와 동일하게: 재생 중에는 일시정지 버튼을 숨기고 닫기(✕)는 항상 표시 —
+               닫기를 누르면 슬라이드쇼를 멈추고 지도로 돌아감(onRequestClose) by yen */
+            showPrimaryButton={!slideshowOn}
+            showCloseButton
             /* 2026.11.27 홈 사진 보기와 같은 배경색(기본값 rgba(0,0,0,0.98))으로 변경 — 투명이라 뒤의 지도가 비쳐 보였음.
                overFullScreen은 유지해 닫을 때 지도가 다시 로드되지 않도록 함 by yen */
             backgroundColor="rgba(0,0,0,0.98)"
