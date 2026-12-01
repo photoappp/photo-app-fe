@@ -1733,7 +1733,9 @@ export default function HomeScreen() {
 
   const handleSlideshow = () => {
     void prepareAndStartSlideshow({
-      startIndex: viewerIndexRef.current ?? 0,
+      /* 2026.11.30 홈 상단 Play는 항상 그리드의 첫 사진부터 시작 — 기존에는 마지막으로 본 사진 위치(viewerIndexRef)가
+         남아 있어 뷰어를 닫고 홈에서 시작해도 그 사진부터 재생됐음. 뷰어의 Play는 보고 있는 사진부터(handleViewerPlayPress) by yen */
+      startIndex: 0,
     });
     console.log("Slideshow start");
 
