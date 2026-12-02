@@ -1,5 +1,10 @@
 # PicQly
 
+## Local iOS build numbering
+
+Complete the one-time migration with `node scripts/confirm-testflight-registration.cjs --initialize <marketing-version> <latest-registered-build> <retained-release-directory>/testflight-migration.json`, using the latest Apple-confirmed build. The cloud iOS build waits for that initialization. Run `node scripts/confirm-testflight-registration.cjs --preflight` before a store build and again before submitting the verified IPA. After the exact build reaches Apple `VALID`, run `node scripts/confirm-testflight-registration.cjs <marketing-version> <registered-build> <retained-release-directory>/testflight-next-version.json`. The command uses a short-lived `APP_STORE_CONNECT_API_TOKEN` locally and records the Apple build ID. Commit the updated number separately before the next cloud build. The TestFlight marketing train must still be eligible.
+
+
 PicQly is an Expo SDK 54 and React Native app for searching the device photo library by date, time, country, city, and media type. It indexes photo metadata on the device in SQLite, uses bundled geographic data to resolve locations, and supports viewing matching photos on a map.
 
 ## Local development

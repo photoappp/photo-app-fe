@@ -10,7 +10,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "postinstall": "patch-package",
-    "eas-build-pre-install": "node ./scripts/check-store-ads.cjs"
+    "eas-build-pre-install": "node ./scripts/check-store-ads.cjs && node scripts/confirm-testflight-registration.cjs --eas-source-check"
   },
   "dependencies": {
     "@amplitude/analytics-react-native": "^1.5.34",
