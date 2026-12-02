@@ -35,6 +35,8 @@ Push-Location $root
 try {
     $config = (Get-Content -LiteralPath app.json -Raw | ConvertFrom-Json).expo
     if ($config.android.package -cne 'com.photoapp.fe') { throw 'Wrong Android package in app.json.' }
+    $androidVersionName = [string]$config.android.version
+    if ($androidVersionName -notmatch '^\d+(\.\d+)+$') { throw 'Invalid canonical Android version name.' }
     $versionProperty = $config.android.PSObject.Properties['versionCode']
     if (-not $VersionCode -and $versionProperty) { $VersionCode = [int]$versionProperty.Value }
     if ($VersionCode -lt 1 -or $VersionCode -gt 2100000000) { throw 'Provide the current verified Android version.' }
@@ -97,7 +99,7 @@ try {
     })
     $record = [ordered]@{
         sourceCommit = $head; sourceBranch = $branch; sourceStatus = $status; sourceInputs = $sourceInputs
-        mode = $Mode; package = $config.android.package; versionName = $config.version; versionCode = $VersionCode
+        mode = $Mode; package = $config.android.package; versionName = $androidVersionName; versionCode = $VersionCode
         signerSha256 = $fingerprint; testAds = $qa; rewardMs = $(if ($qa) { 60000 } else { 7200000 })
         compilation = 'pending'; artifactVerification = 'pending'
     }
@@ -114,7 +116,7 @@ try {
     if (-not $adAppId) { throw 'No configured Android AdMob App ID.' }
     $gradleApp = Get-Content -LiteralPath android/app/build.gradle -Raw
     if ($gradleApp -notmatch ('applicationId\s+[''"]' + [regex]::Escape($config.android.package) + '[''"]') -or
-        $gradleApp -notmatch ('versionName\s+[''"]' + [regex]::Escape($config.version) + '[''"]') -or
+        $gradleApp -notmatch ('versionName\s+[''"]' + [regex]::Escape($androidVersionName) + '[''"]') -or
         -not (Select-String -Path android/app/src/main/AndroidManifest.xml -SimpleMatch $adAppId -Quiet)) {
         throw 'Generated Android identity, version, or AdMob App ID differs from app.json.'
     }
@@ -139,6 +141,11 @@ try {
     $record | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $recordPath
     & "$PSScriptRoot/verify-picqly-android.ps1" -Record $record -OutputDir $run -Apk:$apk -Aab:$aab `
         -AdAppId $adAppId -AndroidBuildTools $tools -ApkAnalyzer $analyzer -BundletoolJar $BundletoolJar
+    if ($aab) {
+        if ($record.artifactVerification -ne 'passed' -or -not $record.artifacts.aab) { throw 'Missing verified AAB record.' }
+        & node (Join-Path $PSScriptRoot 'advance-release-version.cjs') android picqly $androidVersionName $VersionCode (Join-Path $run 'next-version.json') $record.artifacts.aab.sha256
+        if ($LASTEXITCODE -ne 0) { throw 'AAB is retained and verified, but the next version was not advanced.' }
+    }
 } finally {
     Pop-Location
     foreach ($name in $savedEnvironment.Keys) {
