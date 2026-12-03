@@ -17,7 +17,7 @@
       [
         "react-native-google-mobile-ads",
         {
-          "androidAppId": "ca-app-pub-3940256099942544~3347511713",
+          "androidAppId": "ca-app-pub-3506417530430977~1093432618",
           "iosAppId": "ca-app-pub-3940256099942544~1458002511"
         }
       ],
@@ -63,6 +63,7 @@
       },
       "edgeToEdgeEnabled": true,
       "package": "com.photoapp.fe",
+      "version": "1.0.0",
       "versionCode": 32,
       "permissions": [
         "READ_MEDIA_IMAGES",

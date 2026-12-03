@@ -12,6 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$qa = $Record.mode -eq 'QA'
 
 function Read-Tool([string]$Command, [string[]]$Arguments, [string]$LogName) {
     $lines = & $Command @Arguments 2>&1
@@ -112,11 +113,11 @@ function Assert-Payload($Zip) {
     if (-not $bundle -or -not $consent) { throw 'Missing Android JavaScript bundle or UMP SDK.' }
     $jsBundle = [Text.Encoding]::ASCII.GetString((Get-Bytes $bundle))
     $hasQaGrant = $jsBundle.Contains('earnedLocationUnlockedUntil.androidQaApk')
-    if ($hasQaGrant -ne $Record.testAds) { throw 'Android bundle has the wrong reward profile.' }
+    if ($hasQaGrant -ne $qa) { throw 'Android bundle has the wrong reward profile.' }
     if ($Record.testAds -and (
         -not $jsBundle.Contains('ca-app-pub-3940256099942544') -or
         -not $jsBundle.Contains('6300978111') -or -not $jsBundle.Contains('5224354917'))) {
-        throw 'The Android QA bundle is missing the official test ad unit markers.'
+        throw 'The Android bundle is missing the official test ad unit markers.'
     }
     return $abiCounts
 }
@@ -126,7 +127,7 @@ $timer = [Diagnostics.Stopwatch]::StartNew()
 $mapping = 'android/app/build/outputs/mapping/release/mapping.txt'
 $archivedMapping = Join-Path $OutputDir 'mapping.txt'
 $baseName = 'PicQlyV' + $Record.versionName.Replace('.', '')
-if ($Record.testAds) { $baseName += '-QA' }
+if ($qa) { $baseName += '-QA' }
 $sourceMap = 'android/app/build/generated/sourcemaps/react/release/index.android.bundle.map'
 if (-not (Test-Path -LiteralPath $sourceMap -PathType Leaf)) { throw 'Missing matching Hermes source map.' }
 $savedSourceMap = Join-Path $OutputDir 'index.android.bundle.map'
@@ -138,7 +139,7 @@ if (Test-Path -LiteralPath $symbols -PathType Leaf) {
     Copy-Item -LiteralPath $symbols -Destination $savedSymbols
     $Record.nativeDebugSymbolsSha256 = (Get-FileHash -LiteralPath $savedSymbols -Algorithm SHA256).Hash
 }
-if (-not $Record.testAds) {
+if (-not $qa) {
     if (-not (Select-String -LiteralPath $mapping -Pattern '^\S+ -> \S+:$' -Quiet)) {
         throw 'The release mapping is missing class records.'
     }
@@ -202,7 +203,7 @@ foreach ($format in 'apk', 'aab') {
     }
     $artifacts[$format] = [ordered]@{
         file = $exported.Name; sha256 = $sha256; exportedUtc = $exported.LastWriteTimeUtc.ToString('o')
-        targetSdk = $target; abiLibraryCounts = $abiCounts; umpPackaged = $true; qaAdMarkersVerified = $Record.testAds
+        targetSdk = $target; abiLibraryCounts = $abiCounts; umpPackaged = $true; testAdMarkersVerified = $Record.testAds
     }
 }
 $Record.artifacts = $artifacts

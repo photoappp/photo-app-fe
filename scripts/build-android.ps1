@@ -4,7 +4,8 @@ param(
     [ValidateSet('QA', 'APK', 'AAB', 'Both')]
     [string]$Mode = 'QA',
     [ValidateRange(1, 2100000000)][int]$VersionCode,
-    [string]$BundletoolJar
+    [string]$BundletoolJar,
+    [switch]$FirstReview
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,9 @@ function Invoke-Logged([string]$Command, [string[]]$Arguments, [string]$Log) {
 
 $root = Split-Path -Parent $PSScriptRoot
 $qa = $Mode -eq 'QA'
+if ($qa -and $FirstReview) { throw 'FirstReview requires APK, AAB, or Both release mode.' }
+$testAds = $qa -or $FirstReview
+$adProfile = if ($qa) { 'android-qa-apk' } elseif ($FirstReview) { 'android-first-review' } else { 'production' }
 $apk = $qa -or $Mode -in 'APK', 'Both'
 $aab = $Mode -in 'AAB', 'Both'
 $fingerprint = '1c232a6e3061dc1dc855bc95e79b7270c618b62043c5f7b3057f04c130ee9cf6'
@@ -26,15 +30,21 @@ $savedEnvironment = @{}
 $environment = @{
     NODE_ENV = 'production'
     EAS_BUILD_PLATFORM = 'android'
-    EAS_BUILD_PROFILE = $(if ($qa) { 'android-qa-apk' } else { 'production' })
-    EXPO_PUBLIC_USE_TEST_ADS = $(if ($qa) { 'true' } else { 'false' })
+    EAS_BUILD_PROFILE = $adProfile
+    EXPO_PUBLIC_USE_TEST_ADS = $testAds.ToString().ToLowerInvariant()
     EXPO_PUBLIC_PICQLY_QA_APK = $(if ($qa) { 'true' } else { 'false' })
     PICQLY_ANDROID_SIGNING_PROPERTIES = "$signingDir/key.properties"
+}
+if ($FirstReview) {
+    $environment.EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID = ''
+    $environment.EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID = ''
 }
 Push-Location $root
 try {
     $config = (Get-Content -LiteralPath app.json -Raw | ConvertFrom-Json).expo
     if ($config.android.package -cne 'com.photoapp.fe') { throw 'Wrong Android package in app.json.' }
+    $androidVersionName = [string]$config.android.version
+    if ($androidVersionName -notmatch '^\d+(\.\d+)+$') { throw 'Invalid canonical Android version name.' }
     $versionProperty = $config.android.PSObject.Properties['versionCode']
     if (-not $VersionCode -and $versionProperty) { $VersionCode = [int]$versionProperty.Value }
     if ($VersionCode -lt 1 -or $VersionCode -gt 2100000000) { throw 'Provide the current verified Android version.' }
@@ -88,8 +98,9 @@ try {
     & node scripts/check-store-ads.cjs
     if ($LASTEXITCODE -ne 0) { throw 'Ad configuration preflight failed.' }
 
+    $runKind = if ($FirstReview) { 'first-review-' + $Mode.ToLowerInvariant() } else { $Mode.ToLowerInvariant() }
     $run = (New-Item -ItemType Directory -Path ("dist/picqly-android-local-{0}-{1}" -f
-        $Mode.ToLowerInvariant(), [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))).FullName
+        $runKind, [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))).FullName
     $sourceInputs = @(git ls-files --cached --others --exclude-standard | Sort-Object -Unique | ForEach-Object {
         if (Test-Path -LiteralPath $_ -PathType Leaf) {
             [ordered]@{ path = $_; sha256 = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }
@@ -97,8 +108,8 @@ try {
     })
     $record = [ordered]@{
         sourceCommit = $head; sourceBranch = $branch; sourceStatus = $status; sourceInputs = $sourceInputs
-        mode = $Mode; package = $config.android.package; versionName = $config.version; versionCode = $VersionCode
-        signerSha256 = $fingerprint; testAds = $qa; rewardMs = $(if ($qa) { 60000 } else { 7200000 })
+        mode = $Mode; package = $config.android.package; versionName = $androidVersionName; versionCode = $VersionCode
+        signerSha256 = $fingerprint; adProfile = $adProfile; testAds = $testAds; rewardMs = $(if ($qa) { 60000 } else { 7200000 })
         compilation = 'pending'; artifactVerification = 'pending'
     }
     $recordPath = Join-Path $run 'build-verification.json'
@@ -114,7 +125,7 @@ try {
     if (-not $adAppId) { throw 'No configured Android AdMob App ID.' }
     $gradleApp = Get-Content -LiteralPath android/app/build.gradle -Raw
     if ($gradleApp -notmatch ('applicationId\s+[''"]' + [regex]::Escape($config.android.package) + '[''"]') -or
-        $gradleApp -notmatch ('versionName\s+[''"]' + [regex]::Escape($config.version) + '[''"]') -or
+        $gradleApp -notmatch ('versionName\s+[''"]' + [regex]::Escape($androidVersionName) + '[''"]') -or
         -not (Select-String -Path android/app/src/main/AndroidManifest.xml -SimpleMatch $adAppId -Quiet)) {
         throw 'Generated Android identity, version, or AdMob App ID differs from app.json.'
     }
@@ -139,6 +150,11 @@ try {
     $record | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $recordPath
     & "$PSScriptRoot/verify-picqly-android.ps1" -Record $record -OutputDir $run -Apk:$apk -Aab:$aab `
         -AdAppId $adAppId -AndroidBuildTools $tools -ApkAnalyzer $analyzer -BundletoolJar $BundletoolJar
+    if ($aab) {
+        if ($record.artifactVerification -ne 'passed' -or -not $record.artifacts.aab) { throw 'Missing verified AAB record.' }
+        & node (Join-Path $PSScriptRoot 'advance-release-version.cjs') android picqly $androidVersionName $VersionCode (Join-Path $run 'next-version.json') $record.artifacts.aab.sha256
+        if ($LASTEXITCODE -ne 0) { throw 'AAB is retained and verified, but the next version was not advanced.' }
+    }
 } finally {
     Pop-Location
     foreach ($name in $savedEnvironment.Keys) {

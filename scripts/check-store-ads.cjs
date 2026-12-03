@@ -17,7 +17,11 @@ if (qaOverride !== qaProfile ||
 if ((profile === "store" || profile === "production") && testAds !== "false") {
   throw new Error("The EAS " + profile + " profile must explicitly enable live ads.");
 }
-if (testAds !== "false") return;
+const firstReview = profile === "android-first-review";
+if (firstReview && (platform !== "android" || testAds !== "true" || qaOverride)) {
+  throw new Error("Android first review requires official test ad units and the normal reward.");
+}
+if (testAds !== "false" && !firstReview) return;
 
 if (platform !== "android" && platform !== "ios") {
   throw new Error("EAS_BUILD_PLATFORM must be android or ios for live ads.");
@@ -35,6 +39,7 @@ const appId = plugin?.[1]?.[platform === "android" ? "androidAppId" : "iosAppId"
 if (!validAppId(appId)) {
   throw new Error("Set the real AdMob app ID for " + platform + " in app.json.");
 }
+if (firstReview) return; // The app ID is required for UMP; live ad units are unused.
 if (platform === "ios") {
   const plist = readFileSync(join(__dirname, "../ios/PicQly/Info.plist"), "utf8");
   const nativeAppId = plist.match(/<key>GADApplicationIdentifier<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
