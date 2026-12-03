@@ -45,13 +45,6 @@ function read(name) {
   return sourceReads.get(name);
 }
 
-function replaceOnce(text, pattern, replacement) {
-  if (Array.from(text.matchAll(new RegExp(pattern.source, 'g' + pattern.flags.replace('g', '')))).length !== 1) {
-    fail('Version field is missing or ambiguous.');
-  }
-  return text.replace(pattern, replacement);
-}
-
 class Update {
   constructor() {
     this.files = [];
@@ -100,21 +93,6 @@ function atomicWrite(file, content) {
   }
 }
 
-function updateGradle(update, name, code, nextName, nextCode) {
-  const file = 'android/app/build.gradle';
-  const before = read(file);
-  const currentName = before.match(/^\s*versionName\s+"([^"]+)"/m)?.[1];
-  const currentCode = before.match(/^\s*versionCode\s+(\d+)/m)?.[1];
-  const status = androidStatus(currentName || '', integer(currentCode), name, code);
-  if (status === 'advanced') return status;
-  const after = replaceOnce(
-    replaceOnce(before, /^(\s*versionName\s+)"[^"]+"/m, (_, prefix) => prefix + '"' + nextName + '"'),
-    /^(\s*versionCode\s+)\d+/m, (_, prefix) => prefix + nextCode,
-  );
-  update.add(file, before, after);
-  return 'updated';
-}
-
 function androidStatus(currentName, currentCode, builtName, builtCode) {
   if (currentName === builtName && currentCode === builtCode) return 'current';
   if (currentCode > builtCode && compareVersions(currentName, builtName) > 0) return 'advanced';
@@ -122,7 +100,7 @@ function androidStatus(currentName, currentCode, builtName, builtCode) {
 }
 
 
-function planAndroid(adapter, name, code, nextName, nextCode) {
+function planAndroid(name, code, nextName, nextCode) {
   const update = new Update();
   const { expo } = JSON.parse(read(appFile));
   const status = androidStatus(expo.android.version, integer(expo.android.versionCode), name, code);
@@ -152,7 +130,7 @@ function main() {
     const record = path.resolve(recordPath);
     const previous = fs.existsSync(record) ? JSON.parse(fs.readFileSync(record, 'utf8')) : null;
     if (previous && (previous.artifact !== artifact || previous.platform !== platform || previous.built?.version !== version || previous.built?.build !== build)) fail('Release advancement record identity conflict.');
-    const result = planAndroid(adapter, version, build, nextVersion, build + 1);
+    const result = planAndroid(version, build, nextVersion, build + 1);
     if (previous && result.status === 'updated') fail('Version was already advanced for this artifact; source preserved.');
     result.update.apply();
     if (!previous) atomicWrite(record, JSON.stringify({

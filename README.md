@@ -1,13 +1,10 @@
 # PicQly
 
-## Local iOS build numbering
-
-App Store Connect confirmed [TestFlight 1.0.0 (29)](https://appstoreconnect.apple.com/apps/6747699314/testflight/ios/45ac1877-3228-453d-a5e5-1bbcc28ef780) as VALID on December 2, 2026. The next local iOS build number is 30. Run `node scripts/confirm-testflight-registration.cjs --preflight` before a store build and again before submitting the verified IPA. After the exact build reaches Apple `VALID`, run `node scripts/confirm-testflight-registration.cjs <marketing-version> <registered-build> <retained-release-directory>/testflight-next-version.json`. The command uses a short-lived `APP_STORE_CONNECT_API_TOKEN` locally and records the Apple build ID. Commit the updated number separately before the next cloud build. The TestFlight marketing train must still be eligible.
-
-
 PicQly is an Expo SDK 54 and React Native app for searching the device photo library by date, time, country, city, and media type. It indexes photo metadata on the device in SQLite, uses bundled geographic data to resolve locations, and supports viewing matching photos on a map.
 
 ## Local development
+
+Android Studio Device Streaming generates a local device-list cache. Keep it out of version control.
 
 1. Install the locked dependencies with `npm ci`. The postinstall script applies the patches in `patches/`.
 2. Copy `.env.example` to `.env` and supply the values for the services you use. `EXPO_PUBLIC_AMPLITUDE_API_KEY` configures analytics, and `EXPO_PUBLIC_CARTO_API_KEY` is required for CARTO map tiles. Expo embeds `EXPO_PUBLIC_*` values into the client bundle, so use only client-safe values.
@@ -72,9 +69,15 @@ Use PowerShell 7, the locked npm dependencies, a JDK compatible with the project
 ./scripts/build-android.ps1 -Mode AAB -BundletoolJar dist/tools/bundletool-all-1.18.3.jar
 ```
 
-The local build uses the Android version code recorded in `app.json`. EAS uses its configured remote version source. QA packages use the same test ads, normal UMP flow, and one-minute grant as the EAS QA profile. Local release modes require clean `main` matching `origin/main`, a live Android AdMob app ID in `app.json`, and the two live Android ad unit IDs in the PowerShell process environment. For AAB or combined builds, download [bundletool](https://github.com/google/bundletool/releases/tag/1.18.3) and pass its local JAR path. `-Mode Both` produces both release artifacts in one Gradle invocation.
+EAS is configured to use local versions. Android builds take their version name and code from `expo.android` in `app.json`. QA packages use the same test ads, normal UMP flow, and one-minute grant as the EAS QA profile. Local release modes require clean `main` matching `origin/main`, a live Android AdMob app ID in `app.json`, and the two live Android ad unit IDs in the PowerShell process environment. For AAB or combined builds, download [bundletool](https://github.com/google/bundletool/releases/tag/1.18.3) and pass its local JAR path. `-Mode Both` produces both release artifacts in one Gradle invocation.
 
-The wrapper builds with the installed Android toolchain and checks the package, certificate, SDK, hardware declarations, and native ABI alignment. It saves signed artifacts, build evidence, the Hermes source map, and applicable native symbols and R8 mappings in a separate `dist/picqly-android-local-*` directory per run. Google Play upload and store eligibility are separate.
+The wrapper builds with the installed Android toolchain and checks the package, certificate, SDK, hardware declarations, and native ABI alignment. It saves signed artifacts, build evidence, the Hermes source map, and applicable native symbols and R8 mappings in a separate `dist/picqly-android-local-*` directory per run. After a local AAB passes verification, the wrapper increments the final part of the Android version name and the version code in `app.json` for the next build and saves a `next-version.json` receipt. APK-only builds leave the source version as is. Google Play upload and store eligibility are separate.
+
+## Local iOS build numbering
+
+EAS uses the version and build number in the checked-in Xcode project, with auto-increment disabled. App Store Connect confirmed [TestFlight 1.0.0 (29)](https://appstoreconnect.apple.com/apps/6747699314/testflight/ios/45ac1877-3228-453d-a5e5-1bbcc28ef780) as `VALID` on December 2, 2026. Build 30 is recorded in the local source.
+
+Run `node scripts/confirm-testflight-registration.cjs --preflight` before a store build and again before submitting the verified IPA. Use a short-lived `APP_STORE_CONNECT_API_TOKEN` locally for preflight and registration confirmation. After the exact build reaches Apple `VALID`, run `node scripts/confirm-testflight-registration.cjs <marketing-version> <registered-build> <retained-release-directory>/testflight-next-version.json` to record the Apple build ID and advance the build number. Commit the updated number separately before the next cloud build. The TestFlight marketing train must still be eligible.
 
 ## Checks
 
