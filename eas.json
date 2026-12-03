@@ -26,6 +26,12 @@
         "EXPO_PUBLIC_USE_TEST_ADS": "false"
       }
     },
+    "testflight": {
+      "extends": "production",
+      "env": {
+        "EXPO_PUBLIC_USE_TEST_ADS": "true"
+      }
+    },
     "android-qa-apk": {
       "extends": "preview",
       "android": {
