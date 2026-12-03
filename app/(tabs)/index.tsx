@@ -2,6 +2,8 @@ import DateTimeFilter from "@/components/DateTimeFilter";
 /* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 import MediaKindSegment from "@/components/MediaKindSegment";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
+/* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩 by yen */
+import { useSlideshowWarmup, WARMUP_WAIT_UNTIL_READY_MS } from "@/components/SlideshowWarmup";
 import ShowOnMap from "@/components/ShowOnMap";
 import { getOvernightDateBounds, shiftLocalDay } from "@/lib/photoDateTime";
 import { Photo } from "@/types/Photo";
@@ -1558,6 +1560,10 @@ export default function HomeScreen() {
   const slideshowRunTokenRef = useRef(0);
   const slideshowPhotoUrisRef = useRef<string[]>([]);
   const slideshowStartIndexRef = useRef(0);
+  /* 2026.11.30 슬라이드쇼 화면을 열기 전 첫 장을 같은 크기로 미리 디코딩(시작 시 검은 화면 제거) by yen */
+  const { warmUp: warmUpSlideshow, warmupElement: slideshowWarmupElement } =
+    useSlideshowWarmup();
+  const slideshowStartingRef = useRef(false);
   /* 2026.04.22 Settings에서 slideshowTime을 ms 단위로 저장하므로 여기서 초→ms 재변환을 제거해 3초 설정이 3초로 정확히 동작하도록 수정 by June */
   const slideshowDelayMs = useMemo(() => {
     const delayMs = Number(slideshowTime);
@@ -1733,7 +1739,9 @@ export default function HomeScreen() {
 
   const handleSlideshow = () => {
     void prepareAndStartSlideshow({
-      startIndex: viewerIndexRef.current ?? 0,
+      /* 2026.11.30 홈 상단 Play는 항상 그리드의 첫 사진부터 시작 — 기존에는 마지막으로 본 사진 위치(viewerIndexRef)가
+         남아 있어 뷰어를 닫고 홈에서 시작해도 그 사진부터 재생됐음. 뷰어의 Play는 보고 있는 사진부터(handleViewerPlayPress) by yen */
+      startIndex: 0,
     });
     console.log("Slideshow start");
 
@@ -2596,6 +2604,18 @@ export default function HomeScreen() {
     [deriveVisiblePhotos],
   );
 
+  /* 2026.11.30 슬라이드쇼 전용 화면은 장이 바뀔 때 onImageIndexChange를 부르지 않으므로,
+     하단 위치 표시를 위해 현재 장의 위치 보강을 여기서 요청(기존 뷰어 동작과 동일한 효과) by yen */
+  useEffect(() => {
+    if (!slideshowOn) return;
+    const uri = viewerPhotoUris[viewerIndex];
+    if (!uri) return;
+    const photo =
+      photosAllRef.current.find((item) => item.uri === uri) ??
+      photosRef.current.find((item) => item.uri === uri);
+    void prioritizePhotoLocation(photo);
+  }, [prioritizePhotoLocation, slideshowOn, viewerIndex, viewerPhotoUris]);
+
   /* 2026.05.27 선택 사진의 실제 위치 메타 보유 여부를 즉시 확인하기 위한 진단 로그 헬퍼 추가 by June */
   const debugPhotoLocationMeta = useCallback(async (photo: Photo) => {
     try {
@@ -2942,7 +2962,31 @@ export default function HomeScreen() {
     const sourcePhoto =
       photosRef.current.find((photo) => photo.uri === currentUris[safeIndex]) ??
       photosRef.current[safeIndex];
+    /* 2026.11.30 첫 장을 미리 디코딩하는 동안 Play를 다시 눌러도 중복 시작하지 않도록 함 by yen */
+    if (slideshowStartingRef.current) return;
+    slideshowStartingRef.current = true;
     slideshowRunTokenRef.current += 1;
+    const warmupToken = slideshowRunTokenRef.current;
+    const currentUri = currentUris[safeIndex];
+    /* 2026.11.30 첫 장 준비가 잠깐(250ms) 넘게 걸리면(큰 사진·느린 기기) 홈 화면에 '슬라이드쇼 준비 중' 카드를 표시.
+       금방 끝나는 경우엔 카드가 깜박이지 않도록 바로 띄우지 않음 by yen */
+    const preparingCardTimer = setTimeout(() => setSlideshowPreparing(true), 250);
+    try {
+      /* 2026.11.30 슬라이드쇼 화면을 열기 전에 첫 장의 표시 URI를 확정하고(iOS는 ph:// → 파일 경로) 같은 크기로 미리 디코딩.
+         열린 뒤 디코딩하면 그동안 검은 화면이 보였음. 짧은 제한(1.5초)으로 먼저 열면 느린 기기에서 검은 화면이 남아,
+         첫 장이 실제로 준비될 때까지 기다림(로드가 끝나지 않는 경우 대비 안전 상한만 둠) by yen */
+      await waitWithTimeout(resolveViewerDetailUri(currentUri), SLIDESHOW_PREP_TIMEOUT_MS).catch(() => {});
+      const firstDisplayUri = await resolveDisplayUri(currentUri).catch(() => currentUri);
+      await warmUpSlideshow(firstDisplayUri, WARMUP_WAIT_UNTIL_READY_MS);
+    } finally {
+      clearTimeout(preparingCardTimer);
+      slideshowStartingRef.current = false;
+    }
+    /* 미리 디코딩 중에 다른 동작(닫기 등)으로 세션이 바뀌었으면 시작하지 않음 */
+    if (warmupToken !== slideshowRunTokenRef.current) {
+      setSlideshowPreparing(false);
+      return;
+    }
 
     setSlideshowPreparing(true);
     try {
@@ -2951,7 +2995,6 @@ export default function HomeScreen() {
 
       startSlideshow(safeIndex, currentUris);
 
-      const currentUri = currentUris[safeIndex];
       /* 2026.06.03 슬라이드쇼 시작은 즉시성을 우선하고 위치 reverse geocode까지 기다리지는 않도록 현재 장 상세 URI만 짧게 준비 by Codex */
       void waitWithTimeout(resolveViewerDetailUri(currentUri), SLIDESHOW_PREP_TIMEOUT_MS).catch(() => {});
       if (sourcePhoto) {
@@ -6380,7 +6423,8 @@ export default function HomeScreen() {
 
   return (
     <LinearGradient
-      colors={["#EFF4FF", "#F7F8FC"]}
+      /* 2026.11.30 홈 배경 그라데이션 복원 — 연한 하늘색 + 약간 보라 느낌 by yen */
+      colors={["#E8F2FF", "#F9F3FF"]}
       style={styles.screen}
     >
       <SafeAreaView style={{ flex: 1 }} edges={safeAreaEdges}>
@@ -6810,6 +6854,8 @@ export default function HomeScreen() {
           </View>
         </Modal>
 
+        {/* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩용(보이지 않음) by yen */}
+        {slideshowWarmupElement}
         <PhotoDetailViewer
           visible={!photoPermissionDenied && (viewerVisible || slideshowVisible)}
           images={viewerImages}
@@ -6849,6 +6895,8 @@ export default function HomeScreen() {
              일시정지를 거쳐야 했다 by Claude */
           showPrimaryButton={!slideshowOn}
           showCloseButton
+          /* 2026.11.30 슬라이드쇼 재생 중에는 깜박임 없는 전용 화면(화면 크기 디코딩·미리 로드·크로스페이드) by yen */
+          slideshow={slideshowOn}
           dateText={
             currentViewerPhoto ? fmtDateTime(currentViewerPhoto.takenAt) : ""
           }
@@ -6857,7 +6905,9 @@ export default function HomeScreen() {
           onPressDelete={handleViewerDelete}
         />
 
-        <Modal visible={!photoPermissionDenied && slideshowPreparing} animationType="fade" transparent>
+        {/* 2026.11.30 슬라이드쇼 준비 카드를 Modal 대신 화면 위 오버레이로 표시 — iOS는 한 Modal이 닫히는 중에
+            다른 Modal(슬라이드쇼 화면)을 띄우지 못해, 준비 카드가 닫히면서 슬라이드쇼 화면이 나타나지 않았음 by yen */}
+        {!photoPermissionDenied && slideshowPreparing ? (
           <View style={styles.mapPreparingOverlay}>
             <View style={styles.mapPreparingCard}>
               <ActivityIndicator size="large" color="#ffffff" />
@@ -6869,7 +6919,7 @@ export default function HomeScreen() {
               </Text>
             </View>
           </View>
-        </Modal>
+        ) : null}
 
       </SafeAreaView>
     </LinearGradient>

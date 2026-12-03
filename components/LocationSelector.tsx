@@ -22,6 +22,9 @@ import { useI18n } from "@/components/context/useI18n";
 import type { SupportedLanguage } from "@/constants/Translations";
 
 const LOCATION_HIGHLIGHT_COLOR = "#E9EFFE";
+/* 2026.11.30 Search 버튼 그라데이션(밝은 파랑→보라)과 누를 때 약 20% 진한 색 by yen */
+const SEARCH_GRADIENT = ["#2B7FFF", "#AD46FF"] as const;
+const SEARCH_GRADIENT_PRESSED = ["#2266CC", "#8A38CC"] as const;
 
 /* 2026.04.22 위치 선택 번역 재구현을 위해 지원 언어 기반 로컬라이즈 라벨 타입을 명시적으로 정의 by June */
 type LocalizedLabel = {
@@ -599,41 +602,47 @@ export default function LocationSelector(props: Props) {
                 accessibilityRole="button"
                 accessibilityState={{ selected: isAllLocationsSelected }}
                 onPress={selectAllPlacesDraft}
+                /* 2026.11.30 기본 상태가 '전체 위치'라 항상 파란 선택 배경으로 보였음 — 시간 시트의 'All Time'처럼 다른 버튼과 같은 모양으로 표시 by yen */
+                /* 2026.11.30 날짜/시간 시트 버튼과 같은 크기·모양(높이 48, 둥글기 15, 그림자 없음) — 기존 파란 그림자가 연한 배경의 테두리를 흐려 잘 안 보였음 by yen */
                 style={({ pressed }) => [
-                  styles.primaryButton,
-                  isAllLocationsSelected ? styles.presetSelected : styles.presetIdle,
-                  pressed && (isAllLocationsSelected ? styles.presetSelectedPressed : styles.presetIdlePressed),
+                  styles.sheetButton,
+                  styles.presetIdle,
+                  pressed && styles.presetIdlePressed,
                 ]}
               >
-                <Text style={[styles.primaryButtonText, !isAllLocationsSelected && styles.presetIdleText]}>
+                <Text style={[styles.sheetButtonText, styles.presetIdleText]}>
                   {t("allLocations")}
                 </Text>
               </Pressable>
               {/* 2026.10.19 Search — 이 버튼만이 선택을 확정하고 검색을 시작한다.
                   리워드 게이트도 여기로 옮겼다(이전에는 X/전체선택 버튼에 걸려 있었다) by Claude */}
-              <TouchableOpacity
-                activeOpacity={0.8}
+              {/* 2026.11.30 색은 밝은 파랑→보라 그라데이션 유지, 누를 때(더 진하게)·검색 중(회색)·크기·그림자 없음은 날짜/시간 시트 Search와 같게 by yen */}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: searching }}
                 disabled={searching}
                 onPress={() => runGated(applyCurrentSelection)}
                 style={styles.searchButtonWrap}
               >
-                <LinearGradient
-                  colors={
-                    searching
-                      ? ["#A9C4EC", "#CBB6E8"]
-                      : ["#2B7FFF", "#AD46FF"]
-                  }
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.primaryButton}
-                >
-                  <Text style={styles.primaryButtonText}>
-                    {searching
-                      ? t("searching")
-                      : t("search")}
-                  </Text>
-                </LinearGradient>
-              </TouchableOpacity>
+                {({ pressed }) =>
+                  searching ? (
+                    <View style={[styles.sheetButton, styles.searchDisabled]}>
+                      <Text style={[styles.sheetButtonText, styles.searchDisabledText]}>
+                        {t("searching")}
+                      </Text>
+                    </View>
+                  ) : (
+                    <LinearGradient
+                      colors={pressed ? SEARCH_GRADIENT_PRESSED : SEARCH_GRADIENT}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 0 }}
+                      style={styles.sheetButton}
+                    >
+                      <Text style={styles.sheetButtonText}>{t("search")}</Text>
+                    </LinearGradient>
+                  )
+                }
+              </Pressable>
             </View>
           </Pressable>
         </Pressable>
@@ -730,24 +739,24 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1.18,
     borderTopWidth: 1.18,
   },
-  primaryButton: {
-    flexDirection: "row",
-    alignItems: "center",
+  /* 2026.11.30 날짜/시간 시트 FilterButton(filterButtonBody/presetTxt)과 같은 크기·모양, 그림자 없음 by yen */
+  sheetButton: {
+    minHeight: 48,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 15,
     justifyContent: "center",
-    paddingHorizontal: 20,
-    height: 40,
-    borderRadius: 14,
-    shadowColor: "#2563EB",
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 4,
+    alignItems: "center",
   },
-  primaryButtonText: {
+  sheetButtonText: {
+    textAlign: "center",
     color: "#FFFFFF",
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: "600",
   },
+  /* 2026.11.30 검색 중 — 날짜/시간 시트 Search와 같은 회색 by yen */
+  searchDisabled: { backgroundColor: "#E7ECF5" },
+  searchDisabledText: { color: "#475569" },
   presetSelected: { backgroundColor: filterPresetColors.selected },
   presetSelectedPressed: { backgroundColor: filterPresetColors.selectedPressed },
   presetIdle: { backgroundColor: filterPresetColors.idle },

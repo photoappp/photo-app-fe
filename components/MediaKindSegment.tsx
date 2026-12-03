@@ -2,6 +2,8 @@
 /* 2026.11.15 Photos | Screenshots | Others 다중 선택으로 변경 — 처음엔 모두 선택, 최소 1개는 선택 유지 by yen */
 import { useI18n } from "@/components/context/useI18n";
 import { ALL_MEDIA_KINDS, type MediaKind } from "@/lib/db/photoMetadataDb";
+/* 2026.11.30 선택된 버튼의 파랑→보라 그라데이션 복원 by yen */
+import { LinearGradient } from "expo-linear-gradient";
 import { Platform, StyleSheet, TouchableOpacity, View } from "react-native";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
 import { Text } from "@/components/FixedText";
@@ -53,16 +55,35 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
             accessibilityState={{ selected, disabled }}
           >
             {showDivider && <View pointerEvents="none" style={styles.divider} />}
-            <View style={[styles.segmentFill, selected && styles.segmentSelected]}>
-              <Text
-                style={[styles.label, selected && styles.labelSelected]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.8}
+            {/* 2026.11.30 홈 리디자인에서 단색으로 바뀐 선택 상태를 기존 그라데이션(#2B7FFF→#AD46FF)으로 복원 by yen */}
+            {selected ? (
+              <LinearGradient
+                colors={["#2B7FFF", "#AD46FF"]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.segmentFill}
               >
-                {t(option.key)}
-              </Text>
-            </View>
+                <Text
+                  style={[styles.label, styles.labelSelected]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
+                  {t(option.key)}
+                </Text>
+              </LinearGradient>
+            ) : (
+              <View style={styles.segmentFill}>
+                <Text
+                  style={styles.label}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
+                  {t(option.key)}
+                </Text>
+              </View>
+            )}
           </TouchableOpacity>
         );
       })}
@@ -95,9 +116,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 6,
   },
-  segmentSelected: {
-    backgroundColor: "#CDD9F8",
-  },
   divider: {
     position: "absolute",
     start: -1,
@@ -110,8 +128,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: "#111318",
   },
+  /* 2026.11.30 그라데이션 위 글자는 흰색 굵게(기존 디자인) by yen */
   labelSelected: {
-    color: "#064AD9",
-    fontWeight: "600",
+    color: "#FFFFFF",
+    fontWeight: "bold",
   },
 });

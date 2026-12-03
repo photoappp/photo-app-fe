@@ -1,8 +1,14 @@
 diff --git a/node_modules/react-native-image-viewing/dist/ImageViewing.js b/node_modules/react-native-image-viewing/dist/ImageViewing.js
-index 3d7641a..48b592e 100644
+index 3d7641a..373421d 100644
 --- a/node_modules/react-native-image-viewing/dist/ImageViewing.js
 +++ b/node_modules/react-native-image-viewing/dist/ImageViewing.js
-@@ -23,6 +23,16 @@ function ImageViewing({ images, keyExtractor, imageIndex, visible, onRequestClos
+@@ -18,11 +18,21 @@ const DEFAULT_BG_COLOR = "#000";
+ const DEFAULT_DELAY_LONG_PRESS = 800;
+ const SCREEN = Dimensions.get("screen");
+ const SCREEN_WIDTH = SCREEN.width;
+-function ImageViewing({ images, keyExtractor, imageIndex, visible, onRequestClose, onLongPress = () => { }, onImageIndexChange, animationType = DEFAULT_ANIMATION_TYPE, backgroundColor = DEFAULT_BG_COLOR, presentationStyle, swipeToCloseEnabled, doubleTapToZoomEnabled, delayLongPress = DEFAULT_DELAY_LONG_PRESS, HeaderComponent, FooterComponent, }) {
++function ImageViewing({ images, keyExtractor, imageIndex, visible, onRequestClose, onLongPress = () => { }, onImageIndexChange, animationType = DEFAULT_ANIMATION_TYPE, backgroundColor = DEFAULT_BG_COLOR, presentationStyle, swipeToCloseEnabled, doubleTapToZoomEnabled, delayLongPress = DEFAULT_DELAY_LONG_PRESS, HeaderComponent, FooterComponent, overlay, }) {
+     const imageList = useRef(null);
      const [opacity, onRequestCloseEnhanced] = useRequestClose(onRequestClose);
      const [currentImageIndex, onScroll] = useImageIndexChange(imageIndex, SCREEN);
      const [headerTransform, footerTransform, toggleBarsVisible] = useAnimatedComponents();
@@ -19,7 +25,16 @@ index 3d7641a..48b592e 100644
      useEffect(() => {
          if (onImageIndexChange) {
              onImageIndexChange(currentImageIndex);
-@@ -82,5 +92,5 @@ const styles = StyleSheet.create({
+@@ -61,6 +71,8 @@ function ImageViewing({ images, keyExtractor, imageIndex, visible, onRequestClos
+         imageIndex: currentImageIndex,
+     })}
+           </Animated.View>)}
++        {/* 2026.12.01 같은 화면(Modal) 안에서 사진 위를 덮는 레이어(iOS 슬라이드쇼) — 두 번째 Modal을 띄우지 않기 위해 추가 by yen */}
++        {overlay}
+       </View>
+     </Modal>);
+ }
+@@ -82,5 +94,5 @@ const styles = StyleSheet.create({
          bottom: 0,
      },
  });

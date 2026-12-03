@@ -43,8 +43,9 @@ const fmtDate = (d: Date) =>
   `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
 const fmtTime = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 
-const SEARCH_GRADIENT = ["#064AD9", "#713CDD"] as const;
-const SEARCH_GRADIENT_PRESSED = ["#0439A8", "#5729B5"] as const;
+/* 2026.11.30 위치 시트 Search와 같은 밝은 파랑→보라 그라데이션(누를 때 약 20% 진한 색) by yen */
+const SEARCH_GRADIENT = ["#2B7FFF", "#AD46FF"] as const;
+const SEARCH_GRADIENT_PRESSED = ["#2266CC", "#8A38CC"] as const;
 
 const today = clampToToday(new Date());
 const recent31DaysStart = new Date(
@@ -285,6 +286,8 @@ function FilterButton({
     <Text style={[
       styles.presetTxt,
       selected === false && styles.presetIdleText,
+      /* 2026.12.01 선택된 프리셋 글자색(#2B7FFF) by yen */
+      selected === true && styles.presetSelectedText,
       disabled && styles.searchDisabledText,
     ]}>
       {label}
@@ -992,7 +995,8 @@ export default function DateTimeFilter({
         ))}
         <FilterButton
           label={t("all_day")}
-          selected={selectedTimePreset === ALL_TIME_PRESET}
+          /* 2026.11.30 기본 시간(00:00–23:59)이 '전체 시간'과 같아 항상 파란 선택 배경으로 보였음 — 다른 버튼과 같은 모양으로 표시 by yen */
+          selected={false}
           onPress={() => {
             amplitude.track("tap_time_favorite", {
               screen_name: "home",
@@ -1106,7 +1110,13 @@ const styles = StyleSheet.create({
   presetBtn: { minWidth: 0, borderRadius: 15 },
   pairedBtn: { flex: 1 },
   presetTxt: { textAlign: "center", fontSize: 15, fontWeight: "600", color: "#FFF" },
-  presetSelected: { backgroundColor: filterPresetColors.selected },
+  /* 2026.12.01 선택된 프리셋: 연한 파랑 배경 + 얇은 #2B7FFF 테두리 + #2B7FFF 글자 by yen */
+  presetSelected: {
+    backgroundColor: filterPresetColors.selected,
+    borderWidth: 1,
+    borderColor: filterPresetColors.selectedBorder,
+  },
+  presetSelectedText: { color: filterPresetColors.selectedText },
   presetSelectedPressed: { backgroundColor: filterPresetColors.selectedPressed },
   presetIdle: { backgroundColor: filterPresetColors.idle },
   presetIdlePressed: { backgroundColor: filterPresetColors.idlePressed },
