@@ -4,6 +4,8 @@ PicQly is an Expo SDK 54 and React Native app for searching the device photo lib
 
 ## Local development
 
+Android Studio Device Streaming generates a local device-list cache. Keep it out of version control.
+
 1. Install the locked dependencies with `npm ci`. The postinstall script applies the patches in `patches/`.
 2. Copy `.env.example` to `.env` and supply the values for the services you use. `EXPO_PUBLIC_AMPLITUDE_API_KEY` configures analytics, and `EXPO_PUBLIC_CARTO_API_KEY` is required for CARTO map tiles. Expo embeds `EXPO_PUBLIC_*` values into the client bundle, so use only client-safe values.
 3. Install a native development build and start Metro.
@@ -34,16 +36,17 @@ PicQly is an Expo SDK 54 and React Native app for searching the device photo lib
 - On iOS, the grid reuses photo display URIs already in memory and checks the persisted cache for unresolved URIs. Photo-type prefetch runs on the idle, focused home screen and yields when the user starts scrolling or searching.
 - If photo access is denied, the home grid shows the localized permission notice and **Open Settings** below **No photos found**. In English, the notice spans two lines and emphasizes **photo access**. The visible settings button is 43.2 layout units high for a single-line label, with a minimum touch height of 48. The app checks access again on return to the foreground and reloads the grid when access is granted. The first system permission prompt is handled by Android or iOS.
 - **Photos**, **Screenshots**, and **Others** support multiple selections. At least one category stays selected, and selected categories have a rounded highlight. Each enabled date, time, or location row opens its selector. The rows show centered values, and each selector provides an option to clear its filter.
+- Home Play starts at the first photo in the grid. Play in the photo viewer starts at the current photo. The slideshow prepares its first image before switching from the viewer and preloads the next image during playback. Closing the map slideshow returns to the map.
 - The date sheet stacks the start and end date wheels. Presets update the draft, **Search** applies it, and closing the sheet discards it. **Search** swaps the dates if the start is after the end. **Past Month** covers the last 30 days. **All Date** starts at the oldest available photo date.
 - The time sheet uses side-by-side 24-hour wheels and the same draft and **Search** behavior. An end time earlier than the start time extends the end date by one day on the first overnight search. The list, total count, and map use the same overnight window for each selected start date. For example, **20:00–02:00** includes the evening of each selected day and the following morning through 02:00. Returning to a same-day range, including **All Time**, removes the extra day.
-- The location selector lists indexed countries and cities in separate columns, with 15-point text for the title, column headings, and list items. Selected or pressed list items use the same light-blue highlight as the date and time wheels. **All Locations** selects all countries and cities in the draft and uses the same selected and unselected colors as **All Date**. **Search** applies the selection. Android Back dismisses the open selector and discards the draft. Normal Back navigation resumes after the dismissal transition.
-- The date and time sheets share the same header spacing, 21-point wheel values, and 15-point preset labels. Each sheet highlights at most one preset in blue, including **All Date** or **All Time**. Presets use a neutral background when unselected. **Search** stays visible below the scrollable controls with padding beneath it. The blue-to-purple gradient darkens while pressed, and the disabled state uses a solid gray background with dark text. While **All Date** resolves the oldest photo date, **Search** keeps its current appearance and waits before accepting a tap.
+- The location selector lists indexed countries and cities in separate columns, with 15-point text for the title, column headings, and list items. Selected or pressed list items use the same light-blue highlight as the date and time wheels. **All Locations** selects all countries and cities in the draft and uses a neutral preset style. **Search** applies the selection. Android Back dismisses the open selector and discards the draft. Normal Back navigation resumes after the dismissal transition.
+- The date and time sheets share the same header spacing, 21-point wheel values, and 15-point preset labels. A selected preset uses a pale blue background with blue text and border. Unselected presets use a neutral background. **Search** stays visible below the scrollable controls with padding beneath it. Search uses a blue-to-purple gradient across the date, time, and location sheets. The gradient darkens while pressed, and the disabled state uses a solid gray background with dark text. While **All Date** resolves the oldest photo date, **Search** keeps its current appearance and waits before accepting a tap.
 
 ## Advertising and Android QA
 
 Location, map, and extended photo search share a two-hour grant issued when the ads SDK confirms that the user earned the reward. UMP checks consent at startup. When Google requires a privacy-options entry, it is shown in Settings.
 
-- The `development` and `preview` profiles use Google test ad units.
+- The `development` and `preview` profiles use Google test ad units. The `testflight` profile, configured for iOS TestFlight builds, also uses test ad units and inherits the iOS signing configuration and remote build-number auto-increment from `production`.
 - The `android-qa-apk` profile builds a signed APK with official test ad units, normal UMP behavior, and a separate 60-second earned grant. It keeps the standard popup copy and declares Wi-Fi hardware optional for that APK. Run `eas build --platform android --profile android-qa-apk` with access to the configured EAS project and its existing signing credentials. Check actual ad playback and reward expiry on the device.
 - The `production` and `store` profiles require live ads. Replace the sample AdMob app IDs in `app.json` and match the iOS ID in `ios/PicQly/Info.plist`. For Android, set `EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID` and `EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID`. For iOS, set `EXPO_PUBLIC_ADMOB_IOS_BANNER_ID` and `EXPO_PUBLIC_ADMOB_IOS_REWARDED_ID`. The build preflight rejects missing or sample live values.
 
@@ -67,9 +70,21 @@ Use PowerShell 7, the locked npm dependencies, a JDK compatible with the project
 ./scripts/build-android.ps1 -Mode AAB -BundletoolJar dist/tools/bundletool-all-1.18.3.jar
 ```
 
-The local build uses the Android version code recorded in `app.json`. EAS uses its configured remote version source. QA packages use the same test ads, normal UMP flow, and one-minute grant as the EAS QA profile. Local release modes require clean `main` matching `origin/main`, a live Android AdMob app ID in `app.json`, and the two live Android ad unit IDs in the PowerShell process environment. For AAB or combined builds, download [bundletool](https://github.com/google/bundletool/releases/tag/1.18.3) and pass its local JAR path. `-Mode Both` produces both release artifacts in one Gradle invocation.
+The local build uses the Android version name and code recorded under `expo.android` in `app.json`. EAS uses its configured remote version source. QA packages use the same test ads, normal UMP flow, and one-minute grant as the EAS QA profile. Local release modes require clean `main` matching `origin/main` and the app’s Android AdMob app ID in `app.json`. The production profile also requires the two live Android ad unit IDs in the PowerShell process environment. For AAB or combined builds, download [bundletool](https://github.com/google/bundletool/releases/tag/1.18.3) and pass its local JAR path. `-Mode Both` produces both release artifacts in one Gradle invocation.
 
-The wrapper builds with the installed Android toolchain and checks the package, certificate, SDK, hardware declarations, and native ABI alignment. It saves signed artifacts, build evidence, the Hermes source map, and applicable native symbols and R8 mappings in a separate `dist/picqly-android-local-*` directory per run. Google Play upload and store eligibility are separate.
+The wrapper builds with the installed Android toolchain and checks the package, certificate, SDK, hardware declarations, and native ABI alignment. It saves signed artifacts, build evidence, the Hermes source map, and applicable native symbols and R8 mappings in a separate `dist/picqly-android-local-*` directory per run. A verified local AAB advances the Android source version for the next build and writes `next-version.json` beside the artifacts. APK-only builds keep the source version. Google Play upload and store eligibility are separate.
+
+### Google Play first review
+
+On December 3, 2026, AdMob showed the PicQly Android European regulations message as published for the EEA, UK, and Switzerland. Verify actual UMP display on the signed APK under eligible device conditions.
+
+Use the PicQly Android AdMob app ID in `app.json` with the applicable UMP privacy messages configured in AdMob. Select the first-review profile explicitly to use Google test ad units with normal UMP and the standard two-hour reward.
+
+```powershell
+./scripts/build-android.ps1 -Mode Both -FirstReview -BundletoolJar dist/tools/bundletool-all-1.18.3.jar
+```
+
+This profile uses the existing upload key and the same release optimization and artifact checks as the production profile. The signed AAB is for manual Play Console upload and the matching APK is for local verification. Use production AdMob for subsequent reviews after Google Play approves the initial submission.
 
 ## Checks
 
