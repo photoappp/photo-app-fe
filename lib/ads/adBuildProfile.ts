@@ -1,5 +1,9 @@
 import { Platform } from "react-native";
 
+export const codexSideRewardPreview = Platform.OS === "web" && __DEV__ &&
+  process.env.EXPO_PUBLIC_CODEX_SIDE_PREVIEW === "1" &&
+  ["localhost", "127.0.0.1", "[::1]"].includes(globalThis.location?.hostname);
+
 const isAndroidQaApk = Platform.OS === "android" &&
   process.env.EXPO_PUBLIC_PICQLY_QA_APK === "true" &&
   process.env.EXPO_PUBLIC_USE_TEST_ADS === "true";
