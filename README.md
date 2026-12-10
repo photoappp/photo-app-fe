@@ -74,7 +74,7 @@ Use PowerShell 7, the locked npm dependencies, a JDK compatible with the project
 
 The local build uses the Android version name and code recorded under `expo.android` in `app.json`. EAS uses its configured remote version source. QA packages use the same test ads, normal UMP flow, and one-minute grant as the EAS QA profile. Local release modes require clean `main` matching `origin/main` and the app’s Android AdMob app ID in `app.json`. The production profile also requires the two live Android ad unit IDs in the PowerShell process environment. For AAB or combined builds, download [bundletool](https://github.com/google/bundletool/releases/tag/1.18.3) and pass its local JAR path. `-Mode Both` produces both release artifacts in one Gradle invocation.
 
-The wrapper builds with the installed Android toolchain and checks the package, certificate, SDK, hardware declarations, and native ABI alignment. It saves signed artifacts, build evidence, the Hermes source map, and applicable native symbols and R8 mappings in a separate `dist/picqly-android-local-*` directory per run. A verified local AAB advances the Android source version for the next build and writes `next-version.json` beside the artifacts. APK-only builds keep the source version. Google Play upload and store eligibility are separate.
+The wrapper builds with the installed Android toolchain and checks the package, certificate, SDK, hardware declarations, and native ABI alignment. UMP verification checks for the SDK class in the packaged DEX. For an obfuscated release, it resolves the class through the same-build R8 mapping. The wrapper saves signed artifacts, build evidence, the Hermes source map, and applicable native symbols and R8 mappings in a separate `dist/picqly-android-local-*` directory per run. A verified local AAB advances the Android source version for the next build and writes `next-version.json` beside the artifacts. APK-only builds keep the source version. Google Play upload and store eligibility are separate.
 
 ### Google Play first review
 
@@ -87,6 +87,8 @@ Use the PicQly Android AdMob app ID in `app.json` with the applicable UMP privac
 ```
 
 This profile uses the existing upload key and the same release optimization and artifact checks as the production profile. The signed AAB is for manual Play Console upload and the matching APK is for local verification. Use production AdMob for subsequent reviews after Google Play approves the initial submission.
+
+The December 9, 2026 first-review build from `6e50741` produced `PicQlyV100.apk` and `PicQlyV100.aab` at version `1.0.0` (code `35`). Both passed local checks for the upload certificate, target SDK 36, native ABI alignment, official test ad markers, and packaged UMP. The AAB's embedded R8 mapping matched the saved mapping. The next Android source version is `1.0.1` (code `36`). Device UMP display and GA4 event receipt remain unverified for build 35.
 
 ## Checks
 

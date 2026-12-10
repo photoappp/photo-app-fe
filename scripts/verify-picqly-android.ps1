@@ -71,7 +71,7 @@ function Get-Bytes($Entry) {
     }
 }
 
-function Assert-Payload($Zip) {
+function Assert-Payload($Zip, [string]$UmpClass) {
     $abiCounts = [ordered]@{}
     $consent = $false
     foreach ($entry in $Zip.Entries) {
@@ -103,7 +103,7 @@ function Assert-Payload($Zip) {
         } elseif ($entry.FullName -match '^(?:[^/]+/dex/)?classes\d*\.dex$') {
             $dex = [Text.Encoding]::ASCII.GetString((Get-Bytes $entry))
             if ($dex.Contains('com/android/billingclient/api/BillingClient')) { throw 'Unexpected Android Billing library.' }
-            if ($dex.Contains('com/google/android/ump/UserMessagingPlatform')) { $consent = $true }
+            if ($dex.Contains($UmpClass)) { $consent = $true }
         }
     }
     foreach ($abi in 'arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86') {
@@ -126,6 +126,7 @@ $artifacts = [ordered]@{}
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $mapping = 'android/app/build/outputs/mapping/release/mapping.txt'
 $archivedMapping = Join-Path $OutputDir 'mapping.txt'
+$umpClass = 'Lcom/google/android/ump/UserMessagingPlatform;'
 $baseName = 'PicQlyV' + $Record.versionName.Replace('.', '')
 if ($qa) { $baseName += '-QA' }
 $sourceMap = 'android/app/build/generated/sourcemaps/react/release/index.android.bundle.map'
@@ -145,6 +146,10 @@ if (-not $qa) {
     }
     Copy-Item -LiteralPath $mapping -Destination $archivedMapping
     $Record.mappingSha256 = (Get-FileHash -LiteralPath $archivedMapping -Algorithm SHA256).Hash
+    $umpMapping = Select-String -LiteralPath $archivedMapping -Pattern '^com\.google\.android\.ump\.UserMessagingPlatform -> (\S+):$' | Select-Object -First 1
+    if ($umpMapping) {
+        $umpClass = 'L' + $umpMapping.Matches[0].Groups[1].Value.Replace('.', '/') + ';'
+    }
 } else {
     $Record.mapping = 'Not applicable: QA release variant has minification disabled.'
 }
@@ -190,7 +195,7 @@ foreach ($format in 'apk', 'aab') {
             & "$PSScriptRoot/verify-aab-mapping.ps1" -AabPath $native -MappingPath $archivedMapping
         }
         if ($certificate -ine $Record.signerSha256) { throw "Unexpected $format signer certificate." }
-        $abiCounts = Assert-Payload $zip
+        $abiCounts = Assert-Payload $zip $umpClass
     } finally { $zip.Dispose() }
     $destination = Join-Path $OutputDir "$baseName.$format"
     Copy-Item -LiteralPath $native -Destination $destination
