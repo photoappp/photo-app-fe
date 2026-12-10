@@ -1,8 +1,8 @@
 // 2026-03-04 change to close icon by yen
 import ICON_CLOSE from "@/assets/icons/ic_close.svg";
-import { Colors, filterPresetColors } from "@/constants/Colors";
+import { Colors } from "@/constants/Colors";
 import { Photo } from "@/types/Photo";
-import { LinearGradient } from "expo-linear-gradient";
+import { FilterActionButton } from "./FilterActionButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -22,9 +22,6 @@ import { useI18n } from "@/components/context/useI18n";
 import type { SupportedLanguage } from "@/constants/Translations";
 
 const LOCATION_HIGHLIGHT_COLOR = "#E9EFFE";
-/* 2026.11.30 Search 버튼 그라데이션(밝은 파랑→보라)과 누를 때 약 20% 진한 색 by yen */
-const SEARCH_GRADIENT = ["#2B7FFF", "#AD46FF"] as const;
-const SEARCH_GRADIENT_PRESSED = ["#2266CC", "#8A38CC"] as const;
 
 /* 2026.04.22 위치 선택 번역 재구현을 위해 지원 언어 기반 로컬라이즈 라벨 타입을 명시적으로 정의 by June */
 type LocalizedLabel = {
@@ -209,7 +206,7 @@ export default function LocationSelector(props: Props) {
         getCitiesForCountry(country).forEach((city) => citySet.add(city));
       });
       return Array.from(citySet).sort();
-    }, [allCities, tempCountries, locationMap]);
+    }, [allCities, tempCountries, getCitiesForCountry]);
 
     const areAllCountriesSelected =
       allCountries.length > 0 && tempCountries.length === allCountries.length;
@@ -236,18 +233,10 @@ export default function LocationSelector(props: Props) {
       const isSelected = tempCountries.includes(item);
       const countryCities = getCitiesForCountry(item);
 
-      /* 2026.10.19 'All'이 켜진 상태(= 전부 선택)에서 개별 국가를 누르면 그 국가 하나만 남긴다.
-         전체에서 하나를 빼는 동작은 사용자가 기대하는 바가 아니다 — 전체가 켜진 상태의 첫 탭은
-         '이것만 보기'로 읽힌다. 도시도 그 국가의 도시 전체로 맞춰 'All' 상태를 유지한다 by Claude */
-      if (areAllCountriesSelected) {
-        setTempCountries([item]);
-        setTempCities([...countryCities].sort());
-        return;
-      }
-
       if (isSelected) {
         const nextCountries = tempCountries.filter((country) => country !== item);
-        const nextCities = tempCities.filter((city) => !countryCities.includes(city));
+        const remainingCities = new Set(nextCountries.flatMap(getCitiesForCountry));
+        const nextCities = tempCities.filter((city) => remainingCities.has(city));
         setTempCountries(nextCountries);
         setTempCities(nextCities);
         return;
@@ -271,12 +260,6 @@ export default function LocationSelector(props: Props) {
         return;
       }
 
-      /* 2026.10.19 도시도 같은 규칙 — 'All'이 켜진 상태에서 개별 도시를 누르면 그 도시만 남긴다 by Claude */
-      if (areAllVisibleCitiesSelected) {
-        setTempCities([item]);
-        return;
-      }
-
       const isSelected = tempCities.includes(item);
       const nextCities = isSelected
         ? tempCities.filter((city) => city !== item)
@@ -285,36 +268,6 @@ export default function LocationSelector(props: Props) {
       setTempCities(normalized);
     };
 
-    /*const getButtonTitle = () => {
-      // 2026-05-12: 위치 라벨을 'All Locations' 하나로 통일하고 한쪽만 전체인 경우 'All Countries'/'All Cities'로 표기하도록 변경 by yen
-      const countryIsAll =
-        tempCountries.length === 0 || tempCountries.includes("All");
-      const cityIsAll = tempCities.length === 0 || tempCities.includes("All");
-
-      if (countryIsAll && cityIsAll) {
-        return t("allLocations");
-      }
-
-      const getTranslatedCountry = (item: string) =>
-        locationMap[item]?.country[language] ??
-        locationMap[item]?.country.en ??
-        item;
-
-      const formatLabel = (items: string[], allLabel: string) => {
-        if (items.length === 0 || items.includes("All")) return allLabel;
-        return items.length === 1
-          ? getTranslatedCountry(items[0])
-          : `${getTranslatedCountry(items[1])}+${items.length - 1}`;
-      };
-
-      const countryLabel = formatLabel(
-        [...tempCountries].sort(),
-        t("allCountries")
-      );
-      const cityLabel = formatLabel([...tempCities].sort(), t("allCities"));
-
-      return [countryLabel, cityLabel].filter(Boolean).join(", ");
-    };*/
 
     // 2026.05.13 설정에서 언어 변경 이후 위치필터에 문자열 반영 안되는 현상 수정 June START
     const getLabelForSelection = useCallback(
@@ -602,53 +555,16 @@ export default function LocationSelector(props: Props) {
               </View>
             </View>
             <View style={styles.buttonContainer}>
-              {/* 2026.10.19 'All Locations'는 선택만 전체로 바꾼다 — 적용/검색/닫기를 하지 않는다.
-                  날짜·시간 시트의 'All Dates'/'All Times' 프리셋과 같은 성격 by Claude */}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: isAllLocationsSelected }}
+              <FilterActionButton
+                label={t("allLocations")}
+                selected={isAllLocationsSelected}
                 onPress={selectAllPlacesDraft}
-                /* 2026.11.30 기본 상태가 '전체 위치'라 항상 파란 선택 배경으로 보였음 — 시간 시트의 'All Time'처럼 다른 버튼과 같은 모양으로 표시 by yen */
-                /* 2026.11.30 날짜/시간 시트 버튼과 같은 크기·모양(높이 48, 둥글기 15, 그림자 없음) — 기존 파란 그림자가 연한 배경의 테두리를 흐려 잘 안 보였음 by yen */
-                style={({ pressed }) => [
-                  styles.sheetButton,
-                  styles.presetIdle,
-                  pressed && styles.presetIdlePressed,
-                ]}
-              >
-                <Text style={[styles.sheetButtonText, styles.presetIdleText]}>
-                  {t("allLocations")}
-                </Text>
-              </Pressable>
-              {/* 2026.10.19 Search — 이 버튼만이 선택을 확정하고 검색을 시작한다.
-                  리워드 게이트도 여기로 옮겼다(이전에는 X/전체선택 버튼에 걸려 있었다) by Claude */}
-              {/* 2026.11.30 색은 밝은 파랑→보라 그라데이션 유지, 누를 때(더 진하게)·검색 중(회색)·크기·그림자 없음은 날짜/시간 시트 Search와 같게 by yen */}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ disabled: searching }}
+              />
+              <FilterActionButton
+                label={t(searching ? "searching" : "search")}
                 disabled={searching}
                 onPress={() => runGated(applyCurrentSelection)}
-                style={styles.searchButtonWrap}
-              >
-                {({ pressed }) =>
-                  searching ? (
-                    <View style={[styles.sheetButton, styles.searchDisabled]}>
-                      <Text style={[styles.sheetButtonText, styles.searchDisabledText]}>
-                        {t("searching")}
-                      </Text>
-                    </View>
-                  ) : (
-                    <LinearGradient
-                      colors={pressed ? SEARCH_GRADIENT_PRESSED : SEARCH_GRADIENT}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 0 }}
-                      style={styles.sheetButton}
-                    >
-                      <Text style={styles.sheetButtonText}>{t("search")}</Text>
-                    </LinearGradient>
-                  )
-                }
-              </Pressable>
+              />
             </View>
           </Pressable>
         </Pressable>
@@ -725,15 +641,12 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   buttonContainer: {
+    gap: 8,
     paddingHorizontal: 15,
     paddingVertical: 10,
     borderTopWidth: 1,
     borderColor: "#ccc",
     backgroundColor: Colors.light.background,
-  },
-  /* 2026.10.19 하단 Search 버튼 — 'All Locations'와 동일한 그라데이션 디자인 by Claude */
-  searchButtonWrap: {
-    marginTop: 8,
   },
   tableTitle: {
     fontSize: 15,
@@ -745,27 +658,4 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1.18,
     borderTopWidth: 1.18,
   },
-  /* 2026.11.30 날짜/시간 시트 FilterButton(filterButtonBody/presetTxt)과 같은 크기·모양, 그림자 없음 by yen */
-  sheetButton: {
-    minHeight: 48,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    borderRadius: 15,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  sheetButtonText: {
-    textAlign: "center",
-    color: "#FFFFFF",
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  /* 2026.11.30 검색 중 — 날짜/시간 시트 Search와 같은 회색 by yen */
-  searchDisabled: { backgroundColor: "#E7ECF5" },
-  searchDisabledText: { color: "#475569" },
-  presetSelected: { backgroundColor: filterPresetColors.selected },
-  presetSelectedPressed: { backgroundColor: filterPresetColors.selectedPressed },
-  presetIdle: { backgroundColor: filterPresetColors.idle },
-  presetIdlePressed: { backgroundColor: filterPresetColors.idlePressed },
-  presetIdleText: { color: filterPresetColors.idleText },
 });

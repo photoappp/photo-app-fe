@@ -65,7 +65,7 @@ export const TRANSLATIONS = {
 		time: 'Time',
 		location: 'Location',
 		all_day: 'All Time',
-		all_times: 'All Date',
+		all_times: 'All Dates',
 		/** 2026.03.27 All Times, All Dates 관련 => 영어 및 다른 언어들에도 모두 변경 적용함 by June */
 		allLocations: 'All Locations',
 		// 2026-05-12: 위치 라벨을 'All Locations'로 통일하고 한쪽 축만 전체일 때 'All Countries'/'All Cities'로 표기하기 위해 추가 by yen

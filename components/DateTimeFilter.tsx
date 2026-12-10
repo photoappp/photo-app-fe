@@ -1,6 +1,6 @@
 // DateTimeFilter.tsx
 import { Photo } from "@/types/Photo";
-import { LinearGradient } from "expo-linear-gradient";
+import { FilterActionButton } from "./FilterActionButton";
 import {
   type ReactNode,
   useCallback,
@@ -43,9 +43,6 @@ const fmtDate = (d: Date) =>
   `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
 const fmtTime = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 
-/* 2026.11.30 위치 시트 Search와 같은 밝은 파랑→보라 그라데이션(누를 때 약 20% 진한 색) by yen */
-const SEARCH_GRADIENT = ["#2B7FFF", "#AD46FF"] as const;
-const SEARCH_GRADIENT_PRESSED = ["#2266CC", "#8A38CC"] as const;
 
 const today = clampToToday(new Date());
 const recent31DaysStart = new Date(
@@ -272,54 +269,28 @@ function FilterSheet({ visible, title, closeLabel, onClose, children, footer }: 
 }
 
 function FilterButton({
-  label, onPress, disabled = false, temporarilyBlocked = false, paired = false, selected,
+  label, onPress, selected,
 }: {
   label: string;
   onPress: () => void;
-  disabled?: boolean;
-  temporarilyBlocked?: boolean;
-  paired?: boolean;
-  selected?: boolean;
+  selected: boolean;
 }) {
-  const canPress = !disabled && !temporarilyBlocked;
-  const labelElement = (
-    <Text style={[
-      styles.presetTxt,
-      selected === false && styles.presetIdleText,
-      /* 2026.12.01 선택된 프리셋 글자색(#2B7FFF) by yen */
-      selected === true && styles.presetSelectedText,
-      disabled && styles.searchDisabledText,
-    ]}>
-      {label}
-    </Text>
-  );
-
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled: !canPress, selected }}
-      disabled={!canPress}
+      accessibilityState={{ selected }}
       onPress={onPress}
-      style={[styles.presetBtn, paired && styles.pairedBtn]}
+      style={styles.pairedBtn}
     >
-      {({ pressed }) => selected === undefined && !disabled ? (
-        <LinearGradient
-          colors={pressed && canPress ? SEARCH_GRADIENT_PRESSED : SEARCH_GRADIENT}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={styles.filterButtonBody}
-        >
-          {labelElement}
-        </LinearGradient>
-      ) : (
-        <View
-          style={[
-            styles.filterButtonBody,
-            disabled ? styles.searchDisabled : selected ? styles.presetSelected : styles.presetIdle,
-            pressed && canPress && (selected ? styles.presetSelectedPressed : styles.presetIdlePressed),
-          ]}
-        >
-          {labelElement}
+      {({ pressed }) => (
+        <View style={[
+          styles.filterButtonBody,
+          selected ? styles.presetSelected : styles.presetIdle,
+          pressed && (selected ? styles.presetSelectedPressed : styles.presetIdlePressed),
+        ]}>
+          <Text style={[styles.presetTxt, selected ? styles.presetSelectedText : styles.presetIdleText]}>
+            {label}
+          </Text>
         </View>
       )}
     </Pressable>
@@ -900,7 +871,12 @@ export default function DateTimeFilter({
             {isDateRangeReversed && (
               <Text style={styles.searchHintTxt}>{t("invalidDateRange")}</Text>
             )}
-            <FilterButton
+            <FilterActionButton
+              label={t("all_times")}
+              selected={selectedDatePreset === "all_times"}
+              onPress={() => void applyDatePreset("all_times")}
+            />
+            <FilterActionButton
               label={t(searching ? "searching" : "search")}
               disabled={isSearchDisabled}
               temporarilyBlocked={datePresetPending}
@@ -937,7 +913,6 @@ export default function DateTimeFilter({
           <View key={index} style={styles.sheetRow}>
             {RELATIVE_DATE_PRESETS.slice(index, index + 2).map(preset => (
               <FilterButton
-                paired
                 key={preset.key}
                 label={t(preset.key)}
                 selected={selectedDatePreset === preset.key}
@@ -946,11 +921,6 @@ export default function DateTimeFilter({
             ))}
           </View>
         ))}
-        <FilterButton
-          label={t("all_times")}
-          selected={selectedDatePreset === "all_times"}
-          onPress={() => void applyDatePreset("all_times")}
-        />
       </FilterSheet>
 
       <FilterSheet
@@ -959,11 +929,26 @@ export default function DateTimeFilter({
         closeLabel={t("filterClose")}
         onClose={closeTimeSheet}
         footer={
-          <FilterButton
-            label={t(searching ? "searching" : "search")}
-            disabled={isSearchDisabled}
-            onPress={runTimeSearch}
-          />
+          <>
+            <FilterActionButton
+              label={t("all_day")}
+              selected={selectedTimePreset === ALL_TIME_PRESET}
+              onPress={() => {
+                void recordAnalyticsEvent("tap_time_favorite", {
+                  screen_name: "home",
+                  preset_label: "all_day",
+                  time_start_min: ALL_TIME_PRESET.s,
+                  time_end_min: ALL_TIME_PRESET.e,
+                });
+                applyTimePreset(ALL_TIME_PRESET.s, ALL_TIME_PRESET.e);
+              }}
+            />
+            <FilterActionButton
+              label={t(searching ? "searching" : "search")}
+              disabled={isSearchDisabled}
+              onPress={runTimeSearch}
+            />
+          </>
         }
       >
         <View style={styles.sheetRow}>
@@ -976,7 +961,6 @@ export default function DateTimeFilter({
           <View key={index} style={styles.sheetRow}>
             {PRESETS.slice(index, index + 2).map(preset => (
               <FilterButton
-                paired
                 key={preset.label}
                 label={preset.label}
                 selected={selectedTimePreset === preset}
@@ -993,19 +977,6 @@ export default function DateTimeFilter({
             ))}
           </View>
         ))}
-        <FilterButton
-          label={t("all_day")}
-          selected={selectedTimePreset === ALL_TIME_PRESET}
-          onPress={() => {
-            void recordAnalyticsEvent("tap_time_favorite", {
-              screen_name: "home",
-              preset_label: "all_day",
-              time_start_min: ALL_TIME_PRESET.s,
-              time_end_min: ALL_TIME_PRESET.e,
-            });
-            applyTimePreset(ALL_TIME_PRESET.s, ALL_TIME_PRESET.e);
-          }}
-        />
       </FilterSheet>
       <LocationSelector
         visible={locationModalVisible}
@@ -1106,8 +1077,7 @@ const styles = StyleSheet.create({
   sheetTitle: { flex: 1, fontWeight: "700", fontSize: 20, color: "#273247", top: 3 },
   sheetClose: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   sheetRow: { flexDirection: "row", gap: 10 },
-  presetBtn: { minWidth: 0, borderRadius: 15 },
-  pairedBtn: { flex: 1 },
+  pairedBtn: { flex: 1, minWidth: 0, borderRadius: 15 },
   presetTxt: { textAlign: "center", fontSize: 15, fontWeight: "600", color: "#FFF" },
   /* 2026.12.01 선택된 프리셋: 연한 파랑 배경 + 얇은 #2B7FFF 테두리 + #2B7FFF 글자 by yen */
   presetSelected: {
@@ -1120,8 +1090,6 @@ const styles = StyleSheet.create({
   presetIdle: { backgroundColor: filterPresetColors.idle },
   presetIdlePressed: { backgroundColor: filterPresetColors.idlePressed },
   presetIdleText: { color: filterPresetColors.idleText },
-  searchDisabled: { backgroundColor: "#E7ECF5" },
-  searchDisabledText: { color: "#475569" },
   filterButtonBody: {
     flexGrow: 1,
     minHeight: 48,
