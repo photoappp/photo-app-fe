@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import 'react-native-reanimated';
 /* 2026.11.25 광고 SDK 초기화를 동의(UMP) 확인 후로 변경 by yen */
 import { initializeAdsWithConsent } from "@/lib/ads/adsConsent";
+import { recordAnalyticsLaunch } from "@/lib/analytics";
 
 import { LanguageProvider } from '@/components/context/LanguageContext';
 import { RewardGateProvider } from '@/components/context/RewardGateContext';
@@ -18,6 +19,10 @@ void SplashScreen.preventAutoHideAsync();
 export default function RootLayout() {
   const [languageResolved, setLanguageResolved] = useState(false);
   const onLanguageResolved = useCallback(() => setLanguageResolved(true), []);
+
+  useEffect(() => {
+    recordAnalyticsLaunch();
+  }, []);
 
   useEffect(() => {
     if (!languageResolved) return;

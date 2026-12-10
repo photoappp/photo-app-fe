@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "351375688372",
+    "project_id": "picqly",
+    "storage_bucket": "picqly.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:351375688372:android:b68288d1c5503664e98de1",
+        "android_client_info": {
+          "package_name": "com.photoapp.fe"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBKXNJXFKcs6zJV64cEoY5mmnetDlePtPg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

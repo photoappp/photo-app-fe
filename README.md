@@ -7,7 +7,7 @@ PicQly is an Expo SDK 54 and React Native app for searching the device photo lib
 Android Studio Device Streaming generates a local device-list cache. Keep it out of version control.
 
 1. Install the locked dependencies with `npm ci`. The postinstall script applies the patches in `patches/`.
-2. Copy `.env.example` to `.env` and supply the values for the services you use. `EXPO_PUBLIC_AMPLITUDE_API_KEY` configures analytics, and `EXPO_PUBLIC_CARTO_API_KEY` is required for CARTO map tiles. Expo embeds `EXPO_PUBLIC_*` values into the client bundle, so use only client-safe values.
+2. Copy `.env.example` to `.env` and set `EXPO_PUBLIC_CARTO_API_KEY` for CARTO map tiles. Expo embeds `EXPO_PUBLIC_*` values into the client bundle, so use only client-safe values.
 3. Install a native development build and start Metro.
 
    ```bash
@@ -23,6 +23,8 @@ Android Studio Device Streaming generates a local device-list cache. Keep it out
 ## Configuration
 
 - Android package ID is `com.photoapp.fe`. The iOS bundle ID is `com.sunnyinnolab.phoview`.
+- Firebase Analytics replaces Amplitude on Android and iOS. Both app streams use the `picqly` Firebase project and GA4 property `567616855`. Expo references `firebase/google-services.json` for Android, and the checked-in Xcode target bundles `ios/PicQly/GoogleService-Info.plist`.
+- The app records launch, home, filter, photo viewer, slideshow, and map interactions. It omits photo files, photo URIs, and photo location metadata from Analytics events. The web preview sends no Analytics events. Use Firebase DebugView on a new native build to verify that events reach GA4.
 - Country and city filter options come from indexed places or available photos. Offline city lookup builds and reuses a grid for each country as it is queried. The bundled Natural Earth data and its provenance are recorded under `lib/geo/`. Map tiles use CARTO.
 - The photo map shades countries that contain a geotagged photo in the current map results. The shading uses bundled, simplified Natural Earth boundaries and stays below the photo markers. To regenerate `lib/geo/countries/map-outlines.json`, use Shapely 2.1.2 and run `python scripts/prepare-country-map-outlines.py <geojson>` with the source pinned in `lib/geo/countries/manifest.json`.
 - The app resolves its language before displaying the main screen. A valid saved choice takes precedence. With no saved choice, the app uses the device language or English for unsupported locales. Chinese detection checks the script subtag (`Hans` or `Hant`) before the region. An invalid or unreadable saved choice opens a recovery screen. **Continue with device language** applies to the current session and preserves the stored value.

@@ -94,7 +94,8 @@ export const CREDITS_ITEMS = [
 /* 2026.10.25 package.json의 dependencies와 node_modules에 실제로 설치된 버전으로 생성.
    의존성을 추가/제거하면 이 목록도 함께 갱신해야 한다 by Claude */
 export const OPEN_SOURCE_ITEMS = [
-  { id: "1", title: "@amplitude/analytics-react-native", value: "1.5.36" },
+  { id: "1", title: "@react-native-firebase/analytics", value: "26.4.2" },
+  { id: "firebase-app", title: "@react-native-firebase/app", value: "26.4.2" },
   { id: "2", title: "@expo/vector-icons", value: "15.0.3" },
   { id: "3", title: "@react-native-async-storage/async-storage", value: "2.2.0" },
   { id: "5", title: "@react-navigation/bottom-tabs", value: "7.10.1" },

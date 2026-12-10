@@ -54,8 +54,7 @@ import { TranslationKey } from "@/constants/Translations";
 
 import IconPlay from "@/assets/icons/ic_play.svg"; //2026.03.18 Change button UI by June
 
-import { AMPLITUDE_API_KEY } from "@/constants/env";
-import * as amplitude from "@amplitude/analytics-react-native";
+import { recordAnalyticsEvent } from "@/lib/analytics";
 /* 2026.04.15 SQLite 메타데이터 DB/동기화 모듈을 홈 화면 로딩 파이프라인에 연결하기 위해 import 추가 by June */
 import {
   countPhotoMetadataByDateTime,
@@ -560,14 +559,13 @@ export default function HomeScreen() {
     [thumbnailBlockingUris],
   );
 
-  // ----- amplitude tracking helpers -----
+  // ----- analytics event helpers -----
   const home_view_start_ms_ref = useRef<number>(Date.now());
 
   // swipe threshold tracking (viewer)
   const swipe_count_ref = useRef(0);
   const swipe_threshold_fired_ref = useRef(false);
   const SWIPE_THRESHOLD = 10;
-  let app_launched_tracked = false;
 
   // 날짜,시간 필터링 관련 ===> 컴포넌트로 분리하기!!
   /* 2026.04.15 날짜 경계 함수 참조를 안정화해 DB 조회 콜백 의존성 재생성을 방지하기 위해 useCallback으로 변경 by June */
@@ -1583,7 +1581,7 @@ export default function HomeScreen() {
       setSlideshowPhotoUris([]);
 
       if (options?.trackClose) {
-        amplitude.track("slideshow_closed", {
+        void recordAnalyticsEvent("slideshow_closed", {
           screen_name: "home",
           end_index: viewerIndexRef.current ?? 0,
         });
@@ -1657,28 +1655,9 @@ export default function HomeScreen() {
 
 
   useEffect(() => {
-    if (!AMPLITUDE_API_KEY) {
-      console.warn("amplitude_api_key_missing");
-      return;
-    }
-
-    // init은 보통 1회만 하는 게 정석이지만,
-    // 동일 API key로 중복 init이 문제되면 아래도 guard 걸면 됨.
-    amplitude.init(AMPLITUDE_API_KEY);
-
-    if (!app_launched_tracked) {
-      app_launched_tracked = true;
-      amplitude.track("app_launched", {
-        platform: Platform.OS,
-        env: __DEV__ ? "dev" : "prod",
-      });
-    }
-  }, []);
-
-  useEffect(() => {
     home_view_start_ms_ref.current = Date.now();
 
-    amplitude.track("screen_home_viewed", {
+    void recordAnalyticsEvent("screen_home_viewed", {
       screen_name: "home",
     });
   }, []);
@@ -1702,7 +1681,7 @@ export default function HomeScreen() {
     return () => {
       // 앱 체류시간 측정
       const dwell_ms = Date.now() - home_view_start_ms_ref.current;
-      amplitude.track("screen_home_exited", {
+      void recordAnalyticsEvent("screen_home_exited", {
         screen_name: "home",
         dwell_ms,
       });
@@ -1737,9 +1716,9 @@ export default function HomeScreen() {
     });
     console.log("Slideshow start");
 
-    amplitude.track("tap_slw_button", {
+    void recordAnalyticsEvent("tap_slw_button", {
       screen_name: "home",
-      slideshow_on: slideshowOn,
+      slideshow_on: slideshowOn ? 1 : 0,
       photo_count: photosRef.current.length,
     });
   };
@@ -1751,7 +1730,7 @@ export default function HomeScreen() {
       sourceUris: viewerPhotoUris,
     });
 
-    amplitude.track("tap_slideshow_button_from_viewer", {
+    void recordAnalyticsEvent("tap_slideshow_button_from_viewer", {
       screen_name: "home",
       start_index: startIndex,
       photo_count: photosRef.current.length,
@@ -5273,7 +5252,7 @@ export default function HomeScreen() {
      상태 변화 시 보이는 셀 전체가 재렌더되지 않도록 변경 by Claude */
   const handlePhotoCellPress = useCallback(
     (item: Photo, index: number) => {
-      amplitude.track("tap_photo_thumbnail", {
+      void recordAnalyticsEvent("tap_photo_thumbnail", {
         screen_name: "home",
         photo_index: index,
         photo_count: photosRef.current.length,
@@ -6825,7 +6804,7 @@ export default function HomeScreen() {
             ) {
               swipe_threshold_fired_ref.current = true;
               const dwell_ms = Date.now() - home_view_start_ms_ref.current;
-              amplitude.track("photo_swipe_threshold_reached", {
+              void recordAnalyticsEvent("photo_swipe_threshold_reached", {
                 screen_name: "home",
                 threshold: SWIPE_THRESHOLD,
                 swipe_count: swipe_count_ref.current,

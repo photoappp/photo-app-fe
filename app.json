@@ -16,6 +16,30 @@
       "expo-dev-client",
       "./plugins/withAndroidNavigationBar.cjs",
       [
+        "@react-native-firebase/app",
+        {
+          "ios": {
+            "disableSPM": true
+          }
+        }
+      ],
+      [
+        "@react-native-firebase/analytics",
+        {
+          "ios": {
+            "withoutAdIdSupport": true
+          }
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "useFrameworks": "static"
+          }
+        }
+      ],
+      [
         "react-native-google-mobile-ads",
         {
           "androidAppId": "ca-app-pub-3940256099942544~3347511713",
@@ -49,6 +73,7 @@
     ],
     "ios": {
       "supportsTablet": true,
+      "googleServicesFile": "./ios/PicQly/GoogleService-Info.plist",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Allow photo-app-fe to access your photos.",
         "NSPhotoLibraryAddUsageDescription": "Allow photo-app-fe to save photos to your device.",
@@ -58,6 +83,7 @@
       "icon": "./assets/images/ios-icon.png"
     },
     "android": {
+      "googleServicesFile": "./firebase/google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/android-foreground.png",
         "backgroundImage": "./assets/images/android-background.png"
