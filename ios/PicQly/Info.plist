@@ -18,8 +18,9 @@
     <string>$(PRODUCT_NAME)</string>
     <key>CFBundlePackageType</key>
     <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+    <!-- 2026.12.10 iOS 앱 버전 1.0.0 → 1.0.3 (Android 1.0.3과 맞춤, EAS는 ios 폴더가 있어 이 값을 사용) by yen -->
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.0.3</string>
     <key>CFBundleSignature</key>
     <string>????</string>
     <key>CFBundleURLTypes</key>
