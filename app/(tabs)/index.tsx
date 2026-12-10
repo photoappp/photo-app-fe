@@ -3912,9 +3912,9 @@ export default function HomeScreen() {
   /** 사진 접근 권한 처리 */
   const ensurePhotoPermission = useCallback(async (requestOnFirstUse = false) => {
     try {
-      let permission = await MediaLibrary.getPermissionsAsync();
+      let permission = await MediaLibrary.getPermissionsAsync(false, ['photo']);
       if (requestOnFirstUse && permission.status === "undetermined" && permission.canAskAgain) {
-        permission = await MediaLibrary.requestPermissionsAsync(false);
+        permission = await MediaLibrary.requestPermissionsAsync(false, ['photo']);
       }
       setHasPhotoAccess(permission.granted);
       if (!permission.granted) return false;
@@ -4662,7 +4662,7 @@ export default function HomeScreen() {
     const work = (async () => {
       try {
         /* 2026.06.03 All Dates는 DB 캐시가 아니라 실제 네이티브 갤러리 기준 최저 날짜를 우선 반영하기 위해 creationTime ASC 1건 조회를 1순위로 추가 by June */
-        const permission = await MediaLibrary.getPermissionsAsync();
+        const permission = await MediaLibrary.getPermissionsAsync(false, ['photo']);
         if (permission.status === "granted") {
           const result = await MediaLibrary.getAssetsAsync({
             first: 1,
@@ -4743,7 +4743,7 @@ export default function HomeScreen() {
     let active = true;
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
-      void MediaLibrary.getPermissionsAsync()
+      void MediaLibrary.getPermissionsAsync(false, ['photo'])
         .then(({ granted }) => {
           if (!active || granted === hasPhotoAccess) return;
           setHasPhotoAccess(granted);

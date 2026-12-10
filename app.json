@@ -91,14 +91,13 @@
       },
       "edgeToEdgeEnabled": true,
       "package": "com.photoapp.fe",
-      "version": "1.0.2",
-      "versionCode": 37,
+      "version": "1.0.3",
+      "versionCode": 38,
+      "blockedPermissions": ["android.permission.READ_MEDIA_VIDEO"],
       "permissions": [
         "READ_MEDIA_IMAGES",
-        "READ_MEDIA_VIDEO",
         "READ_EXTERNAL_STORAGE",
-        "ACCESS_MEDIA_LOCATION",
-        "ACCESS_FINE_LOCATION"
+        "ACCESS_MEDIA_LOCATION"
       ]
     },
     "web": {
