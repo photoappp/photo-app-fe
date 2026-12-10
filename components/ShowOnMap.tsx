@@ -5,7 +5,7 @@ import { CARTO_API_KEY } from "@/constants/env";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
 /* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩 by yen */
 import { useSlideshowWarmup, WARMUP_WAIT_UNTIL_READY_MS } from "@/components/SlideshowWarmup";
-import * as amplitude from "@amplitude/analytics-react-native";
+import { recordAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import IconMapPin from "@/assets/icons/ic_map_pin.svg";
 import {
@@ -1057,7 +1057,7 @@ export default function MapView({
       </html>
     `;
 
-  // 웹뷰에서 메시지 받기, Amplitude 이벤트
+  // 웹뷰에서 메시지 받기
   const handleMessage = (event: WebViewMessageEvent) => {
     try {
       const data = JSON.parse(event.nativeEvent.data);
@@ -1098,11 +1098,7 @@ export default function MapView({
         return;
       }
       if (data.type === "marker_click") {
-        amplitude.track("Location_Clicked", {
-          uri: data.sourceUri,
-          city: data.city,
-          country: data.country,
-        });
+        void recordAnalyticsEvent("Location_Clicked");
         const sourcePhotos = Array.isArray(data.sourcePhotos)
           ? data.sourcePhotos
           : [{

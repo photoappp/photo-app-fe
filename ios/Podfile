@@ -20,6 +20,10 @@ platform :ios, podfile_properties['ios.deploymentTarget'] || '15.1'
 
 prepare_react_native_project!
 
+$RNFirebaseAsStaticFramework = true
+$RNFirebaseDisableSPM = true
+$RNFirebaseAnalyticsWithoutAdIdSupport = true
+
 target 'PicQly' do
   use_expo_modules!
 

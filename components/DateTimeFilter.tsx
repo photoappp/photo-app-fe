@@ -36,7 +36,7 @@ import ICON_TIME from "@/assets/icons/ic_time.svg";
 import { clampToToday, shiftMonthsClamped } from "@/components/dateUtil";
 import { filterPresetColors } from "@/constants/Colors";
 import { shiftLocalDay } from "@/lib/photoDateTime";
-import * as amplitude from "@amplitude/analytics-react-native";
+import { recordAnalyticsEvent } from "@/lib/analytics";
 
 const pad = (n: number) => `${n}`.padStart(2, "0");
 const fmtDate = (d: Date) =>
@@ -543,7 +543,7 @@ export default function DateTimeFilter({
     if (isSheetTransitionLocked("date", "open")) return;
     lockSheetTransition();
     console.log("[FilterSheet] open", { type: "date" });
-    amplitude.track("tap_date_filter", { screen_name: "home" });
+    void recordAnalyticsEvent("tap_date_filter", { screen_name: "home" });
     /* 2026.10.19 되돌리기용 스냅샷 — 닫기로 빠져나가면 이 값으로 복원 by Claude */
     dateDraftSnapshotRef.current = { dateStart, dateEnd, presetKey: chosenDatePresetRef.current };
     setDateModalVisible(true);
@@ -567,7 +567,7 @@ export default function DateTimeFilter({
     if (isSheetTransitionLocked("time", "open")) return;
     lockSheetTransition();
     console.log("[FilterSheet] open", { type: "time" });
-    amplitude.track("tap_time_filter", { screen_name: "home" });
+    void recordAnalyticsEvent("tap_time_filter", { screen_name: "home" });
     /* 2026.10.19 되돌리기용 스냅샷 — 닫기로 빠져나가면 이 값으로 복원 by Claude */
     timeDraftSnapshotRef.current = { timeStart, timeEnd };
     setTimeModalVisible(true);
@@ -578,7 +578,7 @@ export default function DateTimeFilter({
     if (isSheetTransitionLocked("location", "open")) return;
     lockSheetTransition();
     console.log("[FilterSheet] open", { type: "location" });
-    amplitude.track("tap_location_filter", { screen_name: "home" });
+    void recordAnalyticsEvent("tap_location_filter", { screen_name: "home" });
     locationSheetOpenRef.current = true;
     setLocationModalVisible(true);
   };
@@ -719,7 +719,7 @@ export default function DateTimeFilter({
 
     if (revision !== datePresetRevisionRef.current) return;
     setDatePresetPending(false);
-    amplitude.track("tap_date_preset", {
+    void recordAnalyticsEvent("tap_date_preset", {
       screen_name: "home",
       preset_key: key,
       start_ms: start.getTime(),
@@ -981,7 +981,7 @@ export default function DateTimeFilter({
                 label={preset.label}
                 selected={selectedTimePreset === preset}
                 onPress={() => {
-                  amplitude.track("tap_time_favorite", {
+                  void recordAnalyticsEvent("tap_time_favorite", {
                     screen_name: "home",
                     preset_label: preset.label,
                     time_start_min: preset.s,
@@ -998,7 +998,7 @@ export default function DateTimeFilter({
           /* 2026.11.30 기본 시간(00:00–23:59)이 '전체 시간'과 같아 항상 파란 선택 배경으로 보였음 — 다른 버튼과 같은 모양으로 표시 by yen */
           selected={false}
           onPress={() => {
-            amplitude.track("tap_time_favorite", {
+            void recordAnalyticsEvent("tap_time_favorite", {
               screen_name: "home",
               preset_label: "all_day",
               time_start_min: ALL_TIME_PRESET.s,
