@@ -53,6 +53,9 @@ try {
         $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         [Environment]::SetEnvironmentVariable($name, $environment[$name], 'Process')
     }
+    # Resolve .env files with Expo's production precedence, as Metro does.
+    & node -e 'const {get} = require("@expo/env"); const value = process.env.EXPO_PUBLIC_CARTO_API_KEY ?? get(process.cwd(), {silent:true}).env.EXPO_PUBLIC_CARTO_API_KEY; const sample = require("node:fs").readFileSync(".env.example", "utf8").match(/^EXPO_PUBLIC_CARTO_API_KEY=(.*)$/m)?.[1].trim(); if (!value?.trim() || value.trim() === sample || process.env.EXPO_NO_CLIENT_ENV_VARS) process.exit(1);'
+    if ($LASTEXITCODE -ne 0) { throw 'Map configuration check failed. Set the PicQly client CARTO key in EXPO_PUBLIC_CARTO_API_KEY and enable Expo public environment variables before building.' }
     $head = git rev-parse HEAD
     $branch = git branch --show-current
     $status = @(git status --porcelain=v1 --untracked-files=all)

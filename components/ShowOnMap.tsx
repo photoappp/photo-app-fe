@@ -446,10 +446,7 @@ export default function MapView({
         Number(marker.longitude),
         effectiveBounds,
       );
-      const lngBase =
-        effectiveBounds.west <= effectiveBounds.east
-          ? effectiveBounds.west
-          : effectiveBounds.west;
+      const lngBase = effectiveBounds.west;
       const lngNorm = Math.min(
         1,
         Math.max(0, (lngAdjusted - lngBase) / lngSpan),
