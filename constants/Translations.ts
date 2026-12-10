@@ -144,7 +144,7 @@ export const TRANSLATIONS = {
 		locationSearchRemainingTimeShort: "Estimated remaining time: {seconds} sec",
 		locationSearchRemainingTimeLong: "Estimated remaining time: {minutes} min {seconds} sec",
 		locationListFilling: "Organizing location info…",
-		othersNoLocation: "Others (no location)",
+		othersNoLocation: "Others (No Location)",
 		locationSearchEstimatedTimeShort: "{seconds} sec",
 		locationSearchEstimatedTimeLong: "{minutes} min {seconds} sec",
 		locationSearchSearchPromptTitle:

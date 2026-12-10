@@ -115,6 +115,8 @@ try {
     $recordPath = Join-Path $run 'build-verification.json'
     $record | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $recordPath
 
+    Invoke-Logged 'npm.cmd' @('run', 'postinstall') (Join-Path $run 'dependency-patches.log')
+
     $timer = [Diagnostics.Stopwatch]::StartNew()
     Invoke-Logged "$root/node_modules/.bin/expo.cmd" @('prebuild', '--platform', 'android', '--no-install') (Join-Path $run prebuild.log)
     $record.nativeGenerationSeconds = [math]::Round($timer.Elapsed.TotalSeconds, 2)

@@ -84,6 +84,12 @@ export default function LocationSelector(props: Props) {
     const hasCommittedSelectionRef = useRef(false);
     /* 2026.04.22 TRANSLATIONS 직접 접근을 제거하고 공용 i18n 훅을 사용해 번역 처리 방식을 통일하기 위해 변경 by June */
     const { language, t } = useI18n();
+    const noLocationLabel = t("othersNoLocation");
+    const countryRows = useMemo(() => {
+      const rows = ["All", ...allCountries.filter(country => country !== noLocationLabel)];
+      if (allCountries.includes(noLocationLabel)) rows.push(noLocationLabel);
+      return rows;
+    }, [allCountries, noLocationLabel]);
     /* 2026.10.19 국가/도시 목록이 길어지면 시트 높이를 넘겨 하단 버튼(All Locations·Search)이
        화면 밖으로 밀려 보이지 않았다. 목록 높이에 상한을 두어 목록만 스크롤되게 하고
        버튼은 항상 보이도록 한다 by Claude */
@@ -514,7 +520,7 @@ export default function LocationSelector(props: Props) {
                   {t("country")}
                 </Text>
                 <FlatList
-                  data={["All", ...allCountries]}
+                  data={countryRows}
                   renderItem={({ item }) => {
                     const isSelected =
                       item === "All"

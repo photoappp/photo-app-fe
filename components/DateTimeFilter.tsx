@@ -995,8 +995,7 @@ export default function DateTimeFilter({
         ))}
         <FilterButton
           label={t("all_day")}
-          /* 2026.11.30 기본 시간(00:00–23:59)이 '전체 시간'과 같아 항상 파란 선택 배경으로 보였음 — 다른 버튼과 같은 모양으로 표시 by yen */
-          selected={false}
+          selected={selectedTimePreset === ALL_TIME_PRESET}
           onPress={() => {
             void recordAnalyticsEvent("tap_time_favorite", {
               screen_name: "home",

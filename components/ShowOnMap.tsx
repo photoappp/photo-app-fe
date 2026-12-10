@@ -291,21 +291,22 @@ export default function MapView({
 
     const clusters = new Map<
       string,
-      { items: any[]; latest: any | null }
+      { items: any[]; latest: any | null; representativeInView: boolean }
     >();
     coordinates.forEach((coord) => {
+      const latitude = Number(coord.latitude);
       const latNorm = Math.min(
         0.999999,
-        Math.max(0, (Number(coord.latitude) - effectiveBounds.south) / latSpan),
+        Math.max(0, (latitude - effectiveBounds.south) / latSpan),
       );
       const lngAdjusted = normalizeLongitudeForBounds(
         Number(coord.longitude),
         effectiveBounds,
       );
-      const lngBase =
-        effectiveBounds.west <= effectiveBounds.east
-          ? effectiveBounds.west
-          : effectiveBounds.west;
+      const lngBase = effectiveBounds.west;
+      const east = effectiveBounds.east < lngBase ? effectiveBounds.east + 360 : effectiveBounds.east;
+      const inView = latitude >= effectiveBounds.south && latitude <= effectiveBounds.north &&
+        lngAdjusted >= lngBase && lngAdjusted <= east;
       const lngNorm = Math.min(
         0.999999,
         Math.max(0, (lngAdjusted - lngBase) / lngSpan),
@@ -313,10 +314,12 @@ export default function MapView({
       const row = Math.min(rows - 1, Math.floor(latNorm * rows));
       const col = Math.min(cols - 1, Math.floor(lngNorm * cols));
       const key = `${row}:${col}`;
-      const bucket = clusters.get(key) ?? { items: [], latest: null };
+      const bucket = clusters.get(key) ?? { items: [], latest: null, representativeInView: false };
       bucket.items.push(coord);
-      if (isBetterRepresentative(coord, bucket.latest)) {
+      // An off-screen photo can share an edge cell with a visible photo.
+      if (inView !== bucket.representativeInView ? inView : isBetterRepresentative(coord, bucket.latest)) {
         bucket.latest = coord;
+        bucket.representativeInView = inView;
       }
       clusters.set(key, bucket);
     });
@@ -914,7 +917,6 @@ export default function MapView({
           // Initialize map centered at first photo or world
           const map = L.map('map').setView([0,0], 2);
           let markerLayer = L.layerGroup().addTo(map);
-          let hasInitialFit = false;
           const countryPane = map.createPane('photoCountries');
           countryPane.style.zIndex = 350;
           countryPane.style.pointerEvents = 'none';
@@ -1041,7 +1043,6 @@ export default function MapView({
               map.fitBounds(group.getBounds().pad(0.2), {
                 maxZoom: 12.4,
               });
-              hasInitialFit = true;
             }
 
             postViewportBounds();
