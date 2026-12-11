@@ -4,15 +4,20 @@ import { Pressable, StyleSheet } from "react-native";
 
 const normalColors = ["#064AD9", "#713CDD"] as const;
 const pressedColors = ["#0439A8", "#5729B5"] as const;
+const lightColors = ["#205DDD", "#804FE0"] as const;
+const lightPressedColors = ["#1D4DB1", "#683EBC"] as const;
 const disabledColors = ["#E7ECF5", "#E7ECF5"] as const;
 
-export function FilterActionButton({ label, onPress, selected, disabled = false, temporarilyBlocked = false }: {
+export function FilterActionButton({ label, onPress, selected, lighter = false, disabled = false, temporarilyBlocked = false }: {
   label: string;
   onPress: () => void;
   selected?: boolean;
+  lighter?: boolean;
   disabled?: boolean;
   temporarilyBlocked?: boolean;
 }) {
+  const idleGradient = lighter ? lightColors : normalColors;
+  const pressedGradient = lighter ? lightPressedColors : pressedColors;
   return (
     <Pressable
       accessibilityRole="button"
@@ -24,7 +29,7 @@ export function FilterActionButton({ label, onPress, selected, disabled = false,
         <LinearGradient
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
-          colors={disabled ? disabledColors : pressed ? pressedColors : normalColors}
+          colors={disabled ? disabledColors : pressed ? pressedGradient : idleGradient}
           style={styles.body}
         >
           <Text style={[

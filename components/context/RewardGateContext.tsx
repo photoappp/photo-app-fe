@@ -23,9 +23,8 @@ import {
 } from "@/lib/ads/rewardedAd";
 
 // The extended-date prompt may be requested while its date sheet is closing.
-const POPUP_OPEN_DELAY_MS = 350;
 
-type RewardFeatureKey = "map" | "olderPhotos" | "location";
+type RewardFeatureKey = "map" | "location";
 
 type PendingAccess = {
   feature: RewardFeatureKey;
@@ -37,8 +36,6 @@ type PendingAccess = {
 };
 
 interface RewardGateContextType {
-  isUnlocked: boolean;
-  unlockedUntil: number;
   locationUnlockedUntil: number;
   requestAccess: (feature: RewardFeatureKey, signal?: AbortSignal) => Promise<boolean>;
 }
@@ -75,7 +72,6 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   const pending = useRef<PendingAccess | null>(null);
   const waitingForCommit = useRef(false);
   const presentationInFlight = useRef(false);
-  const popupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const cancelAfterDismissal = useRef<(() => void) | undefined>(undefined);
 
   const restoreEarnedAccess = useCallback(() => {
@@ -92,8 +88,6 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const finishPending = useCallback((granted: boolean) => {
-    if (popupTimer.current !== undefined) clearTimeout(popupTimer.current);
-    popupTimer.current = undefined;
     const access = pending.current;
     pending.current = null;
     setPopupVisible(false);
@@ -158,8 +152,6 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       stopRewarded();
-      if (popupTimer.current !== undefined) clearTimeout(popupTimer.current);
-      popupTimer.current = undefined;
       cancelAfterDismissal.current?.();
       cancelAfterDismissal.current = undefined;
       waitingForCommit.current = false;
@@ -186,8 +178,6 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
         pending.current?.feature === "location") return false;
     if (earnedUntil.current > Date.now()) return true;
     pending.current?.resolve(false);
-    if (popupTimer.current !== undefined) clearTimeout(popupTimer.current);
-    popupTimer.current = undefined;
     setFeature(requestedFeature);
     setOpenTimedOut(false);
 
@@ -209,14 +199,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
       };
       pending.current = access;
       signal?.addEventListener("abort", abort);
-      if (requestedFeature === "olderPhotos") {
-        popupTimer.current = setTimeout(() => {
-          popupTimer.current = undefined;
-          setPopupVisible(true);
-        }, POPUP_OPEN_DELAY_MS);
-      } else {
-        setPopupVisible(true);
-      }
+      setPopupVisible(true);
     });
   }, [finishPending, restoreEarnedAccess]);
 
@@ -274,8 +257,6 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   };
 
   const value = useMemo<RewardGateContextType>(() => ({
-    isUnlocked: unlockedUntil > Date.now(),
-    unlockedUntil,
     locationUnlockedUntil: unlockedUntil,
     requestAccess,
   }), [unlockedUntil, requestAccess]);

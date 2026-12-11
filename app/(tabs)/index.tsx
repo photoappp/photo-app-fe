@@ -5,7 +5,7 @@ import PhotoDetailViewer from "@/components/PhotoDetailViewer";
 /* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩 by yen */
 import { useSlideshowWarmup, WARMUP_WAIT_UNTIL_READY_MS } from "@/components/SlideshowWarmup";
 import ShowOnMap from "@/components/ShowOnMap";
-import { getOvernightDateBounds, shiftLocalDay } from "@/lib/photoDateTime";
+import { getOvernightDateBounds } from "@/lib/photoDateTime";
 import { Photo } from "@/types/Photo";
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
@@ -306,7 +306,6 @@ type PhotoLoadStartSource = "idle" | "medialibrary";
 type LocationSearchEntryPoint = "location-filter" | "map";
 type LocationSearchWorkflowStatus =
   | "idle"
-  | "ad-required"
   | "search-prompt"
   | "preparing"
   | "completed";
@@ -791,9 +790,7 @@ export default function HomeScreen() {
   const locationSearchResumeSignatureRef = useRef<string | null>(null);
   /* 2026.06.23 해금 상태를 공용 리워드 게이트로 통합 — 광고 시청 시 모든 기능이 2시간 해금되고 위치 검색 게이트도 같은 해금을 공유 by yen */
   const {
-    unlockedUntil: locationFeatureUnlockedUntil,
     locationUnlockedUntil: earnedLocationUnlockedUntil,
-    isUnlocked: isLocationFeatureUnlockActive,
     requestAccess: requestRewardAccess,
   } = useRewardGate();
   const rewardRoute = useRef<AbortController | null>(null);
@@ -872,11 +869,6 @@ export default function HomeScreen() {
   const currentDateRangeDayCount = useMemo(
     () => getDateRangeDayCountInclusive(filter),
     [filter, getDateRangeDayCountInclusive],
-  );
-  const shouldRequireExtendedLocationFeature = useCallback(
-    (currentFilter: FilterState) =>
-      getDateRangeDayCountInclusive(currentFilter) > DEFAULT_LOCATION_RANGE_DAYS,
-    [getDateRangeDayCountInclusive],
   );
   const buildBaseDateTimeFilter = useCallback(
     (currentFilter: FilterState): FilterState => ({
@@ -992,8 +984,6 @@ export default function HomeScreen() {
       mergeDateTimeCoverageEntries,
     ],
   );
-  const requiresExtendedLocationFeature =
-    currentDateRangeDayCount > DEFAULT_LOCATION_RANGE_DAYS;
 
   const currentSearchTargetCount = useMemo(() => {
     if (
@@ -1284,20 +1274,11 @@ export default function HomeScreen() {
       autoStartedSearchSignatureRef.current = null;
       setLocationSearchEntryPoint(null);
       setDeferredLocationFeatureOpen(null);
-      setLocationSearchWorkflowStatus(
-        shouldRequireExtendedLocationFeature(nextFilter) &&
-          !(locationFeatureUnlockedUntil > Date.now())
-          ? "ad-required"
-          : "search-prompt",
-      );
+      setLocationSearchWorkflowStatus("search-prompt");
       /* 상태가 같은 값으로 재설정돼도 자동 시작 effect가 반드시 한 번 더 돌게 한다 by Claude */
       setLocationSearchArmNonce((nonce) => nonce + 1);
     },
-    [
-      locationFeatureUnlockedUntil,
-      refreshSearchWorkEstimate,
-      shouldRequireExtendedLocationFeature,
-    ],
+    [refreshSearchWorkEstimate],
   );
 
   /* 2026.06.23 해금 상태 로드/만료 정리는 RewardGateProvider로 이동(통합) by yen */
@@ -1349,15 +1330,11 @@ export default function HomeScreen() {
       status: locationSearchWorkflowStatus,
       entryPoint: locationSearchEntryPoint,
       signature: currentDateTimeFilterSignature,
-      requiresExtendedLocationFeature,
-      isLocationFeatureUnlockActive,
     });
   }, [
     currentDateTimeFilterSignature,
-    isLocationFeatureUnlockActive,
     locationSearchEntryPoint,
     locationSearchWorkflowStatus,
-    requiresExtendedLocationFeature,
   ]);
 
   useEffect(() => {
@@ -1373,11 +1350,7 @@ export default function HomeScreen() {
       pendingLocationSearchPromptSignatureRef.current = null;
       setLocationSearchEntryPoint(null);
       setDeferredLocationFeatureOpen(null);
-      setLocationSearchWorkflowStatus(
-        requiresExtendedLocationFeature && !isLocationFeatureUnlockActive
-          ? "ad-required"
-          : "search-prompt",
-      );
+      setLocationSearchWorkflowStatus("search-prompt");
       return;
     }
     if (
@@ -1391,19 +1364,13 @@ export default function HomeScreen() {
 
     setLocationSearchEntryPoint(null);
     setDeferredLocationFeatureOpen(null);
-    setLocationSearchWorkflowStatus(
-      requiresExtendedLocationFeature && !isLocationFeatureUnlockActive
-        ? "ad-required"
-        : "search-prompt",
-    );
+    setLocationSearchWorkflowStatus("search-prompt");
   }, [
     currentDateTimeFilterSignature,
     didInitialLoad,
     filterLoading,
     initialLoading,
-    isLocationFeatureUnlockActive,
     locationSearchWorkflowStatus,
-    requiresExtendedLocationFeature,
   ]);
 
   useEffect(() => {
@@ -2293,8 +2260,6 @@ export default function HomeScreen() {
     reloadPhotosForFilterRef,
   ]);
 
-  /* 2026.10.11 search-prompt 진입 시 적응형 스킵 — 조용히 즉시 시작.
-     광고 게이트(ad-required)는 이 앞 단계에서 기존대로 처리되므로 영향 없음 by Claude */
   useEffect(() => {
     if (locationSearchWorkflowStatus !== "search-prompt") return;
     /* 2026.10.18 같은 필터에서는 자동 시작을 1회로 제한.
@@ -2396,44 +2361,6 @@ export default function HomeScreen() {
     setLocationSearchEntryPoint(null);
     resetLocationSearchProgress();
   }, [currentDateTimeFilterSignature, resetLocationSearchProgress]);
-
-  const handleExtendedFeatureDecline = useCallback(() => {
-    const currentFilter = filterRef.current;
-    const endDayOffset = currentFilter.timeStart > currentFilter.timeEnd ? 0 : 1;
-    const dateStart = shiftLocalDay(currentFilter.dateEnd, endDayOffset - DEFAULT_LOCATION_RANGE_DAYS);
-    const nextFilter = {
-      ...currentFilter,
-      dateStart,
-    };
-    setFilter((prev) => ({
-      ...prev,
-      dateStart,
-    }));
-    void prefetchLocationSearchTargetTotalCount(nextFilter);
-    armLocationSearchWorkflowForFilter(nextFilter);
-  }, [armLocationSearchWorkflowForFilter, prefetchLocationSearchTargetTotalCount]);
-
-  /* 2026.06.23 [포인트1] 한 달(31일) 초과 날짜를 설정해 ad-required 상태가 되면 공용 리워드 팝업을 띄움 by yen
-     - 광고 시청(해금) → 검색 진행(search-prompt)
-     - 팝업 닫음 → 31일로 줄여 게이트 해제(기존 거절 동작 유지) */
-  useEffect(() => {
-    if (locationSearchWorkflowStatus !== "ad-required") return;
-    const controller = new AbortController();
-    void (async () => {
-      const granted = await requestRewardAccess("olderPhotos", controller.signal);
-      if (controller.signal.aborted) return;
-      if (granted) {
-        setLocationSearchWorkflowStatus("search-prompt");
-      } else {
-        handleExtendedFeatureDecline();
-      }
-    })();
-    return () => controller.abort();
-  }, [
-    locationSearchWorkflowStatus,
-    requestRewardAccess,
-    handleExtendedFeatureDecline,
-  ]);
 
   /* 2026.11.11 PicQly-T처럼 위치 시트/지도는 탭하면 바로 연다 — 목록은 DB에서 바로 구성되고
      좌표/국가는 백그라운드 보강이 채운다. 이전엔 준비 중(preparing)이면 탭을 버리고, 준비가 끝나도
@@ -6151,8 +6078,7 @@ export default function HomeScreen() {
       initialLoading ||
       requestInFlightRef.current ||
       /* search-prompt는 곧바로 preparing으로 넘어가는 일시 상태라 막지 않음(고착 시 먹통 방지) */
-      locationSearchWorkflowStatus === "preparing" ||
-      locationSearchWorkflowStatus === "ad-required"
+      locationSearchWorkflowStatus === "preparing"
     ) {
       pendingAutoAppendRef.current = true;
       return;
@@ -6185,8 +6111,7 @@ export default function HomeScreen() {
       appendLoading ||
       backgroundLoading ||
       initialLoading ||
-      locationSearchWorkflowStatus === "preparing" ||
-      locationSearchWorkflowStatus === "ad-required"
+      locationSearchWorkflowStatus === "preparing"
     ) {
       return;
     }
@@ -6239,7 +6164,6 @@ export default function HomeScreen() {
     isScanning ||
     visibleLocationPreparing;
   const locationPreparingMessage = t("preparingLocationList");
-  /* 2026.06.23 ad-required(한 달 초과 게이트)는 이제 공용 리워드 팝업이 처리하므로 위치 검색 모달에서는 제외 by yen */
   /* 2026.10.19 Start/Later 프롬프트는 렌더하지 않고, 지연 후의 진행 모달만 표시 by Claude */
   /* 2026.10.19 검색 관련 모달(예상 시간 프롬프트/진행 모달)을 모두 노출하지 않음.
      검색은 즉시 실행되고 결과가 스트리밍으로 채워지므로 그리드 자체가 피드백 역할을 한다 by Claude */
@@ -6349,8 +6273,6 @@ export default function HomeScreen() {
     console.log("[OverlayDebug][2] location-workflow", {
       status: locationSearchWorkflowStatus,
       entryPoint: locationSearchEntryPoint,
-      requiresExtendedLocationFeature,
-      isLocationFeatureUnlockActive,
       currentDateTimeFilterSignature,
       pendingPrompt:
         pendingLocationSearchPromptSignatureRef.current ===
@@ -6364,10 +6286,8 @@ export default function HomeScreen() {
     });
   }, [
     currentDateTimeFilterSignature,
-    isLocationFeatureUnlockActive,
     locationSearchEntryPoint,
     locationSearchWorkflowStatus,
-    requiresExtendedLocationFeature,
     shouldShowLocationSearchModal,
   ]);
 

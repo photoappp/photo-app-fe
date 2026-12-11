@@ -91,7 +91,6 @@ export const TRANSLATIONS = {
 		locationRewardUnavailable: "The ad is unavailable right now. Please try again later.",
 		rewardAdRetry: "Try again",
 		adPrivacyChoices: "Ad privacy choices",
-		rewardFeatureOlderPhotos: 'Search older photos',
 		rewardFeatureViewOnMap: 'View photos on map',
 		rewardFeaturePlaceSearch: 'Unlimited place search',
 		one_year_ago: '1 Year Ago',
@@ -130,11 +129,6 @@ export const TRANSLATIONS = {
 		locationSearchEnrich: "Processing photo information...",
 		locationSearchThumbnail: "Preparing thumbnails...",
 		locationSearchApply: "Applying the results...",
-		locationSearchExtendedFeatureTitle:
-			"Over 31 days? You can still use location search and map features.",
-		locationSearchExtendedFeatureBody:
-			"Watch an ad to unlock all features for 2 hours.",
-		locationSearchReduceTo31Days: "Reduce to 31 days",
 		locationSearchStart: "Start",
 		locationSearchLater: "Later",
 		locationSearchCancel: "Cancel",
@@ -281,7 +275,6 @@ export const TRANSLATIONS = {
 		rewardAdPreparingLabel: "광고 준비 중…",
 		rewardAdLoadFailed: "광고를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.",
 		locationRewardUnavailable: "현재 광고를 이용할 수 없어요. 잠시 후 다시 시도해 주세요.",
-		rewardFeatureOlderPhotos: '오래된 사진 검색',
 		rewardFeatureViewOnMap: '지도에서 사진 보기',
 		rewardFeaturePlaceSearch: '장소 검색 무제한',
 		one_year_ago: '1년 전',
@@ -302,11 +295,6 @@ export const TRANSLATIONS = {
 		locationSearchEnrich: "사진 정보를 정리하는 중입니다.",
 		locationSearchThumbnail: "썸네일을 준비하는 중입니다.",
 		locationSearchApply: "정리 결과를 반영하는 중입니다.",
-		locationSearchExtendedFeatureTitle:
-			"31일 초과 기간에서도 장소 검색과 지도 기능을 사용할 수 있습니다",
-		locationSearchExtendedFeatureBody:
-			"광고를 시청하면 2시간 동안 모든 기능을 사용할 수 있습니다.",
-		locationSearchReduceTo31Days: "31일로 줄이기",
 		locationSearchStart: "시작",
 		locationSearchLater: "나중에",
 		locationSearchCancel: "선택취소",
@@ -443,7 +431,6 @@ export const TRANSLATIONS = {
 		locationRewardUnavailable: "現在、広告をご利用いただけません。しばらくしてからお試しください。",
 		rewardAdRetry: "再試行",
 		adPrivacyChoices: "広告のプライバシー設定",
-		rewardFeatureOlderPhotos: '古い写真を検索',
 		rewardFeatureViewOnMap: '地図で写真を見る',
 		rewardFeaturePlaceSearch: '場所検索が無制限',
 		one_year_ago: '1年前',
@@ -464,11 +451,6 @@ export const TRANSLATIONS = {
 		locationSearchEnrich: "写真情報を整理しています...",
 		locationSearchThumbnail: "サムネイルを準備しています...",
 		locationSearchApply: "整理結果を反映しています...",
-		locationSearchExtendedFeatureTitle:
-			"31日を超えても、場所検索と地図機能を使用できます。",
-		locationSearchExtendedFeatureBody:
-			"広告を視聴すると、2時間すべての機能を使用できます。",
-		locationSearchReduceTo31Days: "31日に縮小する",
 		locationSearchStart: "開始",
 		locationSearchLater: "後で",
 		locationSearchCancel: "選択をキャンセル",
@@ -603,7 +585,6 @@ export const TRANSLATIONS = {
 		locationRewardUnavailable: "目前無法播放廣告，請稍後再試。",
 		rewardAdRetry: "再試一次",
 		adPrivacyChoices: "廣告隱私設定",
-		rewardFeatureOlderPhotos: '搜尋更早的照片',
 		rewardFeatureViewOnMap: '在地圖上查看照片',
 		rewardFeaturePlaceSearch: '無限制地點搜尋',
 		one_year_ago: '1年前',
@@ -624,11 +605,6 @@ export const TRANSLATIONS = {
 		locationSearchEnrich: "正在整理照片資訊...",
 		locationSearchThumbnail: "正在準備縮圖...",
 		locationSearchApply: "正在套用整理結果...",
-		locationSearchExtendedFeatureTitle:
-			"超過31天也可以使用地點搜尋和地圖功能。",
-		locationSearchExtendedFeatureBody:
-			"觀看廣告後，即可在2小時內使用所有功能。",
-		locationSearchReduceTo31Days: "縮減為31天",
 		locationSearchStart: "開始",
 		locationSearchLater: "稍後",
 		locationSearchCancel: "取消選取",
@@ -763,7 +739,6 @@ export const TRANSLATIONS = {
 		locationRewardUnavailable: "目前无法播放广告，请稍后再试。",
 		rewardAdRetry: "重试",
 		adPrivacyChoices: "广告隐私设置",
-		rewardFeatureOlderPhotos: '搜索更早的照片',
 		rewardFeatureViewOnMap: '在地图上查看照片',
 		rewardFeaturePlaceSearch: '无限制地点搜索',
 		one_year_ago: '1年前',
@@ -784,11 +759,6 @@ export const TRANSLATIONS = {
 		locationSearchEnrich: "正在整理照片信息...",
 		locationSearchThumbnail: "正在准备缩略图...",
 		locationSearchApply: "正在应用整理结果...",
-		locationSearchExtendedFeatureTitle:
-			"超过31天也可以使用地点搜索和地图功能。",
-		locationSearchExtendedFeatureBody:
-			"观看广告后，即可在2小时内使用所有功能。",
-		locationSearchReduceTo31Days: "缩减为31天",
 		locationSearchStart: "开始",
 		locationSearchLater: "稍后",
 		locationSearchCancel: "取消选择",
@@ -922,7 +892,6 @@ export const TRANSLATIONS = {
 		locationRewardUnavailable: "La publicité est indisponible pour le moment. Réessayez plus tard.",
 		rewardAdRetry: "Réessayer",
 		adPrivacyChoices: "Options de confidentialité des annonces",
-		rewardFeatureOlderPhotos: 'Rechercher d\'anciennes photos',
 		rewardFeatureViewOnMap: 'Voir les photos sur la carte',
 		rewardFeaturePlaceSearch: 'Recherche de lieux illimitée',
 		watchAd: 'Voir la pub',
@@ -944,11 +913,6 @@ export const TRANSLATIONS = {
 		locationSearchEnrich: "Traitement des informations des photos...",
 		locationSearchThumbnail: "Préparation des miniatures...",
 		locationSearchApply: "Application des résultats...",
-		locationSearchExtendedFeatureTitle:
-			"Au-delà de 31 jours, vous pouvez toujours utiliser la recherche de lieu et la carte.",
-		locationSearchExtendedFeatureBody:
-			"Regardez une publicité pour utiliser toutes les fonctionnalités pendant 2 heures.",
-		locationSearchReduceTo31Days: "Réduire à 31 jours",
 		locationSearchStart: "Démarrer",
 		locationSearchLater: "Plus tard",
 		locationSearchCancel: "Annuler la sélection",
@@ -1083,7 +1047,6 @@ export const TRANSLATIONS = {
 		locationRewardUnavailable: "El anuncio no está disponible ahora. Vuelve a intentarlo más tarde.",
 		rewardAdRetry: "Volver a intentar",
 		adPrivacyChoices: "Opciones de privacidad de anuncios",
-		rewardFeatureOlderPhotos: 'Buscar fotos antiguas',
 		rewardFeatureViewOnMap: 'Ver fotos en el mapa',
 		rewardFeaturePlaceSearch: 'Búsqueda de lugares ilimitada',
 		one_year_ago: 'Hace 1 año',
@@ -1104,11 +1067,6 @@ export const TRANSLATIONS = {
 		locationSearchEnrich: "Procesando la información de las fotos...",
 		locationSearchThumbnail: "Preparando miniaturas...",
 		locationSearchApply: "Aplicando los resultados...",
-		locationSearchExtendedFeatureTitle:
-			"Si superas los 31 días, aún puedes usar la búsqueda por ubicación y el mapa.",
-		locationSearchExtendedFeatureBody:
-			"Mira un anuncio para usar todas las funciones durante 2 horas.",
-		locationSearchReduceTo31Days: "Reducir a 31 días",
 		locationSearchStart: "Inicio",
 		locationSearchLater: "Más tarde",
 		locationSearchCancel: "Cancelar selección",

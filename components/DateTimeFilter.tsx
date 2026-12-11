@@ -874,6 +874,7 @@ export default function DateTimeFilter({
             <FilterActionButton
               label={t("all_times")}
               selected={selectedDatePreset === "all_times"}
+              lighter
               onPress={() => void applyDatePreset("all_times")}
             />
             <FilterActionButton
