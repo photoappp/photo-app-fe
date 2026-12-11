@@ -272,7 +272,7 @@ const mediaKindsKey = (kinds: readonly MediaKind[]) =>
     ? "all"
     : ALL_MEDIA_KINDS.filter((kind) => kinds.includes(kind)).join("+");
 /* 2026.11.04 현재 세그먼트 썸네일이 먼저 그려지도록 다른 세그먼트 미리 읽기는 잠시 뒤에 시작 by yen */
-const MEDIA_KIND_PREFETCH_DELAY_MS = 800;
+const PHOTO_GRID_IDLE_DELAY_MS = 800;
 /* 2026.11.08 인덱싱 중 Photos/Screenshots가 비어 있을 때 DB를 다시 확인하는 간격 by yen */
 const MEDIA_KIND_INDEX_POLL_MS = 2000;
 
@@ -510,6 +510,10 @@ export default function HomeScreen() {
   const photoGridListRef = useRef<FlatList<Photo> | null>(null);
   const photoGridScrollOffsetRef = useRef(0);
   const lastPhotoGridScrollAtRef = useRef(0);
+  const recentlyScrolledPhotoGrid = useCallback(
+    () => Date.now() - lastPhotoGridScrollAtRef.current < PHOTO_GRID_IDLE_DELAY_MS,
+    [],
+  );
   /* 2026.04.22 날짜/시간 DB 경로에서도 스크롤 append를 지원하기 위해 현재 DB 페이지네이션 오프셋/활성 상태를 ref로 관리하도록 추가 by June */
   const dbDateTimePagingRef = useRef<{
     enabled: boolean;
@@ -4711,8 +4715,7 @@ export default function HomeScreen() {
         let batchCount = 0;
         try {
           while (!backgroundMetadataSyncCancelledRef.current) {
-            /* 2026.11.11 썸네일 페인트(foregroundBusy) 대기 제거 — PicQly-T처럼 연속 처리, 사진 조회 중에만 잠깐 양보 by yen */
-            if (requestInFlightRef.current) {
+            if (requestInFlightRef.current || recentlyScrolledPhotoGrid()) {
               await sleep(COORD_BACKFILL_BUSY_RETRY_MS);
               continue;
             }
@@ -4851,7 +4854,7 @@ export default function HomeScreen() {
       })();
     },
     /* 2026.11.15 캐시 무효화 추가 by yen */
-    [invalidateMediaKindCache, refreshSearchWorkEstimate],
+    [invalidateMediaKindCache, recentlyScrolledPhotoGrid, refreshSearchWorkEstimate],
   );
 
   /* 2026.10.18 장소(국가코드/도시) 보강 루프 — 전부 로컬 연산(폴리곤 레이캐스트 + 도시 그리드 +
@@ -4870,8 +4873,7 @@ export default function HomeScreen() {
       let errorStreak = 0;
       try {
         while (!backgroundMetadataSyncCancelledRef.current) {
-          /* 2026.11.11 로컬 연산이므로 썸네일 페인트 대기 제거 — 사진 조회 중에만 양보 by yen */
-          if (requestInFlightRef.current) {
+          if (requestInFlightRef.current || recentlyScrolledPhotoGrid()) {
             await sleep(PLACE_BACKFILL_BUSY_RETRY_MS);
             continue;
           }
@@ -4922,7 +4924,7 @@ export default function HomeScreen() {
         if (!backgroundMetadataSyncCancelledRef.current) onDone();
       }
     })();
-  }, []);
+  }, [recentlyScrolledPhotoGrid]);
 
   /* 2026.09.02 첫 페인트 이후 사진 메타데이터 인덱스를 백그라운드에서 완성하는 폴라이트 드레인 루프.
      a42ee9a에서 제거된 상시 동기화의 스케줄링 재설계: 초기 로드 완료 후 시작, 사용자 요청 진행 중에는 양보,
@@ -4955,7 +4957,7 @@ export default function HomeScreen() {
         while (!backgroundMetadataSyncCancelledRef.current) {
           /* 2026.09.02 사용자 요청이 진행 중이면 동기화를 양보해 6월 장애(초기 로드 경합) 재발을 방지 by Claude */
           /* 2026.10.18 썸네일이 그려지는 중에도 양보 — 사진 API 경합으로 첫 화면이 밀리는 것을 방지 by Claude */
-          if (requestInFlightRef.current || foregroundBusyRef.current) {
+          if (requestInFlightRef.current || foregroundBusyRef.current || recentlyScrolledPhotoGrid()) {
             await sleep(BACKGROUND_SYNC_BUSY_RETRY_MS);
             continue;
           }
@@ -5019,6 +5021,7 @@ export default function HomeScreen() {
   }, [
     /* 2026.11.15 캐시 무효화 추가 by yen */
     invalidateMediaKindCache,
+    recentlyScrolledPhotoGrid,
     startCoordBackfill,
     startPlaceBackfill,
     followUpVisibleLocations,
@@ -5913,7 +5916,7 @@ export default function HomeScreen() {
       foregroundBusyRef.current ||
       coordBackfillRunningRef.current ||
       photoLoadRequestIdRef.current !== foregroundRequestId ||
-      Date.now() - lastPhotoGridScrollAtRef.current < MEDIA_KIND_PREFETCH_DELAY_MS ||
+      recentlyScrolledPhotoGrid() ||
       mediaKindCacheSignature(filterRef.current) !== signature;
 
     const timer = setTimeout(() => {
@@ -5966,7 +5969,7 @@ export default function HomeScreen() {
           }
         }
       })();
-    }, MEDIA_KIND_PREFETCH_DELAY_MS);
+    }, PHOTO_GRID_IDLE_DELAY_MS);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -5981,6 +5984,7 @@ export default function HomeScreen() {
     getMediaKindCacheEntries,
     initialLoading,
     mediaKindCacheSignature,
+    recentlyScrolledPhotoGrid,
     refreshing,
     tryLoadPhotosFromDbForDateTime,
   ]));
