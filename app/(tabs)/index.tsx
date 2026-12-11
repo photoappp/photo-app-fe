@@ -937,10 +937,7 @@ export default function HomeScreen() {
           continue;
         }
 
-        merged.push({
-          ...entry,
-          photos: sortPhotosForDisplay(dedupePhotosByUri(entry.photos)),
-        });
+        merged.push({ ...entry });
       }
 
       return merged;
@@ -3582,7 +3579,8 @@ export default function HomeScreen() {
       currentFilter = withLocationIgnoredForScreenshots(currentFilter);
       const hasLocationFilter =
         currentFilter.countries.length > 0 || currentFilter.cities.length > 0;
-      if (!hasLocationFilter) {
+      // A nonempty DB slice is authoritative only after indexing finishes.
+      if (!hasLocationFilter && !(await getPhotoSyncState()).hasNextPage) {
         await showLocationSearchPhaseText(locationSearchPhaseLabels.db);
         const dbLoaded = await loadAllPhotosFromDbForDateTime(currentFilter);
         if (dbLoaded.isCacheHit) {
@@ -3737,13 +3735,18 @@ export default function HomeScreen() {
   const tryApplyIncrementalDateRangeReload = useCallback(
     async (currentFilter: FilterState) => {
       const previousBaseFilter = lastLoadedBaseFilterRef.current;
-      if (!previousBaseFilter) return false;
+      // A partial first page cannot stand in for the entire previous date range.
+      if (!previousBaseFilter || !lastLoadedBaseFullyLoadedRef.current) return false;
 
       const previousContainsCurrent =
         previousBaseFilter.dateStart <= currentFilter.dateStart &&
         previousBaseFilter.dateEnd >= currentFilter.dateEnd;
 
-      if (previousContainsCurrent && photosAllRef.current.length > 0) {
+      if (
+        previousContainsCurrent &&
+        isDateTimeCoverageTimeCompatible(previousBaseFilter, currentFilter) &&
+        photosAllRef.current.length > 0
+      ) {
         const nextBase = photosAllRef.current.filter((photo) => {
           const ts = photo.takenAt;
           if (typeof ts !== "number" || !Number.isFinite(ts)) return true;
@@ -3876,6 +3879,7 @@ export default function HomeScreen() {
       deriveVisiblePhotos,
       diffDaysDateOnly,
       hydratePersistedDisplayUriCache,
+      isDateTimeCoverageTimeCompatible,
       locationSearchPhaseLabels.apply,
       locationSearchPhaseLabels.target,
       locationSearchPhaseLabels.thumbnail,
@@ -4119,7 +4123,7 @@ export default function HomeScreen() {
       }
 
       initialHasNextPage = nextHasPage;
-      const initial = deriveVisiblePhotos(initialBase, initialFilterForLoad);
+      const initial = deriveVisiblePhotos(initialBase, initialFilterForLoad, true);
       console.log("[PhotoLoad] fetched", {
         requestId,
         source: initialLoadPath,
@@ -4331,7 +4335,7 @@ export default function HomeScreen() {
           enabled: true,
           after: dbResult.nextAfter,
         };
-        sorted = deriveVisiblePhotos(sortedBase, currentFilter);
+        sorted = deriveVisiblePhotos(sortedBase, currentFilter, true);
         setLocationSearchTargetTotalCount(
           dbResult.totalCount > 0 ? dbResult.totalCount : null,
         );
@@ -4351,7 +4355,7 @@ export default function HomeScreen() {
             : null,
         );
         sortedBase = sortPhotosForDisplay(dedupePhotosByUri(result.photos));
-        sorted = deriveVisiblePhotos(sortedBase, currentFilter);
+        sorted = deriveVisiblePhotos(sortedBase, currentFilter, true);
         nextCursor = result.endCursor;
         nextHasPage = result.hasNextPage;
         dbDateTimePagingRef.current = { enabled: false, after: null };

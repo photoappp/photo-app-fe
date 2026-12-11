@@ -204,18 +204,6 @@ export default function MapView({
     return longitude < bounds.west ? longitude + 360 : longitude;
   };
 
-  const getViewportCenter = (bounds: ViewportBounds) => {
-    if (!bounds) return { latitude: 0, longitude: 0 };
-    const latitude = (bounds.north + bounds.south) / 2;
-    if (bounds.west <= bounds.east) {
-      return { latitude, longitude: (bounds.west + bounds.east) / 2 };
-    }
-    const west = bounds.west;
-    const east = bounds.east + 360;
-    const longitude = ((west + east) / 2 + 540) % 360 - 180;
-    return { latitude, longitude };
-  };
-
   const getTakenAtValue = (coord: { takenAt?: number | null }) => {
     const value = Number(coord.takenAt);
     return Number.isFinite(value) ? value : Number.NEGATIVE_INFINITY;
@@ -249,22 +237,54 @@ export default function MapView({
     }
   };
 
-  const displayMarkers = useMemo(() => {
-    const bounds = viewportBounds;
-    const effectiveBounds = bounds ?? (() => {
-      if (coordinates.length === 0) return null;
-      const lats = coordinates.map((coord) => Number(coord.latitude)).filter(Number.isFinite);
-      const lngs = coordinates.map((coord) => Number(coord.longitude)).filter(Number.isFinite);
-      if (lats.length === 0 || lngs.length === 0) return null;
-      return {
-        north: Math.max(...lats),
-        south: Math.min(...lats),
-        east: Math.max(...lngs),
-        west: Math.min(...lngs),
-      } satisfies ViewportBounds;
-    })();
+  const effectiveBounds = useMemo(() => {
+    if (viewportBounds) return viewportBounds;
+    let north = -Infinity;
+    let south = Infinity;
+    let east = -Infinity;
+    let west = Infinity;
+    for (const coord of coordinates) {
+      const lat = Number(coord.latitude);
+      const lng = Number(coord.longitude);
+      if (Number.isFinite(lat)) {
+        north = Math.max(north, lat);
+        south = Math.min(south, lat);
+      }
+      if (Number.isFinite(lng)) {
+        east = Math.max(east, lng);
+        west = Math.min(west, lng);
+      }
+    }
+    return north === -Infinity || east === -Infinity ? null : { north, south, east, west };
+  }, [coordinates, viewportBounds]);
 
+  const displayMarkers = useMemo(() => {
     if (!effectiveBounds || coordinates.length === 0) return [];
+    if ((mapZoom || 2) >= MAP_MARKER_DETAIL_ZOOM) {
+      return coordinates.map((coord) => ({
+        sourceUri: coord.sourceUri,
+        sourcePhotos: [
+          {
+            sourceUri: coord.sourceUri,
+            city: coord.city,
+            country: coord.country,
+            takenAt: coord.takenAt,
+          },
+        ],
+        latitude: coord.latitude,
+        longitude: coord.longitude,
+        markerUri:
+          coord.thumbnailUri && coord.thumbnailUri !== FALLBACK_MARKER_URI
+            ? coord.thumbnailUri
+            : FALLBACK_MARKER_URI,
+        city: coord.city,
+        country: coord.country,
+        takenAt: coord.takenAt,
+        count: 1,
+        isCluster: false,
+        renderMode: "photo" as const,
+      }));
+    }
 
     const latSpan = Math.max(
       0.000001,
@@ -324,69 +344,41 @@ export default function MapView({
       clusters.set(key, bucket);
     });
 
-    if (zoom < MAP_MARKER_DETAIL_ZOOM) {
-      return Array.from(clusters.values()).map(({ items, latest }) => {
-        const representative = latest ?? items[0];
-        const count = items.length;
+    return Array.from(clusters.values()).map(({ items, latest }) => {
+      const representative = latest ?? items[0];
+      const count = items.length;
 
-        return {
-          sourceUri: representative.sourceUri,
-          sourcePhotos: [...items]
-            .sort((left, right) => {
-              const leftTaken = getTakenAtValue(left);
-              const rightTaken = getTakenAtValue(right);
-              if (leftTaken !== rightTaken) return rightTaken - leftTaken;
-              return String(left.sourceUri ?? "").localeCompare(String(right.sourceUri ?? ""));
-            })
-            .map((item) => ({
-              sourceUri: item.sourceUri,
-              city: item.city,
-              country: item.country,
-              takenAt: item.takenAt ?? null,
-            })),
-          latitude: representative.latitude,
-          longitude: representative.longitude,
-          markerUri:
-            representative.thumbnailUri &&
-            representative.thumbnailUri !== FALLBACK_MARKER_URI
-              ? representative.thumbnailUri
-              : FALLBACK_MARKER_URI,
-          city: representative.city,
-          country: representative.country,
-          takenAt: representative.takenAt,
-          count,
-          isCluster: count > 1,
-          renderMode: "representative" as const,
-        };
-      });
-    }
-
-    const renderItems = coordinates.map((coord) => ({
-      sourceUri: coord.sourceUri,
-      sourcePhotos: [
-        {
-          sourceUri: coord.sourceUri,
-          city: coord.city,
-          country: coord.country,
-          takenAt: coord.takenAt,
-        },
-      ],
-      latitude: coord.latitude,
-      longitude: coord.longitude,
-      markerUri:
-        coord.thumbnailUri && coord.thumbnailUri !== FALLBACK_MARKER_URI
-          ? coord.thumbnailUri
-          : FALLBACK_MARKER_URI,
-      city: coord.city,
-      country: coord.country,
-      takenAt: coord.takenAt,
-      count: 1,
-      isCluster: false,
-      renderMode: "photo" as const,
-    }));
-
-    return renderItems;
-  }, [coordinates, mapZoom, viewportBounds]);
+      return {
+        sourceUri: representative.sourceUri,
+        sourcePhotos: [...items]
+          .sort((left, right) => {
+            const leftTaken = getTakenAtValue(left);
+            const rightTaken = getTakenAtValue(right);
+            if (leftTaken !== rightTaken) return rightTaken - leftTaken;
+            return String(left.sourceUri ?? "").localeCompare(String(right.sourceUri ?? ""));
+          })
+          .map((item) => ({
+            sourceUri: item.sourceUri,
+            city: item.city,
+            country: item.country,
+            takenAt: item.takenAt ?? null,
+          })),
+        latitude: representative.latitude,
+        longitude: representative.longitude,
+        markerUri:
+          representative.thumbnailUri &&
+          representative.thumbnailUri !== FALLBACK_MARKER_URI
+            ? representative.thumbnailUri
+            : FALLBACK_MARKER_URI,
+        city: representative.city,
+        country: representative.country,
+        takenAt: representative.takenAt,
+        count,
+        isCluster: count > 1,
+        renderMode: "representative" as const,
+      };
+    });
+  }, [coordinates, mapZoom, effectiveBounds]);
 
   const imageByUri = useMemo(
     () => new Map(images.map((img) => [String(img.uri ?? ""), img])),
@@ -394,22 +386,7 @@ export default function MapView({
   );
 
   const thumbnailCandidates = useMemo(() => {
-    if (!coordinatesReady || displayMarkers.length === 0) return [];
-
-    const bounds = viewportBounds;
-    const effectiveBounds = bounds ?? (() => {
-      if (coordinates.length === 0) return null;
-      const lats = coordinates.map((coord) => Number(coord.latitude)).filter(Number.isFinite);
-      const lngs = coordinates.map((coord) => Number(coord.longitude)).filter(Number.isFinite);
-      if (lats.length === 0 || lngs.length === 0) return null;
-      return {
-        north: Math.max(...lats),
-        south: Math.min(...lats),
-        east: Math.max(...lngs),
-        west: Math.min(...lngs),
-      } satisfies ViewportBounds;
-    })();
-    if (!effectiveBounds) return [];
+    if (!coordinatesReady || !effectiveBounds || displayMarkers.length === 0) return [];
 
     const zoom = mapZoom || 2;
     const budget =
@@ -418,7 +395,6 @@ export default function MapView({
         : zoom >= 15
           ? MAP_MARKER_THUMBNAIL_MID_BUDGET
           : MAP_MARKER_THUMBNAIL_LOW_BUDGET;
-    const center = getViewportCenter(effectiveBounds);
     const takenValues = displayMarkers
       .map((marker) => Number(marker.takenAt))
       .filter((value) => Number.isFinite(value));
@@ -459,21 +435,17 @@ export default function MapView({
         Number.isFinite(takenAt)
           ? Math.max(0, Math.min(1, (takenAt - minTaken) / Math.max(1, maxTaken - minTaken)))
           : 0.5;
-      const cachedScore =
-        marker.markerUri && !isFallbackMarker(marker.markerUri) ? 0.45 : 0;
       const clusterPenalty = marker.count > 1 ? Math.min(0.45, (marker.count - 1) * 0.12) : 0;
-      const centerBoost =
-        Number.isFinite(center.latitude) && Number.isFinite(center.longitude)
-          ? 0
-          : 0;
-      return centerScore * 2.2 + recencyScore + cachedScore + centerBoost - clusterPenalty;
+      return centerScore * 2.2 + recencyScore - clusterPenalty;
     };
 
     return displayMarkers
       .filter((marker) => marker.markerUri === FALLBACK_MARKER_URI)
-      .sort((left, right) => scoreMarker(right) - scoreMarker(left))
-      .slice(0, budget);
-  }, [coordinates, coordinatesReady, displayMarkers, mapZoom, viewportBounds]);
+      .map((marker) => ({ marker, score: scoreMarker(marker) }))
+      .sort((left, right) => right.score - left.score)
+      .slice(0, budget)
+      .map(({ marker }) => marker);
+  }, [effectiveBounds, coordinatesReady, displayMarkers, mapZoom]);
 
   const updateCoordinatesIfChanged = (next: any[]) => {
     setCoordinates((prev) => {

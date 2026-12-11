@@ -34,7 +34,9 @@ Android Studio Device Streaming generates a local device-list cache. Keep it out
 
 ## Home and filters
 
+- The map reuses the same geographic bounds for markers and thumbnail loading. At zoom level 15 and above it skips clustering. When selecting missing thumbnails to load, it calculates each candidate's priority once.
 - The home screen places the PicQly wordmark beside circular Play, Map, and Settings buttons. Play uses the accent gradient while the slideshow is active. The photo grid shows five photos per row, newest first. Swiping toward the bottom loads the next page of up to 30 photos into the same scrolling list. Pages from the photo index merge in display order and skip assets already in the list. Photo details use a localized label when location is unavailable.
+- During indexing, date-range searches reuse a previous range as complete only when it was fully loaded and its time window covers the requested hours. A partial first page stays eligible for pagination. Initial and refreshed pages keep their existing sort order when filtered for display.
 - The footer scrolls with the photos. While another page loads, it shows a spinner and **Loading more photos...** above the confirmed total, when available. The total represents all matches for the active filters. While the total is unknown, **Counting photos…** is shown during a count query that takes at least 500 ms. Identical count requests share one query while the photo index is stable. Cached counts are invalidated when a photo metadata write is queued.
 - On iOS, the grid reuses photo display URIs already in memory and checks the persisted cache for unresolved URIs. Photo-type prefetch runs on the idle, focused home screen and yields when the user starts scrolling or searching.
 - If photo access is denied, the home grid shows the localized permission notice and **Open Settings** below **No photos found**. In English, the notice spans two lines and emphasizes **photo access**. The visible settings button is 43.2 layout units high for a single-line label, with a minimum touch height of 48. The app checks access again on return to the foreground and reloads the grid when access is granted. The first system permission prompt is handled by Android or iOS.
@@ -93,9 +95,15 @@ The December 9, 2026 first-review build from `6e50741` produced `PicQlyV100.apk`
 
 Build 36 (1.0.1) from `49df593` passed signing, test-ad and packaged UMP checks. Its APK and AAB omit the CARTO key and are unsuitable for submission. The Android source version following build 36 is 1.0.2 (37). The configured local key returned distinct PNG tiles for two coordinates. Verify roads and place labels on a device with the rebuilt APK before submission.
 
+The local Android build defaults to version 1.0.4 (code 39) from `app.json`.
+
+For the local development web preview, set `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and open the app on a loopback address. The preview simulates a completed rewarded ad in the visible tab and keeps the unlock in memory until expiry or reload.
+
 ## Checks
 
-On December 10, 2026, the Play Console production draft included build 37, seven completed store listing languages, and 177 countries and regions plus the rest of the world. Release preview reported one error: the photo and video permission declaration. The photo explanation was entered but could not be saved while build 37 also requested video access. For the next first-review AAB (1.0.3, code 38), verify that its packaged manifest includes `READ_MEDIA_IMAGES` and omits `READ_MEDIA_VIDEO` and `ACCESS_FINE_LOCATION`. After manually replacing build 37, save the photo-access declaration and check the release preview again.
+On December 10, 2026, the Play Console production draft included build 37, seven store listing languages, and 177 countries and regions plus the rest of the world. Build 37 requested video access, which blocked the photo-only permission declaration. Production build 1.0.3 (38) replaced it with photo-only access. The Play-signed verification APK from internal draft 39 completed package ownership registration for `com.photoapp.fe`. The console then accepted the 18 changes for the first production submission and showed automated checks in progress.
+
+On December 10, the PicQly GA4 realtime report filtered to iOS showed both `app_launched` and `tap_date_filter`. These platform totals confirm receipt from iOS. They do not identify an individual TestFlight session.
 
 On December 10, 2026, the eight advertising and reward tests passed. After the location selector cleanup, Expo ESLint reported 21 warnings and zero errors. On Galaxy M33, build 36 showed the All Time selection changing correctly, Others (No Location) last in the country list, and a grouped marker through a zoom-in and zoom-out. The viewport-edge disappearance scenario remains unverified.
 

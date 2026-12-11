@@ -12,7 +12,7 @@ import {
   useState,
 } from "react";
 import RewardPopup from "@/components/RewardPopup";
-import { earnedAccessDurationMs, earnedAccessStorageKey } from "@/lib/ads/adBuildProfile";
+import { codexSideRewardPreview, earnedAccessDurationMs, earnedAccessStorageKey } from "@/lib/ads/adBuildProfile";
 import {
   isRewardedAdReady,
   loadRewardedAd,
@@ -79,6 +79,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   const cancelAfterDismissal = useRef<(() => void) | undefined>(undefined);
 
   const restoreEarnedAccess = useCallback(() => {
+    if (codexSideRewardPreview) return Promise.resolve();
     restore.current ??= AsyncStorage.getItem(earnedAccessStorageKey)
       .then((stored) => {
         const until = Number(stored);
@@ -128,9 +129,11 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
         const until = Date.now() + earnedAccessDurationMs;
         earnedUntil.current = until;
         setUnlockedUntil(until);
-        void AsyncStorage.setItem(earnedAccessStorageKey, String(until)).catch((error) => {
-          console.warn("[RewardGate] earned unlock persist failed", error);
-        });
+        if (!codexSideRewardPreview) {
+          void AsyncStorage.setItem(earnedAccessStorageKey, String(until)).catch((error) => {
+            console.warn("[RewardGate] earned unlock persist failed", error);
+          });
+        }
 
         const access = pending.current;
         if (access?.attemptId !== id) return;
