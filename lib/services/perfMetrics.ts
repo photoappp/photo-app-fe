@@ -40,7 +40,7 @@ const percentile = (values: number[], p: number) => {
 export const recordPerfMetric = (
   metric: string,
   durationMs: number,
-  options?: PerfRecordOptions
+  options?: PerfRecordOptions,
 ) => {
   const cappedDuration = Number.isFinite(durationMs)
     ? Math.max(0, durationMs)
@@ -85,9 +85,10 @@ export const recordPerfMetric = (
     avgMs: Math.round(avg),
     p50Ms: Math.round(p50),
     p95Ms: Math.round(p95),
-    minMs: Math.round(current.min === Number.POSITIVE_INFINITY ? 0 : current.min),
+    minMs: Math.round(
+      current.min === Number.POSITIVE_INFINITY ? 0 : current.min,
+    ),
     maxMs: Math.round(current.max),
     ...(options?.context ?? {}),
   });
 };
-

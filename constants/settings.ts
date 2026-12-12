@@ -39,7 +39,12 @@ export const SETTINGS_CONFIG = [
     screen: "openSource",
   },
   // TestFlight 빌드마다 자동 표시되도록 앱/빌드 버전 조합을 노출 2026.06.24 June
-  { id: "appVersion", translKey: "appVersion", type: "text", value: appVersionLabel },
+  {
+    id: "appVersion",
+    translKey: "appVersion",
+    type: "text",
+    value: appVersionLabel,
+  },
 ];
 
 export const LANGUAGES = [
@@ -97,7 +102,11 @@ export const OPEN_SOURCE_ITEMS = [
   { id: "1", title: "@react-native-firebase/analytics", value: "26.4.2" },
   { id: "firebase-app", title: "@react-native-firebase/app", value: "26.4.2" },
   { id: "2", title: "@expo/vector-icons", value: "15.0.3" },
-  { id: "3", title: "@react-native-async-storage/async-storage", value: "2.2.0" },
+  {
+    id: "3",
+    title: "@react-native-async-storage/async-storage",
+    value: "2.2.0",
+  },
   { id: "5", title: "@react-navigation/bottom-tabs", value: "7.10.1" },
   { id: "6", title: "@react-navigation/elements", value: "2.9.5" },
   { id: "7", title: "@react-navigation/native", value: "7.1.28" },

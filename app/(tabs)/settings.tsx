@@ -54,9 +54,11 @@ interface CreditsItem {
 // ===== Main Component =====
 
 export default function SimplifiedSettings() {
-  useFocusEffect(useCallback(() => {
-    void retryRewardedAd();
-  }, []));
+  useFocusEffect(
+    useCallback(() => {
+      void retryRewardedAd();
+    }, []),
+  );
   // ===== Context Hooks =====
   // 테마 상태 (다크모드 여부, 색상 테마)
   const { isDarkTheme, setIsDarkTheme, colors } = useTheme();
@@ -234,7 +236,9 @@ export default function SimplifiedSettings() {
                   }
                 }}
               />
-              <Text style={[styles.unit, { color: colors.text }]}>{t.settingsSeconds}</Text>
+              <Text style={[styles.unit, { color: colors.text }]}>
+                {t.settingsSeconds}
+              </Text>
             </View>
           </View>
         );
@@ -314,13 +318,23 @@ export default function SimplifiedSettings() {
   }) => (
     <View style={styles.row}>
       <Text
-        style={[styles.label, isOpenSource && styles.packageName, { color: colors.text }]}
+        style={[
+          styles.label,
+          isOpenSource && styles.packageName,
+          { color: colors.text },
+        ]}
         numberOfLines={isOpenSource ? 1 : undefined}
         ellipsizeMode="tail"
       >
         {item.title}
       </Text>
-      <Text style={[styles.value, isOpenSource && styles.packageVersion, { color: colors.secondary }]}>
+      <Text
+        style={[
+          styles.value,
+          isOpenSource && styles.packageVersion,
+          { color: colors.secondary },
+        ]}
+      >
         {item.value}
       </Text>
     </View>
@@ -433,19 +447,26 @@ export default function SimplifiedSettings() {
             data={data}
             keyExtractor={(item) => item.id}
             renderItem={renderMainItem}
-            ListFooterComponent={consent.privacyOptionsRequired ? (
-              <TouchableOpacity
-                accessibilityRole="button"
-                disabled={consent.allowed === null}
-                accessibilityState={{ disabled: consent.allowed === null }}
-                onPress={() => { void showAdPrivacyOptions(); }}
-                style={styles.adPrivacyRow}
-              >
-                <Text style={{ color: colors.text, fontSize: 16 }} allowFontScaling={false}>
-                  {t.adPrivacyChoices}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
+            ListFooterComponent={
+              consent.privacyOptionsRequired ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  disabled={consent.allowed === null}
+                  accessibilityState={{ disabled: consent.allowed === null }}
+                  onPress={() => {
+                    void showAdPrivacyOptions();
+                  }}
+                  style={styles.adPrivacyRow}
+                >
+                  <Text
+                    style={{ color: colors.text, fontSize: 16 }}
+                    allowFontScaling={false}
+                  >
+                    {t.adPrivacyChoices}
+                  </Text>
+                </TouchableOpacity>
+              ) : null
+            }
             ItemSeparatorComponent={() => (
               <View
                 style={[
@@ -491,12 +512,24 @@ export default function SimplifiedSettings() {
         <View style={[styles.header, { backgroundColor: "#fff" }]}>
           {/* 뒤로 가기 버튼 */}
           {showBack ? (
-            <Pressable hitSlop={10} onPress={() => setScreen("main")} style={styles.backBtn}>
-              <Text style={{ fontSize: 16, color: "#000" }}>‹ {t.settingsBack}</Text>
+            <Pressable
+              hitSlop={10}
+              onPress={() => setScreen("main")}
+              style={styles.backBtn}
+            >
+              <Text style={{ fontSize: 16, color: "#000" }}>
+                ‹ {t.settingsBack}
+              </Text>
             </Pressable>
           ) : (
-            <Pressable hitSlop={10} onPress={() => router.back()} style={styles.backBtn}>
-              <Text style={{ fontSize: 16, color: "#000" }}>‹ {t.settingsBack}</Text>
+            <Pressable
+              hitSlop={10}
+              onPress={() => router.back()}
+              style={styles.backBtn}
+            >
+              <Text style={{ fontSize: 16, color: "#000" }}>
+                ‹ {t.settingsBack}
+              </Text>
             </Pressable>
           )}
 
@@ -534,11 +567,17 @@ export default function SimplifiedSettings() {
               )
             }
           >
-            <Text style={styles.linkText} numberOfLines={1} adjustsFontSizeToFit>
+            <Text
+              style={styles.linkText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
               {t.terms}
             </Text>
           </TouchableOpacity>
-          <Text style={styles.linkText} accessible={false}>|</Text>
+          <Text style={styles.linkText} accessible={false}>
+            |
+          </Text>
           <TouchableOpacity
             accessibilityRole="link"
             style={styles.footerLink}
@@ -548,7 +587,11 @@ export default function SimplifiedSettings() {
               )
             }
           >
-            <Text style={styles.linkText} numberOfLines={1} adjustsFontSizeToFit>
+            <Text
+              style={styles.linkText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
               {t.privacy}
             </Text>
           </TouchableOpacity>

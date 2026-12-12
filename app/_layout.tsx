@@ -1,17 +1,17 @@
-import { Stack } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useState } from 'react';
-import 'react-native-reanimated';
+import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
+import { useCallback, useEffect, useState } from "react";
+import "react-native-reanimated";
 /* 2026.11.25 광고 SDK 초기화를 동의(UMP) 확인 후로 변경 by yen */
 import { initializeAdsWithConsent } from "@/lib/ads/adsConsent";
 import { recordAnalyticsLaunch } from "@/lib/analytics";
 
-import { LanguageProvider } from '@/components/context/LanguageContext';
-import { RewardGateProvider } from '@/components/context/RewardGateContext';
-import { SlideshowTimeProvider } from '@/components/context/SlideshowTimeContext';
-import { ThemeProvider } from '@/components/context/ThemeContext';
-import { UserDataProvider } from '@/components/context/UserDataContext';
+import { LanguageProvider } from "@/components/context/LanguageContext";
+import { RewardGateProvider } from "@/components/context/RewardGateContext";
+import { SlideshowTimeProvider } from "@/components/context/SlideshowTimeContext";
+import { ThemeProvider } from "@/components/context/ThemeContext";
+import { UserDataProvider } from "@/components/context/UserDataContext";
 
 /* 2026.05.12 스플래시가 즉시 사라지지 않도록 자동 숨김을 비활성화 by June */
 void SplashScreen.preventAutoHideAsync();
@@ -41,20 +41,20 @@ export default function RootLayout() {
   }, []);
 
   return (
-		<UserDataProvider>
-			<ThemeProvider>
-				<LanguageProvider onResolved={onLanguageResolved}>
-					<SlideshowTimeProvider>
-						<RewardGateProvider>
-							<Stack>
-								<Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-								<Stack.Screen name="+not-found" />
-							</Stack>
-							<StatusBar style="auto" />
-						</RewardGateProvider>
-					</SlideshowTimeProvider>
-				</LanguageProvider>
-			</ThemeProvider>
-		</UserDataProvider>
+    <UserDataProvider>
+      <ThemeProvider>
+        <LanguageProvider onResolved={onLanguageResolved}>
+          <SlideshowTimeProvider>
+            <RewardGateProvider>
+              <Stack>
+                <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                <Stack.Screen name="+not-found" />
+              </Stack>
+              <StatusBar style="auto" />
+            </RewardGateProvider>
+          </SlideshowTimeProvider>
+        </LanguageProvider>
+      </ThemeProvider>
+    </UserDataProvider>
   );
 }

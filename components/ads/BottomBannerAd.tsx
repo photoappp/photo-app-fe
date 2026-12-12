@@ -7,13 +7,21 @@ import { AdUnitIds } from "@/lib/ads/adUnitIds";
 import { useAdsAllowed } from "@/lib/ads/adsConsent";
 import { settingsBanner as placement } from "@/lib/ads/settingsBanner";
 
-export default function BottomBannerAd({ unavailableText }: { unavailableText: string }) {
+export default function BottomBannerAd({
+  unavailableText,
+}: {
+  unavailableText: string;
+}) {
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
   const allowed = useAdsAllowed();
   const [owner] = useState(() => Symbol("settings"));
   const [width, setWidth] = useState(0);
-  const state = useSyncExternalStore(placement.subscribe, placement.read, placement.read);
+  const state = useSyncExternalStore(
+    placement.subscribe,
+    placement.read,
+    placement.read,
+  );
 
   useLayoutEffect(() => {
     if (Platform.OS === "web") return;
@@ -33,9 +41,17 @@ export default function BottomBannerAd({ unavailableText }: { unavailableText: s
   const fits = visible && request && request.width <= width;
 
   return (
-    <View style={{ paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}>
+    <View
+      style={{
+        paddingBottom: insets.bottom,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
+    >
       <View
-        onLayout={({ nativeEvent }) => setWidth(Math.floor(nativeEvent.layout.width))}
+        onLayout={({ nativeEvent }) =>
+          setWidth(Math.floor(nativeEvent.layout.width))
+        }
         style={{ height: 90, alignItems: "center", justifyContent: "center" }}
       >
         {request && (
@@ -47,7 +63,9 @@ export default function BottomBannerAd({ unavailableText }: { unavailableText: s
           >
             <BannerAd
               key={request.id}
-              ref={(ad) => { if (ad) placement.mounted(request.id); }}
+              ref={(ad) => {
+                if (ad) placement.mounted(request.id);
+              }}
               unitId={AdUnitIds.banner}
               size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
               width={request.width}
@@ -58,7 +76,11 @@ export default function BottomBannerAd({ unavailableText }: { unavailableText: s
           </View>
         )}
         {visible && state.notice && (
-          <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: "#475569", fontSize: 14 }}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={{ color: "#475569", fontSize: 14 }}
+          >
             {unavailableText}
           </Text>
         )}

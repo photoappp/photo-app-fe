@@ -92,7 +92,7 @@ export function approxCityForCoords(
     const centerLonCell = Math.floor(longitude + 180);
     const cellSpan = Math.ceil(longitudeSpan) + 1;
     for (let offset = -cellSpan; offset <= cellSpan; offset++) {
-      const lonCell = ((((centerLonCell + offset) % 360) + 360) % 360);
+      const lonCell = (((centerLonCell + offset) % 360) + 360) % 360;
       cells.add(`${latCell}:${lonCell}`);
     }
   }

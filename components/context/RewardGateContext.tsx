@@ -12,7 +12,11 @@ import {
   useState,
 } from "react";
 import RewardPopup from "@/components/RewardPopup";
-import { codexSideRewardPreview, earnedAccessDurationMs, earnedAccessStorageKey } from "@/lib/ads/adBuildProfile";
+import {
+  codexSideRewardPreview,
+  earnedAccessDurationMs,
+  earnedAccessStorageKey,
+} from "@/lib/ads/adBuildProfile";
 import {
   isRewardedAdReady,
   loadRewardedAd,
@@ -37,10 +41,15 @@ type PendingAccess = {
 
 interface RewardGateContextType {
   locationUnlockedUntil: number;
-  requestAccess: (feature: RewardFeatureKey, signal?: AbortSignal) => Promise<boolean>;
+  requestAccess: (
+    feature: RewardFeatureKey,
+    signal?: AbortSignal,
+  ) => Promise<boolean>;
 }
 
-const RewardGateContext = createContext<RewardGateContextType | undefined>(undefined);
+const RewardGateContext = createContext<RewardGateContextType | undefined>(
+  undefined,
+);
 
 function afterDismissal(callback: () => void) {
   let frame: number | undefined;
@@ -79,11 +88,18 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
     restore.current ??= AsyncStorage.getItem(earnedAccessStorageKey)
       .then((stored) => {
         const until = Number(stored);
-        if (!Number.isFinite(until) || until <= Date.now() || until <= earnedUntil.current) return;
+        if (
+          !Number.isFinite(until) ||
+          until <= Date.now() ||
+          until <= earnedUntil.current
+        )
+          return;
         earnedUntil.current = until;
         setUnlockedUntil(until);
       })
-      .catch((error) => console.warn("[RewardGate] earned unlock restore failed", error));
+      .catch((error) =>
+        console.warn("[RewardGate] earned unlock restore failed", error),
+      );
     return restore.current;
   }, []);
 
@@ -115,7 +131,10 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
       onShowFailed: (id) => {
         presentationInFlight.current = false;
         setOpenTimedOut(false);
-        if (pending.current && (id === null || pending.current.attemptId === id)) {
+        if (
+          pending.current &&
+          (id === null || pending.current.attemptId === id)
+        ) {
           setPopupVisible(true);
         }
       },
@@ -124,7 +143,10 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
         earnedUntil.current = until;
         setUnlockedUntil(until);
         if (!codexSideRewardPreview) {
-          void AsyncStorage.setItem(earnedAccessStorageKey, String(until)).catch((error) => {
+          void AsyncStorage.setItem(
+            earnedAccessStorageKey,
+            String(until),
+          ).catch((error) => {
             console.warn("[RewardGate] earned unlock persist failed", error);
           });
         }
@@ -132,7 +154,11 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
         const access = pending.current;
         if (access?.attemptId !== id) return;
         access.earned = true;
-        if (access.dismissed && !presentationInFlight.current && !waitingForCommit.current) {
+        if (
+          access.dismissed &&
+          !presentationInFlight.current &&
+          !waitingForCommit.current
+        ) {
           finishPending(true);
         }
       },
@@ -172,36 +198,44 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [unlockedUntil]);
 
-  const requestAccess = useCallback(async (requestedFeature: RewardFeatureKey, signal?: AbortSignal) => {
-    await restoreEarnedAccess();
-    if (signal?.aborted || presentationInFlight.current || waitingForCommit.current ||
-        pending.current?.feature === "location") return false;
-    if (earnedUntil.current > Date.now()) return true;
-    pending.current?.resolve(false);
-    setFeature(requestedFeature);
-    setOpenTimedOut(false);
+  const requestAccess = useCallback(
+    async (requestedFeature: RewardFeatureKey, signal?: AbortSignal) => {
+      await restoreEarnedAccess();
+      if (
+        signal?.aborted ||
+        presentationInFlight.current ||
+        waitingForCommit.current ||
+        pending.current?.feature === "location"
+      )
+        return false;
+      if (earnedUntil.current > Date.now()) return true;
+      pending.current?.resolve(false);
+      setFeature(requestedFeature);
+      setOpenTimedOut(false);
 
-    return new Promise<boolean>((resolve) => {
-      const abort = () => {
-        if (pending.current !== access) return;
-        waitingForCommit.current = false;
-        finishPending(false);
-      };
-      const access: PendingAccess = {
-        feature: requestedFeature,
-        earned: false,
-        dismissed: false,
-        prepareOnOpen: true,
-        resolve: (granted) => {
-          signal?.removeEventListener("abort", abort);
-          resolve(granted);
-        },
-      };
-      pending.current = access;
-      signal?.addEventListener("abort", abort);
-      setPopupVisible(true);
-    });
-  }, [finishPending, restoreEarnedAccess]);
+      return new Promise<boolean>((resolve) => {
+        const abort = () => {
+          if (pending.current !== access) return;
+          waitingForCommit.current = false;
+          finishPending(false);
+        };
+        const access: PendingAccess = {
+          feature: requestedFeature,
+          earned: false,
+          dismissed: false,
+          prepareOnOpen: true,
+          resolve: (granted) => {
+            signal?.removeEventListener("abort", abort);
+            resolve(granted);
+          },
+        };
+        pending.current = access;
+        signal?.addEventListener("abort", abort);
+        setPopupVisible(true);
+      });
+    },
+    [finishPending, restoreEarnedAccess],
+  );
 
   useLayoutEffect(() => {
     const access = pending.current;
@@ -239,8 +273,14 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   }, [popupVisible, finishPending]);
 
   const watchAd = () => {
-    if (!pending.current || !popupVisible || presentationInFlight.current ||
-        waitingForCommit.current || !isRewardedAdReady()) return;
+    if (
+      !pending.current ||
+      !popupVisible ||
+      presentationInFlight.current ||
+      waitingForCommit.current ||
+      !isRewardedAdReady()
+    )
+      return;
     waitingForCommit.current = true;
     setPopupVisible(false);
   };
@@ -251,15 +291,23 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   };
 
   const retryAd = () => {
-    if (!pending.current || !popupVisible || waitingForCommit.current ||
-        presentationInFlight.current) return;
+    if (
+      !pending.current ||
+      !popupVisible ||
+      waitingForCommit.current ||
+      presentationInFlight.current
+    )
+      return;
     void retryRewardedAd();
   };
 
-  const value = useMemo<RewardGateContextType>(() => ({
-    locationUnlockedUntil: unlockedUntil,
-    requestAccess,
-  }), [unlockedUntil, requestAccess]);
+  const value = useMemo<RewardGateContextType>(
+    () => ({
+      locationUnlockedUntil: unlockedUntil,
+      requestAccess,
+    }),
+    [unlockedUntil, requestAccess],
+  );
 
   const status = openTimedOut ? "unavailable" : adStatus;
   return (
@@ -279,6 +327,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
 
 export function useRewardGate() {
   const ctx = useContext(RewardGateContext);
-  if (!ctx) throw new Error("useRewardGate must be used within a RewardGateProvider");
+  if (!ctx)
+    throw new Error("useRewardGate must be used within a RewardGateProvider");
   return ctx;
 }

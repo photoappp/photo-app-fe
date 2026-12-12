@@ -1,30 +1,36 @@
-'use strict';
+"use strict";
 
-const fs = require('node:fs');
-const path = require('node:path');
-const root = path.resolve(__dirname, '..');
+const fs = require("node:fs");
+const path = require("node:path");
+const root = path.resolve(__dirname, "..");
 const settings = {
-  id: '6747699314', bundle: 'com.sunnyinnolab.phoview',
-  source: 'ios/PicQly.xcodeproj/project.pbxproj', requiresMigration: true,
+  id: "6747699314",
+  bundle: "com.sunnyinnolab.phoview",
+  source: "ios/PicQly.xcodeproj/project.pbxproj",
+  requiresMigration: true,
 };
-const lockFile = path.join(root, '.release-version.lock');
-const apiRoot = 'https://api.appstoreconnect.apple.com/v1/';
-const migrationFile = path.join(root, 'scripts/ios-version-migration.json');
+const lockFile = path.join(root, ".release-version.lock");
+const apiRoot = "https://api.appstoreconnect.apple.com/v1/";
+const migrationFile = path.join(root, "scripts/ios-version-migration.json");
 
 function fail(message) {
   throw new Error(message);
 }
 
 function buildNumber(value) {
-  if (!/^[1-9]\d*$/.test(String(value)) || !Number.isSafeInteger(Number(value))) {
-    fail('iOS build number must be a positive integer.');
+  if (
+    !/^[1-9]\d*$/.test(String(value)) ||
+    !Number.isSafeInteger(Number(value))
+  ) {
+    fail("iOS build number must be a positive integer.");
   }
   return Number(value);
 }
 
 function versionParts(version) {
-  if (!/^\d+(?:\.\d+){1,2}$/.test(version ?? '')) fail('Invalid iOS marketing version.');
-  return version.split('.').map(Number);
+  if (!/^\d+(?:\.\d+){1,2}$/.test(version ?? ""))
+    fail("Invalid iOS marketing version.");
+  return version.split(".").map(Number);
 }
 
 function compareVersions(a, b) {
@@ -43,26 +49,42 @@ function readSource() {
   const versionPattern = /^([ \t]*MARKETING_VERSION = )([^;]+);/gm;
   const numbers = [...before.matchAll(numberPattern)];
   const versions = [...before.matchAll(versionPattern)];
-  const identifiers = [...before.matchAll(/^[ \t]*PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);/gm)];
-  if (numbers.length !== 2 || versions.length !== 2 ||
-      identifiers.filter(row => row[1] === settings.bundle).length !== 2 ||
-      numbers.some(row => row[2] !== numbers[0][2]) || versions.some(row => row[2] !== versions[0][2])) {
-    fail('The native iOS release version or target is ambiguous.');
+  const identifiers = [
+    ...before.matchAll(/^[ \t]*PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);/gm),
+  ];
+  if (
+    numbers.length !== 2 ||
+    versions.length !== 2 ||
+    identifiers.filter((row) => row[1] === settings.bundle).length !== 2 ||
+    numbers.some((row) => row[2] !== numbers[0][2]) ||
+    versions.some((row) => row[2] !== versions[0][2])
+  ) {
+    fail("The native iOS release version or target is ambiguous.");
   }
   return {
-    before, version: versions[0][2], build: buildNumber(numbers[0][2]),
-    change: next => before.replace(versionPattern, (_, prefix) => prefix + next.version + ';')
-      .replace(numberPattern, (_, prefix) => prefix + next.build + ';'),
+    before,
+    version: versions[0][2],
+    build: buildNumber(numbers[0][2]),
+    change: (next) =>
+      before
+        .replace(versionPattern, (_, prefix) => prefix + next.version + ";")
+        .replace(numberPattern, (_, prefix) => prefix + next.build + ";"),
   };
 }
 
 function read(name) {
-  return fs.readFileSync(path.join(root, name), 'utf8');
+  return fs.readFileSync(path.join(root, name), "utf8");
 }
 
 function replaceOnce(text, pattern, replacement) {
-  if (Array.from(text.matchAll(new RegExp(pattern.source, 'g' + pattern.flags.replace('g', '')))).length !== 1) {
-    fail('Version field is missing or ambiguous.');
+  if (
+    Array.from(
+      text.matchAll(
+        new RegExp(pattern.source, "g" + pattern.flags.replace("g", "")),
+      ),
+    ).length !== 1
+  ) {
+    fail("Version field is missing or ambiguous.");
   }
   return text.replace(pattern, replacement);
 }
@@ -73,32 +95,36 @@ class Update {
   }
 
   add(name, before, after) {
-    if (before !== after) this.files.push({ file: path.join(root, name), before, after });
+    if (before !== after)
+      this.files.push({ file: path.join(root, name), before, after });
   }
 
   json(name, mutate) {
     const before = read(name);
-    const isCrLf = before.includes('\r\n');
+    const isCrLf = before.includes("\r\n");
     const value = JSON.parse(before);
     mutate(value);
-    const after = JSON.stringify(value, null, 2) + '\n';
-    this.add(name, before, isCrLf ? after.replaceAll('\n', '\r\n') : after);
+    const after = JSON.stringify(value, null, 2) + "\n";
+    this.add(name, before, isCrLf ? after.replaceAll("\n", "\r\n") : after);
   }
 
   apply() {
     for (const entry of this.files) {
-      if (fs.readFileSync(entry.file, 'utf8') !== entry.before) fail('Source changed during version update.');
+      if (fs.readFileSync(entry.file, "utf8") !== entry.before)
+        fail("Source changed during version update.");
     }
     const written = [];
     try {
       for (const entry of this.files) {
-        if (fs.readFileSync(entry.file, 'utf8') !== entry.before) fail('Source changed during version update.');
+        if (fs.readFileSync(entry.file, "utf8") !== entry.before)
+          fail("Source changed during version update.");
         atomicWrite(entry.file, entry.after);
         written.push(entry);
       }
     } catch (error) {
       for (const entry of written.reverse()) {
-        if (fs.readFileSync(entry.file, 'utf8') === entry.after) atomicWrite(entry.file, entry.before);
+        if (fs.readFileSync(entry.file, "utf8") === entry.after)
+          atomicWrite(entry.file, entry.before);
       }
       throw error;
     }
@@ -106,8 +132,8 @@ class Update {
 }
 
 function atomicWrite(file, content) {
-  const temporary = file + '.ios-version-' + process.pid + '.tmp';
-  fs.writeFileSync(temporary, content, { flag: 'wx' });
+  const temporary = file + ".ios-version-" + process.pid + ".tmp";
+  fs.writeFileSync(temporary, content, { flag: "wx" });
   try {
     fs.renameSync(temporary, file);
   } finally {
@@ -116,34 +142,48 @@ function atomicWrite(file, content) {
 }
 
 function assertLocalVersionSource() {
-  const eas = JSON.parse(fs.readFileSync(path.join(root, 'eas.json'), 'utf8'));
-  if (eas.cli?.appVersionSource !== 'local' || Object.values(eas.build ?? {}).some(profile =>
-    profile.autoIncrement || profile.ios?.autoIncrement)) fail('iOS must use the checked-in build number without EAS auto-increment.');
+  const eas = JSON.parse(fs.readFileSync(path.join(root, "eas.json"), "utf8"));
+  if (
+    eas.cli?.appVersionSource !== "local" ||
+    Object.values(eas.build ?? {}).some(
+      (profile) => profile.autoIncrement || profile.ios?.autoIncrement,
+    )
+  )
+    fail(
+      "iOS must use the checked-in build number without EAS auto-increment.",
+    );
 }
 
 function pendingMigration() {
-  return settings.requiresMigration && JSON.parse(fs.readFileSync(migrationFile, 'utf8')).pending === true;
+  return (
+    settings.requiresMigration &&
+    JSON.parse(fs.readFileSync(migrationFile, "utf8")).pending === true
+  );
 }
 
 async function get(url) {
   const token = process.env.APP_STORE_CONNECT_API_TOKEN;
-  if (!token) fail('An authorized App Store Connect API token is required.');
+  if (!token) fail("An authorized App Store Connect API token is required.");
   const destination = new URL(url, apiRoot);
-  if (destination.origin !== 'https://api.appstoreconnect.apple.com' ||
-      !destination.pathname.startsWith('/v1/')) fail('Unexpected App Store Connect URL.');
+  if (
+    destination.origin !== "https://api.appstoreconnect.apple.com" ||
+    !destination.pathname.startsWith("/v1/")
+  )
+    fail("Unexpected App Store Connect URL.");
   const response = await fetch(destination, {
-    headers: { Authorization: 'Bearer ' + token },
+    headers: { Authorization: "Bearer " + token },
     signal: AbortSignal.timeout(20000),
-    redirect: 'error',
+    redirect: "error",
   });
-  if (!response.ok) fail('App Store Connect returned HTTP ' + response.status + '.');
+  if (!response.ok)
+    fail("App Store Connect returned HTTP " + response.status + ".");
   return response.json();
 }
 
 async function pages(endpoint) {
   const result = [];
-  for (let next = endpoint; next;) {
-    if (result.length >= 50) fail('Too many App Store Connect pages.');
+  for (let next = endpoint; next; ) {
+    if (result.length >= 50) fail("Too many App Store Connect pages.");
     const page = await get(next);
     result.push(page);
     next = page.links?.next;
@@ -153,137 +193,286 @@ async function pages(endpoint) {
 
 async function appIdentity() {
   if (settings.id) {
-    const app = (await get('apps/' + settings.id)).data;
-    if (app.id !== settings.id || app.attributes.bundleId !== settings.bundle) fail('Unexpected App Store Connect app.');
+    const app = (await get("apps/" + settings.id)).data;
+    if (app.id !== settings.id || app.attributes.bundleId !== settings.bundle)
+      fail("Unexpected App Store Connect app.");
     return app.id;
   }
-  const query = new URLSearchParams({ 'filter[bundleId]': settings.bundle, limit: '2' });
-  const result = await get('apps?' + query);
-  if (result.links?.next || result.data.length !== 1 ||
-      result.data[0].attributes.bundleId !== settings.bundle) fail('App Store Connect app identity is ambiguous.');
+  const query = new URLSearchParams({
+    "filter[bundleId]": settings.bundle,
+    limit: "2",
+  });
+  const result = await get("apps?" + query);
+  if (
+    result.links?.next ||
+    result.data.length !== 1 ||
+    result.data[0].attributes.bundleId !== settings.bundle
+  )
+    fail("App Store Connect app identity is ambiguous.");
   return result.data[0].id;
 }
 
 async function iosBuilds(appId, build) {
-  const query = new URLSearchParams({ 'filter[app]': appId, include: 'preReleaseVersion', limit: '200' });
-  if (build) query.set('filter[version]', String(build));
-  const rows = await pages('builds?' + query);
-  const trains = new Map(rows.flatMap(row => row.included ?? [])
-    .filter(row => row.type === 'preReleaseVersions').map(row => [row.id, row.attributes]));
-  return rows.flatMap(row => row.data).flatMap(row => {
-    const train = trains.get(row.relationships?.preReleaseVersion?.data?.id);
-    if (!train) fail('Apple did not identify the build version train.');
-    return train.platform === 'IOS' ? [{ id: row.id, version: train.version,
-      build: buildNumber(row.attributes.version), state: row.attributes.processingState }] : [];
+  const query = new URLSearchParams({
+    "filter[app]": appId,
+    include: "preReleaseVersion",
+    limit: "200",
   });
+  if (build) query.set("filter[version]", String(build));
+  const rows = await pages("builds?" + query);
+  const trains = new Map(
+    rows
+      .flatMap((row) => row.included ?? [])
+      .filter((row) => row.type === "preReleaseVersions")
+      .map((row) => [row.id, row.attributes]),
+  );
+  return rows
+    .flatMap((row) => row.data)
+    .flatMap((row) => {
+      const train = trains.get(row.relationships?.preReleaseVersion?.data?.id);
+      if (!train) fail("Apple did not identify the build version train.");
+      return train.platform === "IOS"
+        ? [
+            {
+              id: row.id,
+              version: train.version,
+              build: buildNumber(row.attributes.version),
+              state: row.attributes.processingState,
+            },
+          ]
+        : [];
+    });
 }
 
 async function preflight(source) {
-  if (pendingMigration()) fail('Confirm the latest registered TestFlight build with --initialize before building.');
+  if (pendingMigration())
+    fail(
+      "Confirm the latest registered TestFlight build with --initialize before building.",
+    );
   const appId = await appIdentity();
   const builds = await iosBuilds(appId);
-  if (builds.some(row => row.build >= source.build)) fail('The local iOS build number overlaps App Store Connect history.');
-  const versions = await pages('apps/' + appId + '/appStoreVersions?filter%5Bplatform%5D=IOS&limit=200');
-  const open = new Set(['PREPARE_FOR_SUBMISSION', 'DEVELOPER_REJECTED', 'REJECTED', 'METADATA_REJECTED', 'INVALID_BINARY']);
-  if (versions.flatMap(page => page.data).some(({ attributes }) => {
-    const comparison = compareVersions(attributes.versionString, source.version);
-    return comparison >= 0 && !open.has(attributes.appVersionState ?? attributes.appStoreState);
-  })) fail('The iOS marketing version needs an open App Store Connect version train.');
-  console.log('Verified next iOS candidate ' + source.version + ' (' + source.build + ').');
+  if (builds.some((row) => row.build >= source.build))
+    fail("The local iOS build number overlaps App Store Connect history.");
+  const versions = await pages(
+    "apps/" + appId + "/appStoreVersions?filter%5Bplatform%5D=IOS&limit=200",
+  );
+  const open = new Set([
+    "PREPARE_FOR_SUBMISSION",
+    "DEVELOPER_REJECTED",
+    "REJECTED",
+    "METADATA_REJECTED",
+    "INVALID_BINARY",
+  ]);
+  if (
+    versions
+      .flatMap((page) => page.data)
+      .some(({ attributes }) => {
+        const comparison = compareVersions(
+          attributes.versionString,
+          source.version,
+        );
+        return (
+          comparison >= 0 &&
+          !open.has(attributes.appVersionState ?? attributes.appStoreState)
+        );
+      })
+  )
+    fail(
+      "The iOS marketing version needs an open App Store Connect version train.",
+    );
+  console.log(
+    "Verified next iOS candidate " +
+      source.version +
+      " (" +
+      source.build +
+      ").",
+  );
 }
 
 function nextVersion(version) {
-  if (!/^\d+(?:\.\d+){1,2}$/.test(version ?? '')) fail('Invalid release version.');
-  const parts = version.split('.');
+  if (!/^\d+(?:\.\d+){1,2}$/.test(version ?? ""))
+    fail("Invalid release version.");
+  const parts = version.split(".");
   parts[parts.length - 1] = String(buildNumber(Number(parts.at(-1)) + 1));
-  return parts.join('.');
+  return parts.join(".");
 }
 
 function advanceConfirmedRelease(record, identity, ios, android, plan) {
-  const prior = fs.existsSync(record) ? JSON.parse(fs.readFileSync(record, 'utf8')) : null;
-  if (prior && Object.entries(identity).some(([key, value]) => prior[key] !== value)) {
-    fail('TestFlight receipt conflicts with the confirmed build.');
+  const prior = fs.existsSync(record)
+    ? JSON.parse(fs.readFileSync(record, "utf8"))
+    : null;
+  if (
+    prior &&
+    Object.entries(identity).some(([key, value]) => prior[key] !== value)
+  ) {
+    fail("TestFlight receipt conflicts with the confirmed build.");
   }
   if (prior && prior.pending !== true) {
-    console.log('Exact TestFlight registration was already recorded.');
+    console.log("Exact TestFlight registration was already recorded.");
     return;
   }
 
-  const same = (left, right) => left.version === right.version && left.build === right.build;
+  const same = (left, right) =>
+    left.version === right.version && left.build === right.build;
   const currentIos = { version: identity.version, build: identity.build };
-  const nextIos = { version: nextVersion(identity.version), build: buildNumber(identity.build + 1) };
+  const nextIos = {
+    version: nextVersion(identity.version),
+    build: buildNumber(identity.build + 1),
+  };
   const currentAndroid = prior?.android.current ?? android;
-  if (currentAndroid.build < 1 || currentAndroid.build >= 2100000000) fail('Invalid Android version code.');
-  const nextAndroid = { version: nextVersion(currentAndroid.version), build: buildNumber(currentAndroid.build + 1) };
+  if (currentAndroid.build < 1 || currentAndroid.build >= 2100000000)
+    fail("Invalid Android version code.");
+  const nextAndroid = {
+    version: nextVersion(currentAndroid.version),
+    build: buildNumber(currentAndroid.build + 1),
+  };
 
-  if ((!same(ios, currentIos) && !(prior && same(ios, nextIos))) ||
-      (!same(android, currentAndroid) && !same(android, nextAndroid))) {
-    fail('Release source differs from the confirmed version update; source preserved.');
+  if (
+    (!same(ios, currentIos) && !(prior && same(ios, nextIos))) ||
+    (!same(android, currentAndroid) && !same(android, nextAndroid))
+  ) {
+    fail(
+      "Release source differs from the confirmed version update; source preserved.",
+    );
   }
 
   const update = new Update();
   plan(update, nextIos, nextAndroid, currentAndroid);
-  const receipt = { ...identity, nextVersion: nextIos.version, nextBuild: nextIos.build,
-    android: { current: currentAndroid, next: nextAndroid } };
-  if (!prior) atomicWrite(record, JSON.stringify({ ...receipt, pending: true }, null, 2) + '\n');
+  const receipt = {
+    ...identity,
+    nextVersion: nextIos.version,
+    nextBuild: nextIos.build,
+    android: { current: currentAndroid, next: nextAndroid },
+  };
+  if (!prior)
+    atomicWrite(
+      record,
+      JSON.stringify({ ...receipt, pending: true }, null, 2) + "\n",
+    );
   update.apply();
-  atomicWrite(record, JSON.stringify(receipt, null, 2) + '\n');
-  console.log('Exact TestFlight registration confirmed. Next iOS and Android versions recorded.');
+  atomicWrite(record, JSON.stringify(receipt, null, 2) + "\n");
+  console.log(
+    "Exact TestFlight registration confirmed. Next iOS and Android versions recorded.",
+  );
 }
 
 async function confirm(version, number, destination, initialize) {
   versionParts(version);
   const build = buildNumber(number);
-  if (!destination) fail('Provide a receipt file in the retained release directory.');
+  if (!destination)
+    fail("Provide a receipt file in the retained release directory.");
   const appId = await appIdentity();
   const builds = await iosBuilds(appId, initialize ? undefined : build);
-  const matches = builds.filter(row => row.build === build && compareVersions(row.version, version) === 0 && row.state === 'VALID');
-  if (matches.length !== 1) fail('Apple has not confirmed the exact TestFlight build as valid.');
-  if (initialize && builds.some(row => row.build > build)) fail('Use the highest registered iOS build for migration.');
+  const matches = builds.filter(
+    (row) =>
+      row.build === build &&
+      compareVersions(row.version, version) === 0 &&
+      row.state === "VALID",
+  );
+  if (matches.length !== 1)
+    fail("Apple has not confirmed the exact TestFlight build as valid.");
+  if (initialize && builds.some((row) => row.build > build))
+    fail("Use the highest registered iOS build for migration.");
   const record = path.resolve(destination);
   fs.accessSync(path.dirname(record), fs.constants.W_OK);
-  const lock = fs.openSync(lockFile, 'wx');
+  const lock = fs.openSync(lockFile, "wx");
   try {
     const source = readSource();
-    const identity = { appId, bundleId: settings.bundle, appleBuildId: matches[0].id, version, build };
+    const identity = {
+      appId,
+      bundleId: settings.bundle,
+      appleBuildId: matches[0].id,
+      version,
+      build,
+    };
     if (initialize) {
-      if (!pendingMigration()) fail('PicQly local version migration is already complete.');
-      if (builds.some(row => compareVersions(row.version, version) > 0)) {
-        fail('Confirm the latest iOS marketing version before migration.');
+      if (!pendingMigration())
+        fail("PicQly local version migration is already complete.");
+      if (builds.some((row) => compareVersions(row.version, version) > 0)) {
+        fail("Confirm the latest iOS marketing version before migration.");
       }
-      const next = { version: nextVersion(version), build: buildNumber(build + 1) };
-      if (compareVersions(source.version, next.version) > 0) fail('Local marketing version is ahead of the migration target.');
-      const prior = fs.existsSync(record) ? JSON.parse(fs.readFileSync(record, 'utf8')) : null;
-      if (prior && (!prior.migration || Object.entries(identity).some(([key, value]) => prior[key] !== value))) {
-        fail('Migration receipt conflicts with the confirmed build.');
+      const next = {
+        version: nextVersion(version),
+        build: buildNumber(build + 1),
+      };
+      if (compareVersions(source.version, next.version) > 0)
+        fail("Local marketing version is ahead of the migration target.");
+      const prior = fs.existsSync(record)
+        ? JSON.parse(fs.readFileSync(record, "utf8"))
+        : null;
+      if (
+        prior &&
+        (!prior.migration ||
+          Object.entries(identity).some(([key, value]) => prior[key] !== value))
+      ) {
+        fail("Migration receipt conflicts with the confirmed build.");
       }
       const update = new Update();
       update.add(settings.source, source.before, source.change(next));
-      const plistFile = 'ios/PicQly/Info.plist';
+      const plistFile = "ios/PicQly/Info.plist";
       const plist = read(plistFile);
-      const withVersion = replaceOnce(plist, /(<key>CFBundleShortVersionString<\/key>\s*<string>)[^<]+(<\/string>)/,
-        (_, prefix, suffix) => prefix + '$(MARKETING_VERSION)' + suffix);
-      update.add(plistFile, plist, replaceOnce(withVersion, /(<key>CFBundleVersion<\/key>\s*<string>)[^<]+(<\/string>)/,
-        (_, prefix, suffix) => prefix + '$(CURRENT_PROJECT_VERSION)' + suffix));
-      update.add('scripts/ios-version-migration.json', read('scripts/ios-version-migration.json'), '{ "pending": false }\n');
-      if (!prior) atomicWrite(record, JSON.stringify({ ...identity, migration: true,
-        nextVersion: next.version, nextBuild: next.build }, null, 2) + '\n');
+      const withVersion = replaceOnce(
+        plist,
+        /(<key>CFBundleShortVersionString<\/key>\s*<string>)[^<]+(<\/string>)/,
+        (_, prefix, suffix) => prefix + "$(MARKETING_VERSION)" + suffix,
+      );
+      update.add(
+        plistFile,
+        plist,
+        replaceOnce(
+          withVersion,
+          /(<key>CFBundleVersion<\/key>\s*<string>)[^<]+(<\/string>)/,
+          (_, prefix, suffix) => prefix + "$(CURRENT_PROJECT_VERSION)" + suffix,
+        ),
+      );
+      update.add(
+        "scripts/ios-version-migration.json",
+        read("scripts/ios-version-migration.json"),
+        '{ "pending": false }\n',
+      );
+      if (!prior)
+        atomicWrite(
+          record,
+          JSON.stringify(
+            {
+              ...identity,
+              migration: true,
+              nextVersion: next.version,
+              nextBuild: next.build,
+            },
+            null,
+            2,
+          ) + "\n",
+        );
       update.apply();
-      console.log('Confirmed the latest Apple build and initialized PicQly local iOS versions.');
+      console.log(
+        "Confirmed the latest Apple build and initialized PicQly local iOS versions.",
+      );
       return;
     }
-    if (pendingMigration()) fail('Confirm the latest registered TestFlight build with --initialize.');
-    const configFile = 'app.json';
+    if (pendingMigration())
+      fail("Confirm the latest registered TestFlight build with --initialize.");
+    const configFile = "app.json";
     const { expo } = JSON.parse(read(configFile));
-    if (expo.ios.bundleIdentifier !== settings.bundle) fail('iOS source identity differs.');
-    const android = { version: expo.android.version, build: buildNumber(expo.android.versionCode) };
-    advanceConfirmedRelease(record, identity, source, android, (update, nextIos, nextAndroid) => {
-      update.add(settings.source, source.before, source.change(nextIos));
-      update.json(configFile, ({ expo: target }) => {
-        target.android.version = nextAndroid.version;
-        target.android.versionCode = nextAndroid.build;
-      });
-    });
+    if (expo.ios.bundleIdentifier !== settings.bundle)
+      fail("iOS source identity differs.");
+    const android = {
+      version: expo.android.version,
+      build: buildNumber(expo.android.versionCode),
+    };
+    advanceConfirmedRelease(
+      record,
+      identity,
+      source,
+      android,
+      (update, nextIos, nextAndroid) => {
+        update.add(settings.source, source.before, source.change(nextIos));
+        update.json(configFile, ({ expo: target }) => {
+          target.android.version = nextAndroid.version;
+          target.android.versionCode = nextAndroid.build;
+        });
+      },
+    );
   } finally {
     fs.closeSync(lock);
     fs.unlinkSync(lockFile);
@@ -292,23 +481,30 @@ async function confirm(version, number, destination, initialize) {
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args[0] === '--eas-source-check') {
-    if (process.env.EAS_BUILD_PLATFORM !== 'ios') return;
+  if (args[0] === "--eas-source-check") {
+    if (process.env.EAS_BUILD_PLATFORM !== "ios") return;
     assertLocalVersionSource();
-    if (pendingMigration()) fail('Confirm the latest Apple TestFlight registration before the first local-version build.');
+    if (pendingMigration())
+      fail(
+        "Confirm the latest Apple TestFlight registration before the first local-version build.",
+      );
     const source = readSource();
     versionParts(source.version);
     return;
   }
   assertLocalVersionSource();
-  if (args[0] === '--preflight' && args.length === 1) return preflight(readSource());
-  const initialize = args[0] === '--initialize';
+  if (args[0] === "--preflight" && args.length === 1)
+    return preflight(readSource());
+  const initialize = args[0] === "--initialize";
   if (initialize) args.shift();
-  if (args.length !== 3) fail('Expected --preflight or [--initialize] <version> <build> <receipt.json>.');
+  if (args.length !== 3)
+    fail(
+      "Expected --preflight or [--initialize] <version> <build> <receipt.json>.",
+    );
   return confirm(...args, initialize);
 }
 
-main().catch(error => {
+main().catch((error) => {
   console.error(error.message);
   process.exitCode = 1;
 });

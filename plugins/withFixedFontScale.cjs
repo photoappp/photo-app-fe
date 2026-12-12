@@ -3,11 +3,17 @@
    - MainActivity: 화면(Activity) 리소스
    - MainApplication: React Native가 네이티브 뷰를 만들 때 쓰는 컨텍스트가 Application 기반이라 여기도 필요
    expo prebuild 시 두 파일에 attachBaseContext 재정의를 추가(이미 있으면 건너뜀) by yen */
-const { withMainActivity, withMainApplication } = require('expo/config-plugins');
+const {
+  withMainActivity,
+  withMainApplication,
+} = require("expo/config-plugins");
 
-const MARKER = 'withFixedFontScale';
+const MARKER = "withFixedFontScale";
 
-const IMPORTS = ['import android.content.Context', 'import android.content.res.Configuration'];
+const IMPORTS = [
+  "import android.content.Context",
+  "import android.content.res.Configuration",
+];
 
 const OVERRIDE = `
   // ${MARKER}: 시스템 글꼴 크기 무시(fontScale 1.0 고정)
@@ -21,39 +27,43 @@ const OVERRIDE = `
 const addOverride = (contents, classPattern, fileLabel) => {
   if (contents.includes(MARKER)) return contents;
   let src = contents;
-  const missing = IMPORTS.filter(line => !src.includes(line));
+  const missing = IMPORTS.filter((line) => !src.includes(line));
   if (missing.length > 0) {
-    src = src.replace(/^(package [^\n]+\n)/m, `$1\n${missing.join('\n')}\n`);
+    src = src.replace(/^(package [^\n]+\n)/m, `$1\n${missing.join("\n")}\n`);
   }
-  src = src.replace(classPattern, match => `${match}${OVERRIDE}`);
+  src = src.replace(classPattern, (match) => `${match}${OVERRIDE}`);
   if (!src.includes(MARKER)) {
-    throw new Error(`withFixedFontScale: class declaration not found in ${fileLabel}`);
+    throw new Error(
+      `withFixedFontScale: class declaration not found in ${fileLabel}`,
+    );
   }
   return src;
 };
 
 const assertKotlin = (mod, fileLabel) => {
-  if (mod.modResults.language !== 'kt') {
-    throw new Error(`withFixedFontScale: only Kotlin ${fileLabel} is supported`);
+  if (mod.modResults.language !== "kt") {
+    throw new Error(
+      `withFixedFontScale: only Kotlin ${fileLabel} is supported`,
+    );
   }
 };
 
 module.exports = function withFixedFontScale(config) {
-  config = withMainActivity(config, mod => {
-    assertKotlin(mod, 'MainActivity');
+  config = withMainActivity(config, (mod) => {
+    assertKotlin(mod, "MainActivity");
     mod.modResults.contents = addOverride(
       mod.modResults.contents,
       /class MainActivity\s*:\s*ReactActivity\(\)\s*\{/,
-      'MainActivity',
+      "MainActivity",
     );
     return mod;
   });
-  return withMainApplication(config, mod => {
-    assertKotlin(mod, 'MainApplication');
+  return withMainApplication(config, (mod) => {
+    assertKotlin(mod, "MainApplication");
     mod.modResults.contents = addOverride(
       mod.modResults.contents,
       /class MainApplication\s*:\s*Application\(\)\s*,\s*ReactApplication\s*\{/,
-      'MainApplication',
+      "MainApplication",
     );
     return mod;
   });

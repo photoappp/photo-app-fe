@@ -57,18 +57,24 @@ export default function RewardPopup({
   const { language, t } = useI18n();
   const insets = useSafeAreaInsets();
   const watchDisabled = status !== "ready";
-  const statusText = status === "preparing"
-    ? t("locationRewardPreparing")
-    : status === "loadFailed" ? t("rewardAdLoadFailed")
-    : status === "unavailable" || status === "retryable"
-      ? t("locationRewardUnavailable") : "";
+  const statusText =
+    status === "preparing"
+      ? t("locationRewardPreparing")
+      : status === "loadFailed"
+        ? t("rewardAdLoadFailed")
+        : status === "unavailable" || status === "retryable"
+          ? t("locationRewardUnavailable")
+          : "";
 
   useEffect(() => {
     if (!visible) return;
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      onClose();
-      return true;
-    });
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        onClose();
+        return true;
+      },
+    );
     return () => subscription.remove();
   }, [onClose, visible]);
 
@@ -77,19 +83,24 @@ export default function RewardPopup({
   const preparing = status === "preparing" || status === "loadFailed";
   const watchLabel = preparing
     ? t("rewardAdPreparingLabel")
-    : isLocation && language === "ko" ? "광고 보기" : t("watchAd");
+    : isLocation && language === "ko"
+      ? "광고 보기"
+      : t("watchAd");
 
   return (
     <View style={styles.overlayFill}>
-      <View style={[
-        styles.backdrop,
-        {
-          paddingTop: insets.top + 12,
-          paddingBottom: insets.bottom + 12,
-          paddingLeft: insets.left + 24,
-          paddingRight: insets.right + 24,
-        },
-      ]} collapsable={false}>
+      <View
+        style={[
+          styles.backdrop,
+          {
+            paddingTop: insets.top + 12,
+            paddingBottom: insets.bottom + 12,
+            paddingLeft: insets.left + 24,
+            paddingRight: insets.right + 24,
+          },
+        ]}
+        collapsable={false}
+      >
         <View style={styles.card} accessibilityViewIsModal>
           <ScrollView style={styles.cardScroll} bounces={false}>
             <LinearGradient
@@ -110,9 +121,7 @@ export default function RewardPopup({
                 <Ionicons name="gift" size={36} color="#FFFFFF" />
               </View>
               <Text style={styles.title}>
-                {isLocation ? t("locationRewardTitle") : t(
-                  "rewardPopupTitle",
-                )}
+                {isLocation ? t("locationRewardTitle") : t("rewardPopupTitle")}
               </Text>
             </LinearGradient>
             <View style={styles.body}>
@@ -125,17 +134,29 @@ export default function RewardPopup({
                 >
                   {t("locationRewardDescription")}
                 </Text>
-              ) : BENEFITS.map((benefit) => (
-                <View key={benefit.labelKey} style={styles.benefitRow}>
-                  <View style={[styles.benefitIcon, { backgroundColor: benefit.color }]}>
-                    <Ionicons name={benefit.icon} size={18} color="#FFFFFF" />
+              ) : (
+                BENEFITS.map((benefit) => (
+                  <View key={benefit.labelKey} style={styles.benefitRow}>
+                    <View
+                      style={[
+                        styles.benefitIcon,
+                        { backgroundColor: benefit.color },
+                      ]}
+                    >
+                      <Ionicons name={benefit.icon} size={18} color="#FFFFFF" />
+                    </View>
+                    <Text style={styles.benefitLabel}>
+                      {t(benefit.labelKey)}
+                    </Text>
                   </View>
-                  <Text style={styles.benefitLabel}>{t(benefit.labelKey)}</Text>
-                </View>
-              ))}
+                ))
+              )}
               <View style={styles.adStatus}>
                 {statusText ? (
-                  <Text accessibilityLiveRegion="polite" style={styles.adStatusText}>
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={styles.adStatusText}
+                  >
                     {statusText}
                   </Text>
                 ) : null}
@@ -146,7 +167,10 @@ export default function RewardPopup({
                 disabled={watchDisabled}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: watchDisabled }}
-                style={[styles.watchButtonWrap, watchDisabled && styles.disabledWatchButton]}
+                style={[
+                  styles.watchButtonWrap,
+                  watchDisabled && styles.disabledWatchButton,
+                ]}
               >
                 <LinearGradient
                   colors={["#2B7FFF", "#AD46FF"]}

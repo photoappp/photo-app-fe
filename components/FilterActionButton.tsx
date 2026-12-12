@@ -8,7 +8,14 @@ const lightColors = ["#205DDD", "#804FE0"] as const;
 const lightPressedColors = ["#1D4DB1", "#683EBC"] as const;
 const disabledColors = ["#E7ECF5", "#E7ECF5"] as const;
 
-export function FilterActionButton({ label, onPress, selected, lighter = false, disabled = false, temporarilyBlocked = false }: {
+export function FilterActionButton({
+  label,
+  onPress,
+  selected,
+  lighter = false,
+  disabled = false,
+  temporarilyBlocked = false,
+}: {
   label: string;
   onPress: () => void;
   selected?: boolean;
@@ -21,7 +28,10 @@ export function FilterActionButton({ label, onPress, selected, lighter = false, 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ selected, disabled: disabled || temporarilyBlocked }}
+      accessibilityState={{
+        selected,
+        disabled: disabled || temporarilyBlocked,
+      }}
       disabled={disabled || temporarilyBlocked}
       hitSlop={{ top: 4, bottom: 4, left: 0, right: 0 }}
       onPress={onPress}
@@ -30,15 +40,19 @@ export function FilterActionButton({ label, onPress, selected, lighter = false, 
         <LinearGradient
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0 }}
-          colors={disabled ? disabledColors : pressed ? pressedGradient : idleGradient}
+          colors={
+            disabled ? disabledColors : pressed ? pressedGradient : idleGradient
+          }
           style={styles.body}
         >
-          <Text style={[
-            styles.label,
-            pressed && styles.pressedLabel,
-            selected && styles.selectedLabel,
-            disabled && styles.disabledLabel,
-          ]}>
+          <Text
+            style={[
+              styles.label,
+              pressed && styles.pressedLabel,
+              selected && styles.selectedLabel,
+              disabled && styles.disabledLabel,
+            ]}
+          >
             {label}
           </Text>
         </LinearGradient>
@@ -48,8 +62,19 @@ export function FilterActionButton({ label, onPress, selected, lighter = false, 
 }
 
 const styles = StyleSheet.create({
-  body: { minHeight: 44, padding: 8, justifyContent: "center", alignItems: "center", borderRadius: 15 },
-  label: { fontSize: 15, fontWeight: "400", color: "#FFFFFF", textAlign: "center" },
+  body: {
+    minHeight: 44,
+    padding: 8,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: 15,
+  },
+  label: {
+    fontSize: 15,
+    fontWeight: "400",
+    color: "#FFFFFF",
+    textAlign: "center",
+  },
   pressedLabel: { color: "#DCEAFF", fontWeight: "700" },
   selectedLabel: { color: "#FFEB3B" },
   disabledLabel: { color: "#475569" },

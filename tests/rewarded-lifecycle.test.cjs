@@ -14,7 +14,11 @@ const { outputText } = ts.transpileModule(readFileSync(source, "utf8"), {
 function createHarness() {
   let time = 1;
   let nextTimer = 0;
-  let consent = { allowed: true, privacyOptionsOpen: false, initializationFailed: false };
+  let consent = {
+    allowed: true,
+    privacyOptionsOpen: false,
+    initializationFailed: false,
+  };
   let status;
   let consentListener;
   const timers = new Map();
@@ -33,7 +37,10 @@ function createHarness() {
     },
     "react-native": {
       Platform: { OS: "android" },
-      AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+      AppState: {
+        currentState: "active",
+        addEventListener: () => ({ remove() {} }),
+      },
     },
     "react-native-google-mobile-ads": {
       AdEventType: adEvents,
@@ -55,8 +62,12 @@ function createHarness() {
               listeners.set(event, callback);
               return () => listeners.delete(event);
             },
-            load() { ad.loads += 1; },
-            async show() { ad.shows += 1; },
+            load() {
+              ad.loads += 1;
+            },
+            async show() {
+              ad.shows += 1;
+            },
           };
           ads.push(ad);
           return ad;
@@ -71,16 +82,24 @@ function createHarness() {
       getAdsConsentState: () => consent,
       subscribeToAdsConsent(listener) {
         consentListener = listener;
-        return () => { consentListener = undefined; };
+        return () => {
+          consentListener = undefined;
+        };
       },
       retryAdsInitialization: async () => false,
     },
   };
   const network = {};
-  const networkSource = readFileSync(path.join(path.dirname(source), "adNetwork.ts"), "utf8");
-  runInNewContext(ts.transpileModule(networkSource, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS },
-  }).outputText, { exports: network, require: (name) => dependencies[name] });
+  const networkSource = readFileSync(
+    path.join(path.dirname(source), "adNetwork.ts"),
+    "utf8",
+  );
+  runInNewContext(
+    ts.transpileModule(networkSource, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS },
+    }).outputText,
+    { exports: network, require: (name) => dependencies[name] },
+  );
   dependencies["@/lib/ads/adNetwork"] = network;
   runInNewContext(outputText, {
     exports,
@@ -104,10 +123,16 @@ function createHarness() {
     onOpened() {},
     onShowFailed() {},
     onOpenTimeout() {},
-    onStatus: (value) => { status = value; },
+    onStatus: (value) => {
+      status = value;
+    },
   });
   return {
-    ads, rewards, shows, closed, stop,
+    ads,
+    rewards,
+    shows,
+    closed,
+    stop,
     status: () => status,
     retry: exports.retryRewardedAd,
     show: exports.showRewardedAd,
@@ -154,7 +179,13 @@ test("eligible privacy close replaces an invalidated ad once after its own SDK r
   assert.equal(h.status(), "preparing");
   h.ads[1].emit("loaded");
   assert.equal(h.status(), "ready");
-  assert.deepEqual(h.ads.map(ad => [ad.loads, ad.shows]), [[1, 0], [1, 0]]);
+  assert.deepEqual(
+    h.ads.map((ad) => [ad.loads, ad.shows]),
+    [
+      [1, 0],
+      [1, 0],
+    ],
+  );
 });
 
 test("an eligible privacy close replaces ready inventory but does not restart a spent load budget", async (t) => {

@@ -22,7 +22,10 @@ export function useSlideshowWarmup() {
 
   /* 첫 장을 미리 디코딩하고 끝나면 resolve(실패/시간 초과여도 resolve — 슬라이드쇼는 항상 시작) */
   const warmUp = useCallback(
-    (nextUri: string | null | undefined, timeoutMs: number = WARMUP_TIMEOUT_MS) =>
+    (
+      nextUri: string | null | undefined,
+      timeoutMs: number = WARMUP_TIMEOUT_MS,
+    ) =>
       new Promise<void>((resolve) => {
         if (!nextUri) {
           resolve();

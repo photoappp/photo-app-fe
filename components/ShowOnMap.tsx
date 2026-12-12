@@ -4,7 +4,10 @@ import { useSlideshowTime } from "@/components/context/SlideshowTimeContext";
 import { CARTO_API_KEY } from "@/constants/env";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
 /* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩 by yen */
-import { useSlideshowWarmup, WARMUP_WAIT_UNTIL_READY_MS } from "@/components/SlideshowWarmup";
+import {
+  useSlideshowWarmup,
+  WARMUP_WAIT_UNTIL_READY_MS,
+} from "@/components/SlideshowWarmup";
 import { recordAnalyticsEvent } from "@/lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import IconMapPin from "@/assets/icons/ic_map_pin.svg";
@@ -52,7 +55,7 @@ type Props = {
 const FALLBACK_MARKER_URI =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(
-    "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='100%' height='100%' rx='16' ry='16' fill='#EEF2FF'/><circle cx='40' cy='40' r='14' fill='#6366F1'/></svg>"
+    "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='100%' height='100%' rx='16' ry='16' fill='#EEF2FF'/><circle cx='40' cy='40' r='14' fill='#6366F1'/></svg>",
   );
 
 /* 2026.05.27 ph:// URI 변형(/L0/001, query)을 안전하게 정규화해 마커/상세 로딩에서 동일 assetId를 쓰도록 보강 by June */
@@ -80,8 +83,6 @@ type ViewportBounds = {
   east: number;
   west: number;
 } | null;
-
-
 
 export default function MapView({
   images,
@@ -174,7 +175,12 @@ export default function MapView({
         });
       }, slideshowDelayMs);
     },
-    [clearSlideshowTimer, closeDetailSlideshow, detailUris.length, slideshowDelayMs],
+    [
+      clearSlideshowTimer,
+      closeDetailSlideshow,
+      detailUris.length,
+      slideshowDelayMs,
+    ],
   );
 
   /* 2026.11.30 슬라이드쇼 화면으로 바꾸기 전에 현재 장을 같은 크기로 미리 디코딩해 전환 시 검은 화면을 없앰 by yen */
@@ -191,7 +197,13 @@ export default function MapView({
     if (token !== slideshowRunTokenRef.current) return;
     setSlideshowOn(true);
     scheduleNextDetailSlide(token);
-  }, [clearSlideshowTimer, detailIndex, detailUris, scheduleNextDetailSlide, warmUpSlideshow]);
+  }, [
+    clearSlideshowTimer,
+    detailIndex,
+    detailUris,
+    scheduleNextDetailSlide,
+    warmUpSlideshow,
+  ]);
 
   const isFallbackMarker = (markerUri: string | undefined) =>
     !markerUri || markerUri === FALLBACK_MARKER_URI;
@@ -255,7 +267,9 @@ export default function MapView({
         west = Math.min(west, lng);
       }
     }
-    return north === -Infinity || east === -Infinity ? null : { north, south, east, west };
+    return north === -Infinity || east === -Infinity
+      ? null
+      : { north, south, east, west };
   }, [coordinates, viewportBounds]);
 
   const displayMarkers = useMemo(() => {
@@ -294,7 +308,7 @@ export default function MapView({
       0.000001,
       effectiveBounds.west <= effectiveBounds.east
         ? effectiveBounds.east - effectiveBounds.west
-        : (180 - effectiveBounds.west) + (effectiveBounds.east + 180),
+        : 180 - effectiveBounds.west + (effectiveBounds.east + 180),
     );
 
     const zoom = mapZoom || 2;
@@ -303,10 +317,7 @@ export default function MapView({
       MAP_MARKER_VISIBLE_THUMBNAIL_MAX,
       Math.max(6, Math.round(8 + Math.max(0, zoom - 6) * 2)),
     );
-    const cols = Math.max(
-      1,
-      Math.round(Math.sqrt(budget + densityBias * 1.5)),
-    );
+    const cols = Math.max(1, Math.round(Math.sqrt(budget + densityBias * 1.5)));
     const rows = Math.max(1, Math.ceil((budget + densityBias) / cols));
 
     const clusters = new Map<
@@ -324,9 +335,15 @@ export default function MapView({
         effectiveBounds,
       );
       const lngBase = effectiveBounds.west;
-      const east = effectiveBounds.east < lngBase ? effectiveBounds.east + 360 : effectiveBounds.east;
-      const inView = latitude >= effectiveBounds.south && latitude <= effectiveBounds.north &&
-        lngAdjusted >= lngBase && lngAdjusted <= east;
+      const east =
+        effectiveBounds.east < lngBase
+          ? effectiveBounds.east + 360
+          : effectiveBounds.east;
+      const inView =
+        latitude >= effectiveBounds.south &&
+        latitude <= effectiveBounds.north &&
+        lngAdjusted >= lngBase &&
+        lngAdjusted <= east;
       const lngNorm = Math.min(
         0.999999,
         Math.max(0, (lngAdjusted - lngBase) / lngSpan),
@@ -334,10 +351,18 @@ export default function MapView({
       const row = Math.min(rows - 1, Math.floor(latNorm * rows));
       const col = Math.min(cols - 1, Math.floor(lngNorm * cols));
       const key = `${row}:${col}`;
-      const bucket = clusters.get(key) ?? { items: [], latest: null, representativeInView: false };
+      const bucket = clusters.get(key) ?? {
+        items: [],
+        latest: null,
+        representativeInView: false,
+      };
       bucket.items.push(coord);
       // An off-screen photo can share an edge cell with a visible photo.
-      if (inView !== bucket.representativeInView ? inView : isBetterRepresentative(coord, bucket.latest)) {
+      if (
+        inView !== bucket.representativeInView
+          ? inView
+          : isBetterRepresentative(coord, bucket.latest)
+      ) {
         bucket.latest = coord;
         bucket.representativeInView = inView;
       }
@@ -355,7 +380,9 @@ export default function MapView({
             const leftTaken = getTakenAtValue(left);
             const rightTaken = getTakenAtValue(right);
             if (leftTaken !== rightTaken) return rightTaken - leftTaken;
-            return String(left.sourceUri ?? "").localeCompare(String(right.sourceUri ?? ""));
+            return String(left.sourceUri ?? "").localeCompare(
+              String(right.sourceUri ?? ""),
+            );
           })
           .map((item) => ({
             sourceUri: item.sourceUri,
@@ -386,7 +413,8 @@ export default function MapView({
   );
 
   const thumbnailCandidates = useMemo(() => {
-    if (!coordinatesReady || !effectiveBounds || displayMarkers.length === 0) return [];
+    if (!coordinatesReady || !effectiveBounds || displayMarkers.length === 0)
+      return [];
 
     const zoom = mapZoom || 2;
     const budget =
@@ -410,13 +438,16 @@ export default function MapView({
       0.000001,
       effectiveBounds.west <= effectiveBounds.east
         ? effectiveBounds.east - effectiveBounds.west
-        : (180 - effectiveBounds.west) + (effectiveBounds.east + 180),
+        : 180 - effectiveBounds.west + (effectiveBounds.east + 180),
     );
 
     const scoreMarker = (marker: (typeof displayMarkers)[number]) => {
       const latNorm = Math.min(
         1,
-        Math.max(0, (Number(marker.latitude) - effectiveBounds.south) / latSpan),
+        Math.max(
+          0,
+          (Number(marker.latitude) - effectiveBounds.south) / latSpan,
+        ),
       );
       const lngAdjusted = normalizeLongitudeForBounds(
         Number(marker.longitude),
@@ -431,11 +462,17 @@ export default function MapView({
       const dy = lngNorm - 0.5;
       const centerScore = 1 - Math.min(1, Math.sqrt(dx * dx + dy * dy) * 1.35);
       const takenAt = Number(marker.takenAt);
-      const recencyScore =
-        Number.isFinite(takenAt)
-          ? Math.max(0, Math.min(1, (takenAt - minTaken) / Math.max(1, maxTaken - minTaken)))
-          : 0.5;
-      const clusterPenalty = marker.count > 1 ? Math.min(0.45, (marker.count - 1) * 0.12) : 0;
+      const recencyScore = Number.isFinite(takenAt)
+        ? Math.max(
+            0,
+            Math.min(
+              1,
+              (takenAt - minTaken) / Math.max(1, maxTaken - minTaken),
+            ),
+          )
+        : 0.5;
+      const clusterPenalty =
+        marker.count > 1 ? Math.min(0.45, (marker.count - 1) * 0.12) : 0;
       return centerScore * 2.2 + recencyScore - clusterPenalty;
     };
 
@@ -454,9 +491,7 @@ export default function MapView({
       const merged = next.map((coord) => {
         const prevCoord = prevByUri.get(coord.sourceUri);
         const nextThumbnailUri =
-          coord.thumbnailUri ??
-          prevCoord?.thumbnailUri ??
-          null;
+          coord.thumbnailUri ?? prevCoord?.thumbnailUri ?? null;
         if (
           prevCoord &&
           !isFallbackMarker(prevCoord.markerUri) &&
@@ -582,7 +617,8 @@ export default function MapView({
               longitude,
               city: img.city,
               country: img.country,
-              countryCode: img.countryCode || lookupCountryCode(latitude, longitude),
+              countryCode:
+                img.countryCode || lookupCountryCode(latitude, longitude),
               takenAt: img.takenAt ?? null,
             };
           })
@@ -611,7 +647,12 @@ export default function MapView({
   }, [visible, imagesSignature, images]);
 
   useEffect(() => {
-    if (!visible || !coordinatesReady || displayMarkers.length === 0 || !viewportBounds) {
+    if (
+      !visible ||
+      !coordinatesReady ||
+      displayMarkers.length === 0 ||
+      !viewportBounds
+    ) {
       return;
     }
 
@@ -622,9 +663,9 @@ export default function MapView({
       const runToken = viewportRequestTokenRef.current + 1;
       viewportRequestTokenRef.current = runToken;
 
-    const targetMarkers = thumbnailCandidates.filter(
-      (marker) => marker.markerUri === FALLBACK_MARKER_URI,
-    );
+      const targetMarkers = thumbnailCandidates.filter(
+        (marker) => marker.markerUri === FALLBACK_MARKER_URI,
+      );
 
       if (targetMarkers.length === 0) {
         setThumbnailLoading(false);
@@ -639,7 +680,8 @@ export default function MapView({
             start < targetMarkers.length;
             start += MAP_MARKER_THUMBNAIL_BATCH_SIZE
           ) {
-            if (cancelled || runToken !== viewportRequestTokenRef.current) return;
+            if (cancelled || runToken !== viewportRequestTokenRef.current)
+              return;
 
             const batch = targetMarkers.slice(
               start,
@@ -657,12 +699,15 @@ export default function MapView({
               }),
             );
 
-            if (cancelled || runToken !== viewportRequestTokenRef.current) return;
+            if (cancelled || runToken !== viewportRequestTokenRef.current)
+              return;
 
             const resolved = new Map(
               settled
                 .filter(
-                  (r): r is PromiseFulfilledResult<{
+                  (
+                    r,
+                  ): r is PromiseFulfilledResult<{
                     sourceUri: string;
                     thumbnailUri: string;
                   } | null> => r.status === "fulfilled" && !!r.value,
@@ -672,15 +717,15 @@ export default function MapView({
 
             if (resolved.size > 0) {
               setCoordinates((prev) => {
-      const next = prev.map((coord) => {
-        const thumbnailUri = resolved.get(coord.sourceUri);
-        if (!thumbnailUri) return coord;
-        return {
-          ...coord,
-          thumbnailUri,
-          markerUri: thumbnailUri,
-        };
-      });
+                const next = prev.map((coord) => {
+                  const thumbnailUri = resolved.get(coord.sourceUri);
+                  if (!thumbnailUri) return coord;
+                  return {
+                    ...coord,
+                    thumbnailUri,
+                    markerUri: thumbnailUri,
+                  };
+                });
                 const prevSig = JSON.stringify(prev);
                 const nextSig = JSON.stringify(next);
                 return prevSig === nextSig ? prev : next;
@@ -715,8 +760,11 @@ export default function MapView({
   );
 
   useEffect(() => {
-    if (!visible || !coordinatesReady || !webViewRef.current || !webViewLoaded) return;
-    const payload = JSON.stringify(displayMarkers).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    if (!visible || !coordinatesReady || !webViewRef.current || !webViewLoaded)
+      return;
+    const payload = JSON.stringify(displayMarkers)
+      .replace(/\\/g, "\\\\")
+      .replace(/'/g, "\\'");
     const shouldFit = hasAutoFitMapRef.current ? "false" : "true";
     webViewRef.current.injectJavaScript(`
       if (window.setCoordinates) {
@@ -727,7 +775,13 @@ export default function MapView({
     if (!hasAutoFitMapRef.current && displayMarkers.length > 0) {
       hasAutoFitMapRef.current = true;
     }
-  }, [coordSignature, coordinatesReady, displayMarkers, visible, webViewLoaded]);
+  }, [
+    coordSignature,
+    coordinatesReady,
+    displayMarkers,
+    visible,
+    webViewLoaded,
+  ]);
 
   const highlightedCountryCodes = useMemo(() => {
     const codes = new Set<string>();
@@ -743,13 +797,22 @@ export default function MapView({
 
     let countries: string[][][] = [];
     if (highlightedCountryCodes) {
-      const outlines = require("@/lib/geo/countries/map-outlines.json") as Record<string, string[][] | undefined>;
-      countries = highlightedCountryCodes.split(",")
+      const outlines =
+        require("@/lib/geo/countries/map-outlines.json") as Record<
+          string,
+          string[][] | undefined
+        >;
+      countries = highlightedCountryCodes
+        .split(",")
         .map((code) => outlines[code])
         .filter((outline) => outline !== undefined);
     }
     const payload = JSON.stringify(countries);
-    for (let offset = 0; offset < payload.length; offset += COUNTRY_OUTLINE_CHUNK_SIZE) {
+    for (
+      let offset = 0;
+      offset < payload.length;
+      offset += COUNTRY_OUTLINE_CHUNK_SIZE
+    ) {
       const end = offset + COUNTRY_OUTLINE_CHUNK_SIZE;
       const chunk = JSON.stringify(payload.slice(offset, end));
       webView.injectJavaScript(`
@@ -1071,15 +1134,18 @@ export default function MapView({
         void recordAnalyticsEvent("Location_Clicked");
         const sourcePhotos = Array.isArray(data.sourcePhotos)
           ? data.sourcePhotos
-          : [{
-              sourceUri: String(data.sourceUri ?? ""),
-              city: data.city,
-              country: data.country,
-              takenAt:
-                typeof data.takenAt === "number" && Number.isFinite(data.takenAt)
-                  ? data.takenAt
-                  : null,
-            }];
+          : [
+              {
+                sourceUri: String(data.sourceUri ?? ""),
+                city: data.city,
+                country: data.country,
+                takenAt:
+                  typeof data.takenAt === "number" &&
+                  Number.isFinite(data.takenAt)
+                    ? data.takenAt
+                    : null,
+              },
+            ];
         const sourceUris = sourcePhotos
           .map((item: any) => String(item?.sourceUri ?? ""))
           .filter(Boolean);
@@ -1089,7 +1155,8 @@ export default function MapView({
             city: item?.city,
             country: item?.country,
             takenAt:
-              typeof item?.takenAt === "number" && Number.isFinite(item?.takenAt)
+              typeof item?.takenAt === "number" &&
+              Number.isFinite(item?.takenAt)
                 ? item.takenAt
                 : null,
           }))
@@ -1137,7 +1204,8 @@ export default function MapView({
   const onPressShare = async () => {
     /* 2026.11.27 원본 사진 주소(ph:// / content://)로 공용 공유 함수 호출 — Android의 file:// 접두 오류 수정,
        캐시 복사본을 공유해 두 플랫폼 동일하게 동작 by yen */
-    const uri = detailItems[detailIndex]?.sourceUri || detailUris[detailIndex] || "";
+    const uri =
+      detailItems[detailIndex]?.sourceUri || detailUris[detailIndex] || "";
     if (!uri) return;
     try {
       await sharePhoto({
@@ -1161,7 +1229,9 @@ export default function MapView({
         text: t("delete"),
         style: "destructive",
         onPress: () => {
-          setCoordinates((prev) => prev.filter((c) => c.sourceUri !== currentSourceUri));
+          setCoordinates((prev) =>
+            prev.filter((c) => c.sourceUri !== currentSourceUri),
+          );
           setDetailVisible(false);
         },
       },
@@ -1231,7 +1301,9 @@ export default function MapView({
           ) : !coordinatesReady ? (
             <View style={styles.mapStatusOverlay}>
               <ActivityIndicator size="large" color="#6366F1" />
-              <Text style={styles.mapStatusText}>{t("loadingMapLocations")}</Text>
+              <Text style={styles.mapStatusText}>
+                {t("loadingMapLocations")}
+              </Text>
             </View>
           ) : coordinates.length === 0 ? (
             <View style={styles.mapStatusOverlay}>
@@ -1251,7 +1323,9 @@ export default function MapView({
             <View style={styles.mapThumbnailOverlay} pointerEvents="auto">
               <View style={styles.mapThumbnailBox}>
                 <ActivityIndicator size="small" color="#6366F1" />
-                <Text style={styles.mapThumbnailText}>{t("loadingMapThumbnails")}</Text>
+                <Text style={styles.mapThumbnailText}>
+                  {t("loadingMapThumbnails")}
+                </Text>
               </View>
             </View>
           ) : null}
@@ -1296,7 +1370,9 @@ export default function MapView({
             <View style={styles.detailLoadingOverlay} pointerEvents="auto">
               <View style={styles.detailLoadingCard}>
                 <ActivityIndicator size="large" color="#6366F1" />
-                <Text style={styles.detailLoadingText}>{t("preparingPhoto")}</Text>
+                <Text style={styles.detailLoadingText}>
+                  {t("preparingPhoto")}
+                </Text>
               </View>
             </View>
           ) : null}
@@ -1305,9 +1381,15 @@ export default function MapView({
           <PhotoDetailViewer
             visible={detailVisible && !detailLoading && detailUris.length > 0}
             images={detailUris.map((uri) => ({ uri }))}
-            imageIndex={Math.min(detailIndex, Math.max(detailUris.length - 1, 0))}
+            imageIndex={Math.min(
+              detailIndex,
+              Math.max(detailUris.length - 1, 0),
+            )}
             onImageIndexChange={(index) => {
-              const safeIndex = Math.max(0, Math.min(index, detailUris.length - 1));
+              const safeIndex = Math.max(
+                0,
+                Math.min(index, detailUris.length - 1),
+              );
               setDetailIndex(safeIndex);
             }}
             onRequestClose={() => {
@@ -1317,7 +1399,9 @@ export default function MapView({
               setDetailVisible(false);
             }}
             primaryButtonMode={slideshowOn ? "pause" : "play"}
-            onPressPrimary={slideshowOn ? pauseDetailSlideshow : startDetailSlideshow}
+            onPressPrimary={
+              slideshowOn ? pauseDetailSlideshow : startDetailSlideshow
+            }
             /* 2026.11.30 홈 슬라이드쇼와 동일하게: 재생 중에는 일시정지 버튼을 숨기고 닫기(✕)는 항상 표시 —
                닫기를 누르면 슬라이드쇼를 멈추고 지도로 돌아감(onRequestClose) by yen */
             showPrimaryButton={!slideshowOn}
@@ -1330,11 +1414,12 @@ export default function MapView({
             animationType="fade"
             presentationStyle="overFullScreen"
             dateText={fmtDateTime(detailItems[detailIndex]?.takenAt ?? null)}
-            locationText={
-              [detailItems[detailIndex]?.city, detailItems[detailIndex]?.country]
-                .filter(Boolean)
-                .join(", ")
-            }
+            locationText={[
+              detailItems[detailIndex]?.city,
+              detailItems[detailIndex]?.country,
+            ]
+              .filter(Boolean)
+              .join(", ")}
             onPressShare={onPressShare}
             onPressDelete={onPressDelete}
           />
@@ -1365,10 +1450,10 @@ const styles = StyleSheet.create({
     height: 48,
     borderRadius: 24,
     backgroundColor: "#FFFFFF",
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     shadowColor: "#000",
-    shadowOpacity: 0.10,
+    shadowOpacity: 0.1,
     shadowRadius: 16,
     shadowOffset: { width: 0, height: 8 },
   },

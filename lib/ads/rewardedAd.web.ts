@@ -1,5 +1,8 @@
 import { codexSideRewardPreview } from "./adBuildProfile";
-import type { loadRewardedAd as NativeLoader, RewardedAdStatus } from "./rewardedAd";
+import type {
+  loadRewardedAd as NativeLoader,
+  RewardedAdStatus,
+} from "./rewardedAd";
 
 export type { RewardedAdStatus };
 type Handlers = Parameters<typeof NativeLoader>[0];
@@ -11,7 +14,9 @@ let presenting = false;
 export function loadRewardedAd(next: Handlers) {
   handlers = next;
   next.onStatus(codexSideRewardPreview ? "ready" : "unavailable");
-  return () => { if (handlers === next) handlers = undefined; };
+  return () => {
+    if (handlers === next) handlers = undefined;
+  };
 }
 
 export function isRewardedAdReady() {
@@ -24,7 +29,10 @@ export async function retryRewardedAd() {}
 export function showRewardedAd() {
   const active = handlers;
   if (!active) return;
-  if (!isRewardedAdReady() || globalThis.document?.visibilityState !== "visible") {
+  if (
+    !isRewardedAdReady() ||
+    globalThis.document?.visibilityState !== "visible"
+  ) {
     active.onShowFailed(null);
     return;
   }

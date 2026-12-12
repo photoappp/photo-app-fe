@@ -20,10 +20,7 @@ import {
   upsertPhotoMetadataRows,
 } from "@/lib/db/photoMetadataDb";
 import { recordPerfMetric } from "@/lib/services/perfMetrics";
-import {
-  librarySync,
-  type LibrarySyncAsset,
-} from "@/lib/services/librarySync";
+import { librarySync, type LibrarySyncAsset } from "@/lib/services/librarySync";
 
 /* 2026.04.15 동기화 페이지 크기를 상수화해 앱 성능 이슈 시 운영값을 안전하게 조정하기 위해 추가 by June */
 const SYNC_PAGE_SIZE = 300;
@@ -78,7 +75,7 @@ export const isScreenshotAsset = (asset: MediaLibrary.Asset) => {
 /* 2026.04.15 Asset 기본 메타를 DB row로 정규화해 동기화/업서트 입력 구조를 고정하기 위해 추가 by June */
 const toMetadataRow = (
   asset: MediaLibrary.Asset,
-  locationOverride?: { latitude: number | null; longitude: number | null }
+  locationOverride?: { latitude: number | null; longitude: number | null },
 ): PhotoMetadataRow => {
   const now = Date.now();
   const takenAt = getAssetTakenAt(asset);
@@ -101,7 +98,7 @@ const toMetadataRow = (
 
 /* 2026.04.15 이미 가져온 Asset 목록을 즉시 DB에 반영해 다음 조회에서 재사용 가능하게 만들기 위해 추가 by June */
 export const upsertPhotoMetadataFromAssets = async (
-  assets: MediaLibrary.Asset[]
+  assets: MediaLibrary.Asset[],
 ) => {
   if (!assets.length) return;
 
@@ -111,14 +108,10 @@ export const upsertPhotoMetadataFromAssets = async (
   const rows = assets.map((asset) => toMetadataRow(asset));
   await upsertPhotoMetadataRows(rows);
   /* 2026.04.22 업서트 배치 크기별 처리 시간을 추적해 동기화 페이지 크기 조정 근거를 확보하기 위해 계측 로그를 추가 by June */
-  recordPerfMetric(
-    "metadata.upsert_from_assets.ms",
-    Date.now() - startedAt,
-    {
-      context: { assetCount: assets.length },
-      logEvery: 3,
-    }
-  );
+  recordPerfMetric("metadata.upsert_from_assets.ms", Date.now() - startedAt, {
+    context: { assetCount: assets.length },
+    logEvery: 3,
+  });
 };
 
 /* 2026.10.18 네이티브 모듈이 알려준 자산을 기존 row 형태로 변환 by Claude */
@@ -147,16 +140,19 @@ const nativeAssetToRow = (asset: LibrarySyncAsset): PhotoMetadataRow => {
     isDeleted: 0,
     /* 2026.11.04 구 바이너리는 값을 주지 않으므로 null(기존 값 유지) by yen */
     isScreenshot:
-      typeof asset.isScreenshot === "boolean" ? (asset.isScreenshot ? 1 : 0) : null,
+      typeof asset.isScreenshot === "boolean"
+        ? asset.isScreenshot
+          ? 1
+          : 0
+        : null,
   };
 };
 
 /* 2026.10.19 네이티브 모듈로 모든 모드(full/delta/audit/reconcile)를 처리한다.
    delta가 아닌 패스에서는 본 id를 스테이징해 완주 시 삭제를 판별(PicQly-T의 sync_seen과 동일).
    세션은 모듈 스코프에 유지해, 폴라이트 루프가 호출할 때마다 정해진 페이지 수만 처리하고 양보한다 by Claude */
-let nativeSession:
-  | { handle: string; mode: string; staging: boolean }
-  | null = null;
+let nativeSession: { handle: string; mode: string; staging: boolean } | null =
+  null;
 
 const closeNativeSession = async () => {
   if (nativeSession && librarySync) {
@@ -168,7 +164,7 @@ const closeNativeSession = async () => {
 };
 
 const runNativeSync = async (
-  maxPages: number
+  maxPages: number,
 ): Promise<"done" | "progress" | "unavailable"> => {
   if (!librarySync) return "unavailable";
 
@@ -282,7 +278,7 @@ export const syncPhotoMetadataInBackground = async (params?: {
                 changedRows: tzResult.changedRows,
               },
               logEvery: 1,
-            }
+            },
           );
         }
       }
@@ -418,7 +414,7 @@ export const syncPhotoMetadataInBackground = async (params?: {
         {
           context: { deletedCount },
           logEvery: 1,
-        }
+        },
       );
     }
   })().finally(() => {

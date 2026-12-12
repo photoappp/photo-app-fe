@@ -32,7 +32,9 @@ function publish(next: Partial<ConsentState>) {
 
 export function subscribeToAdsConsent(listener: () => void) {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export const getAdsConsentState = () => state;
@@ -64,7 +66,8 @@ async function applyConsent(info: AdsConsentInfo | null) {
     allowed,
     initializationFailed,
     privacyOptionsOpen: false,
-    privacyOptionsRequired: info?.privacyOptionsRequirementStatus ===
+    privacyOptionsRequired:
+      info?.privacyOptionsRequirementStatus ===
       AdsConsentPrivacyOptionsRequirementStatus.REQUIRED,
   });
   return allowed;
@@ -72,9 +75,12 @@ async function applyConsent(info: AdsConsentInfo | null) {
 
 export function initializeAdsWithConsent() {
   startup ??= (async () => {
-    if (Platform.OS !== "android" && Platform.OS !== "ios") return applyConsent(null);
+    if (Platform.OS !== "android" && Platform.OS !== "ios")
+      return applyConsent(null);
     if (!hasAdUnitConfiguration) {
-      console.warn("[AdsConsent] live ad unit configuration is missing or invalid");
+      console.warn(
+        "[AdsConsent] live ad unit configuration is missing or invalid",
+      );
     }
     try {
       return await applyConsent(await AdsConsent.gatherConsent());
@@ -93,8 +99,12 @@ export async function retryAdsInitialization() {
 }
 
 export async function showAdPrivacyOptions() {
-  if (!state.privacyOptionsRequired || state.privacyOptionsOpen ||
-      state.allowed === null) return;
+  if (
+    !state.privacyOptionsRequired ||
+    state.privacyOptionsOpen ||
+    state.allowed === null
+  )
+    return;
   publish({ allowed: null, privacyOptionsOpen: true });
   try {
     await AdsConsent.showPrivacyOptionsForm();
@@ -105,7 +115,11 @@ export async function showAdPrivacyOptions() {
 }
 
 export function useAdsConsentState() {
-  return useSyncExternalStore(subscribeToAdsConsent, getAdsConsentState, getAdsConsentState);
+  return useSyncExternalStore(
+    subscribeToAdsConsent,
+    getAdsConsentState,
+    getAdsConsentState,
+  );
 }
 
 export function useAdsAllowed() {

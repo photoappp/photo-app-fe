@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useContext, useState, ReactNode } from "react";
 
 interface Colors {
   background: string;
@@ -13,15 +13,15 @@ interface ThemeContextType {
 }
 
 const lightColors: Colors = {
-  background: '#FFFFFF',
-  text: '#000000',
-  secondary: '#666666',
+  background: "#FFFFFF",
+  text: "#000000",
+  secondary: "#666666",
 };
 
 const darkColors: Colors = {
-  background: '#000000',
-  text: '#FFFFFF',
-  secondary: '#999999',
+  background: "#000000",
+  text: "#FFFFFF",
+  secondary: "#999999",
 };
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -40,7 +40,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 export function useTheme() {
   const context = useContext(ThemeContext);
   if (!context) {
-    return { isDarkTheme: false, setIsDarkTheme: () => {}, colors: lightColors };
+    return {
+      isDarkTheme: false,
+      setIsDarkTheme: () => {},
+      colors: lightColors,
+    };
   }
   return context;
 }

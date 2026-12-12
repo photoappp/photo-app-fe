@@ -63,7 +63,11 @@ type SharePhotoParams = {
 };
 
 /* 공유 시트를 연다. 사용자가 취소하면 react-native-share의 "User did not share" 오류가 그대로 던져진다 */
-export const sharePhoto = async ({ uri, assetId, message }: SharePhotoParams) => {
+export const sharePhoto = async ({
+  uri,
+  assetId,
+  message,
+}: SharePhotoParams) => {
   const { source, filename } = await resolveShareSource(uri, assetId);
   if (source.startsWith("ph://")) {
     throw new Error("Could not resolve the photo file to share");

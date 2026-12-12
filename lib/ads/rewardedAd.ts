@@ -1,6 +1,10 @@
 import { getAdNetwork, subscribeAdNetwork } from "@/lib/ads/adNetwork";
 import { AppState, Platform } from "react-native";
-import { AdEventType, RewardedAd, RewardedAdEventType } from "react-native-google-mobile-ads";
+import {
+  AdEventType,
+  RewardedAd,
+  RewardedAdEventType,
+} from "react-native-google-mobile-ads";
 import { AdUnitIds, hasAdUnitConfiguration } from "@/lib/ads/adUnitIds";
 import {
   getAdsConsentState,
@@ -13,7 +17,12 @@ const AD_MAX_AGE_MS = 60 * 60 * 1000;
 const SHOW_TO_OPEN_TIMEOUT_MS = 8000;
 
 export type RewardedAdStatus =
-  | "preparing" | "ready" | "unavailable" | "retryable" | "loadFailed" | "presenting";
+  | "preparing"
+  | "ready"
+  | "unavailable"
+  | "retryable"
+  | "loadFailed"
+  | "presenting";
 
 type Failure = "load" | "expired" | "interrupted" | "privacyChanged" | "show";
 type Slot = {
@@ -49,7 +58,14 @@ type RewardedAdHandlers = {
 };
 
 function createSlot(demanded = false): Slot {
-  return { state: "idle", demanded, attempts: 0, failures: 0, retryAt: 0, loadedAt: 0 };
+  return {
+    state: "idle",
+    demanded,
+    attempts: 0,
+    failures: 0,
+    retryAt: 0,
+    loadedAt: 0,
+  };
 }
 
 let current = createSlot(true);
@@ -74,8 +90,10 @@ function trace(slot: Slot, event: string, error?: unknown) {
     platform: Platform.OS,
     timestamp: Date.now(),
     // Avoid SDK response objects or messages that may include request data.
-    code: typeof error === "object" && error !== null && "code" in error
-      ? error.code : undefined,
+    code:
+      typeof error === "object" && error !== null && "code" in error
+        ? error.code
+        : undefined,
   });
 }
 
@@ -85,14 +103,24 @@ function isExpired(slot: Slot) {
 
 function canRequest() {
   const consent = getAdsConsentState();
-  return hasAdUnitConfiguration && consent.allowed === true && !consent.privacyOptionsOpen &&
-    AppState.currentState === "active" && getAdNetwork() !== "offline" &&
-    getAdNetwork() !== "checking";
+  return (
+    hasAdUnitConfiguration &&
+    consent.allowed === true &&
+    !consent.privacyOptionsOpen &&
+    AppState.currentState === "active" &&
+    getAdNetwork() !== "offline" &&
+    getAdNetwork() !== "checking"
+  );
 }
 
 function isCurrentReady() {
-  return !presentation && current.state === "loaded" && !isExpired(current) &&
-    current.attempt?.ad.loaded === true && canRequest();
+  return (
+    !presentation &&
+    current.state === "loaded" &&
+    !isExpired(current) &&
+    current.attempt?.ad.loaded === true &&
+    canRequest()
+  );
 }
 
 function publishStatus() {
@@ -100,14 +128,16 @@ function publishStatus() {
   let status: RewardedAdStatus = "unavailable";
   if (presentation) status = "presenting";
   else if (isCurrentReady()) status = "ready";
-  else if (!hasAdUnitConfiguration || getAdNetwork() === "offline") status = "unavailable";
+  else if (!hasAdUnitConfiguration || getAdNetwork() === "offline")
+    status = "unavailable";
   else if (recovering || consent.allowed === null) status = "preparing";
   else if (consent.initializationFailed) status = "retryable";
   else if (consent.allowed) {
     if (current.failure === "load") status = "loadFailed";
     else if (current.failure === "privacyChanged") status = "preparing";
     else if (current.failure || isExpired(current)) status = "retryable";
-    else if (current.demanded || current.state === "loading") status = "preparing";
+    else if (current.demanded || current.state === "loading")
+      status = "preparing";
   }
   handlers?.onStatus(status);
 }
@@ -142,8 +172,12 @@ function reconcile() {
 
   // Replace only inventory invalidated by a completed privacy change.
   // The native SDK still owns any earlier load until it reports an outcome.
-  if (current.failure === "privacyChanged" && canRequest() && !presentation &&
-      next.state !== "loading") {
+  if (
+    current.failure === "privacyChanged" &&
+    canRequest() &&
+    !presentation &&
+    next.state !== "loading"
+  ) {
     current = createSlot(true);
   }
 
@@ -158,7 +192,10 @@ function reconcile() {
   }
 
   if (deadlines.length) {
-    wakeTimer = setTimeout(reconcile, Math.max(0, Math.min(...deadlines) - Date.now()));
+    wakeTimer = setTimeout(
+      reconcile,
+      Math.max(0, Math.min(...deadlines) - Date.now()),
+    );
   }
   publishStatus();
 }
@@ -194,8 +231,10 @@ function handleShowError(slot: Slot, attempt: Attempt, error: unknown) {
   trace(slot, "show-error", error);
   clearOpenTimer();
   presentation = undefined;
-  const code = typeof error === "object" && error !== null && "code" in error
-    ? error.code : undefined;
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? error.code
+      : undefined;
   // These bridge rejections occur before the native SDK receives show().
   if ((code === "null-activity" || code === "nil-vc") && attempt.ad.loaded) {
     attempt.showId = undefined;
@@ -220,13 +259,16 @@ function issueLoad(slot: Slot) {
     earned: false,
   };
 
-  const unsubscribeEarned = ad.addAdEventListener(RewardedAdEventType.EARNED_REWARD, () => {
-    if (attempt.showId === undefined || attempt.earned) return;
-    attempt.earned = true;
-    trace(slot, "earned");
-    handlers?.onRewardEarned(attempt.showId);
-    if (attempt.closed) unsubscribeEarned();
-  });
+  const unsubscribeEarned = ad.addAdEventListener(
+    RewardedAdEventType.EARNED_REWARD,
+    () => {
+      if (attempt.showId === undefined || attempt.earned) return;
+      attempt.earned = true;
+      trace(slot, "earned");
+      handlers?.onRewardEarned(attempt.showId);
+      if (attempt.closed) unsubscribeEarned();
+    },
+  );
 
   const lifecycleSubscriptions = [
     ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
@@ -242,11 +284,19 @@ function issueLoad(slot: Slot) {
       reconcile();
     }),
     ad.addAdEventListener(AdEventType.OPENED, () => {
-      if (presentation !== attempt || attempt.opened || attempt.showId === undefined) return;
+      if (
+        presentation !== attempt ||
+        attempt.opened ||
+        attempt.showId === undefined
+      )
+        return;
       attempt.opened = true;
       clearOpenTimer();
       trace(slot, "opened");
-      if (attempt.consentRevision === consentRevision && next.state === "idle") {
+      if (
+        attempt.consentRevision === consentRevision &&
+        next.state === "idle"
+      ) {
         next.demanded = true;
       }
       handlers?.onOpened(attempt.showId);
@@ -299,8 +349,12 @@ export function loadRewardedAd(nextHandlers: RewardedAdHandlers) {
     if (consent.privacyOptionsOpen && !privacyOpen) {
       consentRevision += 1;
       for (const slot of [current, next]) {
-        if (slot.state === "loaded" || (slot.state === "failed" && slot.attempt) ||
-            (slot.state === "idle" && (slot.attempts > 0 || (slot === next && slot.demanded)))) {
+        if (
+          slot.state === "loaded" ||
+          (slot.state === "failed" && slot.attempt) ||
+          (slot.state === "idle" &&
+            (slot.attempts > 0 || (slot === next && slot.demanded)))
+        ) {
           failSlot(slot, "privacyChanged");
         }
       }
@@ -331,8 +385,12 @@ export function prepareExpiredRewardedAd() {
   expire(current);
   if (!presentation && current.failure === "expired") {
     const consent = getAdsConsentState();
-    if (hasAdUnitConfiguration && !consent.privacyOptionsOpen &&
-        consent.allowed === true && AppState.currentState === "active") {
+    if (
+      hasAdUnitConfiguration &&
+      !consent.privacyOptionsOpen &&
+      consent.allowed === true &&
+      AppState.currentState === "active"
+    ) {
       current = createSlot(true);
     }
   }
@@ -341,32 +399,55 @@ export function prepareExpiredRewardedAd() {
 
 export async function retryRewardedAd() {
   const consent = getAdsConsentState();
-  if (!handlers || recovering || presentation || !hasAdUnitConfiguration ||
-      (current.failure === "privacyChanged" && (!consent.initializationFailed || next.state === "loading")) ||
-      AppState.currentState !== "active" || getAdNetwork() === "offline" ||
-      consent.privacyOptionsOpen || (!consent.allowed && !consent.initializationFailed)) return;
+  if (
+    !handlers ||
+    recovering ||
+    presentation ||
+    !hasAdUnitConfiguration ||
+    (current.failure === "privacyChanged" &&
+      (!consent.initializationFailed || next.state === "loading")) ||
+    AppState.currentState !== "active" ||
+    getAdNetwork() === "offline" ||
+    consent.privacyOptionsOpen ||
+    (!consent.allowed && !consent.initializationFailed)
+  )
+    return;
 
   expire(current);
-  if (current.state === "loading" || current.state === "loaded" ||
-      (current.demanded && !consent.initializationFailed)) return;
+  if (
+    current.state === "loading" ||
+    current.state === "loaded" ||
+    (current.demanded && !consent.initializationFailed)
+  )
+    return;
   recovering = true;
   publishStatus();
   try {
-    if (consent.initializationFailed && !(await retryAdsInitialization())) return;
-    if (current.failure === "show" && current.attempt?.ad.loaded &&
-        current.attempt.consentRevision === consentRevision &&
-        Date.now() - current.loadedAt < AD_MAX_AGE_MS) {
+    if (consent.initializationFailed && !(await retryAdsInitialization()))
+      return;
+    if (
+      current.failure === "show" &&
+      current.attempt?.ad.loaded &&
+      current.attempt.consentRevision === consentRevision &&
+      Date.now() - current.loadedAt < AD_MAX_AGE_MS
+    ) {
       current.state = "loaded";
       current.failure = undefined;
       return;
     }
-    if (current.failure === "show" && (next.demanded || next.state !== "idle")) {
+    if (
+      current.failure === "show" &&
+      (next.demanded || next.state !== "idle")
+    ) {
       releaseAttempt(current);
       current = next;
       next = createSlot();
       expire(current);
     }
-    if (current.state === "failed" || (current.state === "idle" && !current.demanded)) {
+    if (
+      current.state === "failed" ||
+      (current.state === "idle" && !current.demanded)
+    ) {
       releaseAttempt(current);
       current = createSlot(true);
     }
@@ -401,7 +482,8 @@ export function showRewardedAd() {
   }, SHOW_TO_OPEN_TIMEOUT_MS);
 
   try {
-    void attempt.ad.show({ immersiveModeEnabled: Platform.OS === "android" })
+    void attempt.ad
+      .show({ immersiveModeEnabled: Platform.OS === "android" })
       .catch((error) => handleShowError(slot, attempt, error));
   } catch (error) {
     handleShowError(slot, attempt, error);

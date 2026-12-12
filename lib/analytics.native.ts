@@ -5,7 +5,10 @@ type EventParameters = Record<string, string | number>;
 
 let launchRequested = false;
 
-export async function recordAnalyticsEvent(name: string, parameters?: EventParameters) {
+export async function recordAnalyticsEvent(
+  name: string,
+  parameters?: EventParameters,
+) {
   try {
     await logEvent(getAnalytics(), name, parameters);
   } catch (error) {

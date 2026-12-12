@@ -5,7 +5,13 @@ import { ALL_MEDIA_KINDS, type MediaKind } from "@/lib/db/photoMetadataDb";
 /* 2026.11.30 선택된 버튼의 파랑→보라 그라데이션 복원 by yen */
 import { LinearGradient } from "expo-linear-gradient";
 import { useState } from "react";
-import { PixelRatio, Platform, StyleSheet, TouchableOpacity, View } from "react-native";
+import {
+  PixelRatio,
+  Platform,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from "react-native";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
 import { Text } from "@/components/FixedText";
 
@@ -42,11 +48,18 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
         // Each kana in スクリーンショット occupies one em. Round down before Android rounds to pixels.
         const fontSize =
           fitKana && availablePixels >= label.length
-            ? Math.min(LABEL_SIZE, Math.floor(availablePixels / label.length) / scale)
+            ? Math.min(
+                LABEL_SIZE,
+                Math.floor(availablePixels / label.length) / scale,
+              )
             : LABEL_SIZE;
         const caption = (
           <Text
-            style={[styles.label, selected && styles.labelSelected, { fontSize }]}
+            style={[
+              styles.label,
+              selected && styles.labelSelected,
+              { fontSize },
+            ]}
             numberOfLines={1}
             adjustsFontSizeToFit={!fitKana}
             minimumFontScale={0.8}
@@ -55,7 +68,8 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
           </Text>
         );
         const previousOption = OPTIONS[index - 1];
-        const showDivider = previousOption && !selected && !value.includes(previousOption.value);
+        const showDivider =
+          previousOption && !selected && !value.includes(previousOption.value);
 
         return (
           <TouchableOpacity
@@ -84,7 +98,9 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
             accessibilityRole="button"
             accessibilityState={{ selected, disabled }}
           >
-            {showDivider && <View pointerEvents="none" style={styles.divider} />}
+            {showDivider && (
+              <View pointerEvents="none" style={styles.divider} />
+            )}
             {/* 2026.11.30 홈 리디자인에서 단색으로 바뀐 선택 상태를 기존 그라데이션(#2B7FFF→#AD46FF)으로 복원 by yen */}
             {selected ? (
               <LinearGradient

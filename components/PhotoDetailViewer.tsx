@@ -1,6 +1,13 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import {
   Modal,
   Platform,
@@ -36,7 +43,11 @@ type Props = {
   showCloseButton?: boolean;
   backgroundColor?: string;
   animationType?: "none" | "slide" | "fade";
-  presentationStyle?: "fullScreen" | "pageSheet" | "formSheet" | "overFullScreen";
+  presentationStyle?:
+    | "fullScreen"
+    | "pageSheet"
+    | "formSheet"
+    | "overFullScreen";
   dateText?: string;
   locationText?: string;
   onPressShare?: () => void;
@@ -49,7 +60,10 @@ type Props = {
    검은 화면+로딩 표시 후 페이드인되는 깜박임이 있었음(에뮬레이터 측정: 시작 시 약 1.25초 검은 화면).
    expo-image로 화면 크기에 맞춰 디코딩하고, 다음 사진을 같은 크기로 미리 로드(숨김 레이어)해 두며,
    사진이 바뀔 때는 새 사진이 준비된 뒤 크로스페이드(이전 사진을 유지한 채 전환)되도록 함 by yen */
-const SLIDESHOW_TRANSITION = { duration: 350, effect: "cross-dissolve" as const };
+const SLIDESHOW_TRANSITION = {
+  duration: 350,
+  effect: "cross-dissolve" as const,
+};
 /* 2026.12.01 슬라이드쇼 → 사진 보기로 돌아갈 때 사진 보기 화면(페이드 인)이 다 뜰 때까지 슬라이드쇼 화면을 유지하는 시간 by yen */
 const SLIDESHOW_HANDOFF_MS = 500;
 /* 2026.12.01 슬라이드쇼 첫 장 표시 알림이 오지 않을 때 사진 보기 화면을 닫기까지 최대 대기 시간 by yen */
@@ -76,7 +90,8 @@ function SlideshowStage({
   /* 2026.12.01 첫 장은 페이드 없이 바로 표시 — 사진 보기에서 넘어올 때 같은 사진이 검은 화면에서 다시 페이드인되며
      깜박였음. 이후 장부터 크로스페이드 by yen */
   const firstUriRef = useRef(current);
-  const transition = current === firstUriRef.current ? undefined : SLIDESHOW_TRANSITION;
+  const transition =
+    current === firstUriRef.current ? undefined : SLIDESHOW_TRANSITION;
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       {next ? (
@@ -96,7 +111,9 @@ function SlideshowStage({
           contentFit="contain"
           cachePolicy="memory-disk"
           transition={transition}
-          onDisplay={current === firstUriRef.current ? onFirstDisplay : undefined}
+          onDisplay={
+            current === firstUriRef.current ? onFirstDisplay : undefined
+          }
         />
       ) : null}
     </View>
@@ -124,89 +141,88 @@ export default function PhotoDetailViewer({
 }: Props) {
   const insets = useSafeAreaInsets();
 
-  const Header = useMemo(
-    () => {
-      const PhotoDetailViewerHeader = () => (
-        <View style={styles.header}>
-          <View
-            style={[
-              styles.headerBar,
-              { paddingTop: Math.max(insets.top, 12) },
-            ]}
-          >
-            {showPrimaryButton ? (
-              <TouchableOpacity
-                onPress={onPressPrimary}
-                style={styles.primarySlot}
-                activeOpacity={0.9}
+  const Header = useMemo(() => {
+    const PhotoDetailViewerHeader = () => (
+      <View style={styles.header}>
+        <View
+          style={[styles.headerBar, { paddingTop: Math.max(insets.top, 12) }]}
+        >
+          {showPrimaryButton ? (
+            <TouchableOpacity
+              onPress={onPressPrimary}
+              style={styles.primarySlot}
+              activeOpacity={0.9}
+            >
+              <LinearGradient
+                colors={
+                  primaryButtonMode === "pause"
+                    ? ["#AD46FF", "#2B7FFF"]
+                    : ["#2B7FFF", "#AD46FF"]
+                }
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.primaryBg}
               >
-                <LinearGradient
-                  colors={primaryButtonMode === "pause" ? ["#AD46FF", "#2B7FFF"] : ["#2B7FFF", "#AD46FF"]}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.primaryBg}
-                >
-                  {primaryButtonMode === "pause" ? (
-                    <Text style={styles.pauseTxt}>Ⅱ</Text>
-                  ) : (
-                    <IconPlay width={18} height={18} color="#FFF" />
-                  )}
-                </LinearGradient>
-              </TouchableOpacity>
-            ) : (
-              /* 자리만 차지하는 placeholder — headerBar가 space-between이라
+                {primaryButtonMode === "pause" ? (
+                  <Text style={styles.pauseTxt}>Ⅱ</Text>
+                ) : (
+                  <IconPlay width={18} height={18} color="#FFF" />
+                )}
+              </LinearGradient>
+            </TouchableOpacity>
+          ) : (
+            /* 자리만 차지하는 placeholder — headerBar가 space-between이라
                  이게 없으면 닫기 버튼이 왼쪽으로 끌려온다 by Claude */
-              <View style={styles.primarySlotPlaceholder} />
-            )}
-            {showCloseButton ? (
-              <TouchableOpacity onPress={onRequestClose} style={styles.closeBtn}>
-                <Text style={styles.closeTxt}>✕</Text>
-              </TouchableOpacity>
-            ) : (
-              <View style={styles.closeBtnPlaceholder} />
-            )}
-          </View>
+            <View style={styles.primarySlotPlaceholder} />
+          )}
+          {showCloseButton ? (
+            <TouchableOpacity onPress={onRequestClose} style={styles.closeBtn}>
+              <Text style={styles.closeTxt}>✕</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={styles.closeBtnPlaceholder} />
+          )}
         </View>
-      );
-      PhotoDetailViewerHeader.displayName = "PhotoDetailViewerHeader";
-      return PhotoDetailViewerHeader;
-    },
-    [
-      insets.top,
-      onPressPrimary,
-      onRequestClose,
-      primaryButtonMode,
-      showPrimaryButton,
-      showCloseButton,
-    ]
-  );
+      </View>
+    );
+    PhotoDetailViewerHeader.displayName = "PhotoDetailViewerHeader";
+    return PhotoDetailViewerHeader;
+  }, [
+    insets.top,
+    onPressPrimary,
+    onRequestClose,
+    primaryButtonMode,
+    showPrimaryButton,
+    showCloseButton,
+  ]);
 
-  const Footer = useMemo(
-    () => {
-      const PhotoDetailViewerFooter = () => (
-        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-          <LinearGradient
-            pointerEvents="none"
-            colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.35)", "rgba(0,0,0,0.7)"]}
-            style={styles.footerGradient}
-          />
-          <TouchableOpacity onPress={onPressShare}>
-            <Ionicons name="share-outline" size={24} color="#fff" />
-          </TouchableOpacity>
-          <View style={styles.metaWrap}>
-            {!!dateText ? <Text style={styles.metaTxt}>{dateText}</Text> : null}
-            {!!locationText ? <Text style={styles.locationTxt}>{locationText}</Text> : null}
-          </View>
-          <TouchableOpacity onPress={onPressDelete}>
-            <Ionicons name="trash-outline" size={24} color="#fff" />
-          </TouchableOpacity>
+  const Footer = useMemo(() => {
+    const PhotoDetailViewerFooter = () => (
+      <View
+        style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}
+      >
+        <LinearGradient
+          pointerEvents="none"
+          colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.35)", "rgba(0,0,0,0.7)"]}
+          style={styles.footerGradient}
+        />
+        <TouchableOpacity onPress={onPressShare}>
+          <Ionicons name="share-outline" size={24} color="#fff" />
+        </TouchableOpacity>
+        <View style={styles.metaWrap}>
+          {!!dateText ? <Text style={styles.metaTxt}>{dateText}</Text> : null}
+          {!!locationText ? (
+            <Text style={styles.locationTxt}>{locationText}</Text>
+          ) : null}
         </View>
-      );
-      PhotoDetailViewerFooter.displayName = "PhotoDetailViewerFooter";
-      return PhotoDetailViewerFooter;
-    },
-    [dateText, insets.bottom, locationText, onPressDelete, onPressShare]
-  );
+        <TouchableOpacity onPress={onPressDelete}>
+          <Ionicons name="trash-outline" size={24} color="#fff" />
+        </TouchableOpacity>
+      </View>
+    );
+    PhotoDetailViewerFooter.displayName = "PhotoDetailViewerFooter";
+    return PhotoDetailViewerFooter;
+  }, [dateText, insets.bottom, locationText, onPressDelete, onPressShare]);
 
   /* 2026.12.01 사진 보기 ↔ 슬라이드쇼 전환 시 홈 화면이 잠깐 보이던 문제 수정(Android).
      두 화면이 서로 다른 Modal이라, 전환할 때 이전 Modal이 바로 닫히고 새 Modal이 페이드로 열리는 사이 홈이 드러났음.
@@ -218,7 +234,9 @@ export default function PhotoDetailViewer({
   const [slideshowLingering, setSlideshowLingering] = useState(false);
   const slideshowRef = useRef(slideshow);
   slideshowRef.current = slideshow;
-  const readyFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readyFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   /* 슬라이드쇼가 끝난 뒤 늦게 도착한 알림으로 준비 완료가 되지 않도록 재생 중일 때만 반영 */
   const markSlideshowReady = () => {
     if (slideshowRef.current) setSlideshowReady(true);
@@ -226,12 +244,17 @@ export default function PhotoDetailViewer({
   /* 직전 렌더에서 사진 보기 화면이 떠 있었는지 — 홈에서 바로 시작한 슬라이드쇼는 사진 보기 화면을 띄우지 않기 위함 */
   const viewerWasVisibleRef = useRef(false);
   const handingOffToSlideshow =
-    handoffEnabled && slideshow && !slideshowReady && viewerWasVisibleRef.current;
+    handoffEnabled &&
+    slideshow &&
+    !slideshowReady &&
+    viewerWasVisibleRef.current;
   const viewerModalVisible = overlayMode
     ? visible
     : visible && (!slideshow || handingOffToSlideshow);
   const slideshowModalVisible =
-    !overlayMode && visible && (slideshow || (handoffEnabled && slideshowLingering));
+    !overlayMode &&
+    visible &&
+    (slideshow || (handoffEnabled && slideshowLingering));
 
   /* 2026.12.01 슬라이드쇼 화면이 떠 있는 동안 애니메이션 값을 바꾸지 않음 — Android는 떠 있는 Modal의
      animationType이 바뀌면 창을 닫았다가 다시 열어(그 사이 홈 화면이 보임) 열릴 때의 값을 끝까지 유지 by yen */
@@ -254,7 +277,9 @@ export default function PhotoDetailViewer({
         };
   }
   const slideshowBackground =
-    slideshowModeRef.current?.handoff && !slideshowReady ? "transparent" : backgroundColor;
+    slideshowModeRef.current?.handoff && !slideshowReady
+      ? "transparent"
+      : backgroundColor;
 
   useEffect(() => {
     viewerWasVisibleRef.current = viewerModalVisible;
@@ -265,15 +290,23 @@ export default function PhotoDetailViewer({
       setSlideshowLingering(true);
       /* 2026.12.01 iOS 레이어는 Modal onShow가 없으므로 시작 시점부터 최대 대기 시간을 셈 by yen */
       if (overlayMode) {
-        if (readyFallbackTimerRef.current) clearTimeout(readyFallbackTimerRef.current);
-        readyFallbackTimerRef.current = setTimeout(markSlideshowReady, SLIDESHOW_READY_FALLBACK_MS);
+        if (readyFallbackTimerRef.current)
+          clearTimeout(readyFallbackTimerRef.current);
+        readyFallbackTimerRef.current = setTimeout(
+          markSlideshowReady,
+          SLIDESHOW_READY_FALLBACK_MS,
+        );
       }
       return;
     }
-    if (readyFallbackTimerRef.current) clearTimeout(readyFallbackTimerRef.current);
+    if (readyFallbackTimerRef.current)
+      clearTimeout(readyFallbackTimerRef.current);
     setSlideshowReady(false);
     /* 사진 보기 화면이 슬라이드쇼 위에 다시 뜰 시간을 준 뒤 슬라이드쇼 화면을 닫음 */
-    const timer = setTimeout(() => setSlideshowLingering(false), SLIDESHOW_HANDOFF_MS);
+    const timer = setTimeout(
+      () => setSlideshowLingering(false),
+      SLIDESHOW_HANDOFF_MS,
+    );
     return () => clearTimeout(timer);
   }, [slideshow]);
 
@@ -283,21 +316,35 @@ export default function PhotoDetailViewer({
       {slideshowModalVisible ? (
         <Modal
           visible
-          transparent={slideshowModeRef.current?.transparent ?? presentationStyle === "overFullScreen"}
+          transparent={
+            slideshowModeRef.current?.transparent ??
+            presentationStyle === "overFullScreen"
+          }
           presentationStyle={presentationStyle}
           /* 2026.12.01 사진 보기에서 넘어올 때는 같은 사진 위로 바로 뜨도록 애니메이션 없음 by yen */
-          animationType={slideshowModeRef.current?.animationType ?? animationType}
+          animationType={
+            slideshowModeRef.current?.animationType ?? animationType
+          }
           /* 첫 장 표시 알림이 오지 않는 경우(로드 실패 등)를 대비해 창이 뜬 뒤 잠시 후에도 준비 완료로 처리 */
           onShow={() => {
-            if (readyFallbackTimerRef.current) clearTimeout(readyFallbackTimerRef.current);
-            readyFallbackTimerRef.current = setTimeout(markSlideshowReady, SLIDESHOW_READY_FALLBACK_MS);
+            if (readyFallbackTimerRef.current)
+              clearTimeout(readyFallbackTimerRef.current);
+            readyFallbackTimerRef.current = setTimeout(
+              markSlideshowReady,
+              SLIDESHOW_READY_FALLBACK_MS,
+            );
           }}
           onRequestClose={onRequestClose}
           statusBarTranslucent
           supportedOrientations={["portrait"]}
           hardwareAccelerated
         >
-          <View style={[styles.slideshowRoot, { backgroundColor: slideshowBackground }]}>
+          <View
+            style={[
+              styles.slideshowRoot,
+              { backgroundColor: slideshowBackground },
+            ]}
+          >
             <SlideshowStage
               images={images}
               index={imageIndex}
@@ -330,7 +377,11 @@ export default function PhotoDetailViewer({
             <View
               style={[
                 StyleSheet.absoluteFill,
-                { backgroundColor: slideshowReady ? backgroundColor : "transparent" },
+                {
+                  backgroundColor: slideshowReady
+                    ? backgroundColor
+                    : "transparent",
+                },
               ]}
             >
               <SlideshowStage

@@ -6,11 +6,16 @@ import type { ComponentPropsWithRef } from "react";
 import { Text as RNText, TextInput as RNTextInput } from "react-native";
 
 export function Text(props: ComponentPropsWithRef<typeof RNText>) {
-  return <RNText {...props} allowFontScaling={props.allowFontScaling ?? false} />;
+  return (
+    <RNText {...props} allowFontScaling={props.allowFontScaling ?? false} />
+  );
 }
 
 export function TextInput(props: ComponentPropsWithRef<typeof RNTextInput>) {
   return (
-    <RNTextInput {...props} allowFontScaling={props.allowFontScaling ?? false} />
+    <RNTextInput
+      {...props}
+      allowFontScaling={props.allowFontScaling ?? false}
+    />
   );
 }

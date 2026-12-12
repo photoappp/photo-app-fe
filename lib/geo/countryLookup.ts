@@ -39,8 +39,7 @@ export function lookupCountryCode(
         x2 = e[i + 2]!,
         y2 = e[i + 3]!;
       if (latitude < Math.min(y1, y2) || latitude > Math.max(y1, y2)) continue;
-      const cross =
-        (longitude - x1) * (y2 - y1) - (latitude - y1) * (x2 - x1);
+      const cross = (longitude - x1) * (y2 - y1) - (latitude - y1) * (x2 - x1);
       if (
         Math.abs(cross) < 1e-12 &&
         longitude >= Math.min(x1, x2) &&
@@ -49,7 +48,7 @@ export function lookupCountryCode(
         return null;
       }
       if (
-        (y1 > latitude) !== (y2 > latitude) &&
+        y1 > latitude !== y2 > latitude &&
         longitude < ((x2 - x1) * (latitude - y1)) / (y2 - y1) + x1
       ) {
         inside = !inside;

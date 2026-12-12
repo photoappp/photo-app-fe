@@ -1,5 +1,11 @@
 import { memo, useCallback, useLayoutEffect, useRef } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native";
 import { Text } from "@/components/FixedText";
 
 const ROW_HEIGHT = Platform.OS === "android" ? 48 : 44;
@@ -16,7 +22,12 @@ type Props = {
   format?: (value: number) => string;
 };
 
-const WheelRow = memo(function WheelRow({ index, label, selected, onSelect }: {
+const WheelRow = memo(function WheelRow({
+  index,
+  label,
+  selected,
+  onSelect,
+}: {
   index: number;
   label: string;
   selected: boolean;
@@ -29,7 +40,9 @@ const WheelRow = memo(function WheelRow({ index, label, selected, onSelect }: {
       onPress={() => onSelect(index)}
       style={styles.item}
     >
-      <Text style={[styles.value, selected && styles.selectedValue]}>{label}</Text>
+      <Text style={[styles.value, selected && styles.selectedValue]}>
+        {label}
+      </Text>
     </Pressable>
   );
 });
@@ -48,7 +61,9 @@ export default function FilterWheel({
   const index = values.indexOf(value);
   const list = useRef<ScrollView>(null);
   const scrolling = useRef(false);
-  const webSettleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const webSettleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const initialOffset = useRef({ x: 0, y: index * ROW_HEIGHT });
 
   useLayoutEffect(() => {
@@ -105,13 +120,24 @@ export default function FilterWheel({
           snapToInterval={ROW_HEIGHT}
           decelerationRate="fast"
           scrollEventThrottle={Platform.OS === "web" ? 16 : undefined}
-          onScroll={Platform.OS === "web" ? ({ nativeEvent }) => {
-            const offset = nativeEvent.contentOffset.y;
-            if (!scrolling.current && Math.abs(offset - index * ROW_HEIGHT) < 1) return;
-            startScrolling();
-            clearTimeout(webSettleTimer.current);
-            webSettleTimer.current = setTimeout(() => settle(offset), 120);
-          } : undefined}
+          onScroll={
+            Platform.OS === "web"
+              ? ({ nativeEvent }) => {
+                  const offset = nativeEvent.contentOffset.y;
+                  if (
+                    !scrolling.current &&
+                    Math.abs(offset - index * ROW_HEIGHT) < 1
+                  )
+                    return;
+                  startScrolling();
+                  clearTimeout(webSettleTimer.current);
+                  webSettleTimer.current = setTimeout(
+                    () => settle(offset),
+                    120,
+                  );
+                }
+              : undefined
+          }
           accessibilityRole="adjustable"
           accessibilityLabel={accessibilityLabel}
           accessibilityValue={{ text: format(value) }}
@@ -123,10 +149,15 @@ export default function FilterWheel({
           onScrollBeginDrag={startScrolling}
           onScrollEndDrag={({ nativeEvent }) => {
             if (!nativeEvent.velocity?.y) {
-              settle(nativeEvent.targetContentOffset?.y ?? nativeEvent.contentOffset.y);
+              settle(
+                nativeEvent.targetContentOffset?.y ??
+                  nativeEvent.contentOffset.y,
+              );
             }
           }}
-          onMomentumScrollEnd={({ nativeEvent }) => settle(nativeEvent.contentOffset.y)}
+          onMomentumScrollEnd={({ nativeEvent }) =>
+            settle(nativeEvent.contentOffset.y)
+          }
         >
           {values.map((item, itemIndex) => (
             <WheelRow
@@ -145,14 +176,33 @@ export default function FilterWheel({
 
 const styles = StyleSheet.create({
   column: { flex: 1, minWidth: 0 },
-  caption: { color: SECONDARY_TEXT_COLOR, fontSize: 12, marginBottom: 4, textAlign: "center" },
-  track: { height: ROW_HEIGHT * 3, overflow: "hidden", borderRadius: 12, backgroundColor: "#F8FAFC" },
+  caption: {
+    color: SECONDARY_TEXT_COLOR,
+    fontSize: 12,
+    marginBottom: 4,
+    textAlign: "center",
+  },
+  track: {
+    height: ROW_HEIGHT * 3,
+    overflow: "hidden",
+    borderRadius: 12,
+    backgroundColor: "#F8FAFC",
+  },
   selection: {
-    position: "absolute", top: ROW_HEIGHT, left: 0, right: 0,
-    height: ROW_HEIGHT, backgroundColor: "#E9EFFE",
+    position: "absolute",
+    top: ROW_HEIGHT,
+    left: 0,
+    right: 0,
+    height: ROW_HEIGHT,
+    backgroundColor: "#E9EFFE",
   },
   rows: { paddingVertical: ROW_HEIGHT },
   item: { height: ROW_HEIGHT, justifyContent: "center" },
-  value: { fontSize: 21, textAlign: "center", color: SECONDARY_TEXT_COLOR, fontVariant: ["tabular-nums"] },
+  value: {
+    fontSize: 21,
+    textAlign: "center",
+    color: SECONDARY_TEXT_COLOR,
+    fontVariant: ["tabular-nums"],
+  },
   selectedValue: { color: "#23304B", fontWeight: "700" },
 });

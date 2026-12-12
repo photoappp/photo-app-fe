@@ -4,12 +4,14 @@ import type { Photo } from "@/types/Photo";
 const photoIdentityKey = (photo: Photo) => photo.assetId || photo.uri;
 
 const comparePhotosForDisplay = (a: Photo, b: Photo) => {
-  const aTime = typeof a.takenAt === "number" && Number.isFinite(a.takenAt)
-    ? a.takenAt
-    : null;
-  const bTime = typeof b.takenAt === "number" && Number.isFinite(b.takenAt)
-    ? b.takenAt
-    : null;
+  const aTime =
+    typeof a.takenAt === "number" && Number.isFinite(a.takenAt)
+      ? a.takenAt
+      : null;
+  const bTime =
+    typeof b.takenAt === "number" && Number.isFinite(b.takenAt)
+      ? b.takenAt
+      : null;
   if (aTime === null) return bTime === null ? 0 : 1;
   if (bTime === null) return -1;
   return bTime - aTime;

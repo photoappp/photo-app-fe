@@ -66,9 +66,7 @@
           "photosPermission": "Allow photo-app-fe to access your photos.",
           "savePhotosPermission": "Allow photo-app-fe to save photos to your device.",
           "isAccessMediaLocationEnabled": true,
-          "granularPermissions": [
-            "photo"
-          ]
+          "granularPermissions": ["photo"]
         }
       ],
       "react-native-localize"
@@ -94,9 +92,7 @@
       "package": "com.photoapp.fe",
       "version": "1.0.4",
       "versionCode": 40,
-      "blockedPermissions": [
-        "android.permission.READ_MEDIA_VIDEO"
-      ],
+      "blockedPermissions": ["android.permission.READ_MEDIA_VIDEO"],
       "permissions": [
         "READ_MEDIA_IMAGES",
         "READ_EXTERNAL_STORAGE",

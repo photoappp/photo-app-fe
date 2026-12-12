@@ -119,10 +119,7 @@ const enqueueWrite = async <T>(
   const finishWrite = () => {
     if (scope === "photo-metadata") queuedCountWrites -= 1;
   };
-  writeQueue = run.then(
-    finishWrite,
-    finishWrite
-  );
+  writeQueue = run.then(finishWrite, finishWrite);
   return run;
 };
 
@@ -135,11 +132,8 @@ export const initPhotoMetadataDb = async () => {
     const db = await getDb();
     /* 2026.11.08 버전별 1회성 처리를 위해 이전 스키마 버전을 먼저 읽음(신규 설치는 0) by yen */
     const previousSchemaVersion =
-      (
-        await db.getFirstAsync<{ user_version: number }>(
-          `PRAGMA user_version`
-        )
-      )?.user_version ?? 0;
+      (await db.getFirstAsync<{ user_version: number }>(`PRAGMA user_version`))
+        ?.user_version ?? 0;
 
     await db.execAsync(`
       PRAGMA journal_mode = WAL;
@@ -237,11 +231,11 @@ export const initPhotoMetadataDb = async () => {
 
     /* 2026.04.15 기존 설치본에도 taken_minute 컬럼을 추가해 장기 범위 시간 필터를 SQL 인덱스로 처리하기 위해 마이그레이션 추가 by June */
     const tableInfo = await db.getAllAsync<{ name: string }>(
-      `PRAGMA table_info(photo_metadata)`
+      `PRAGMA table_info(photo_metadata)`,
     );
     /* 2026.04.15 sqlite 타입 해석이 흔들려도 strict 모드에서 암시적 any 오류를 방지하기 위해 table_info row 타입을 명시 by June */
     const hasTakenMinute = tableInfo.some(
-      (c: { name: string }) => c.name === "taken_minute"
+      (c: { name: string }) => c.name === "taken_minute",
     );
     if (!hasTakenMinute) {
       await db.execAsync(`
@@ -298,10 +292,10 @@ export const initPhotoMetadataDb = async () => {
 
     /* 2026.09.02 기존 설치본에 pass_started_at 컬럼을 추가해 삭제 사진 정리(패스 완주 diff) 기준 시각을 보존하기 위해 마이그레이션 추가 by Claude */
     const syncStateInfo = await db.getAllAsync<{ name: string }>(
-      `PRAGMA table_info(photo_sync_state)`
+      `PRAGMA table_info(photo_sync_state)`,
     );
     const hasPassStartedAt = syncStateInfo.some(
-      (c: { name: string }) => c.name === "pass_started_at"
+      (c: { name: string }) => c.name === "pass_started_at",
     );
     if (!hasPassStartedAt) {
       await db.execAsync(`
@@ -311,7 +305,7 @@ export const initPhotoMetadataDb = async () => {
 
     /* 2026.10.04 기존 설치본에 time_zone 컬럼 추가 — 시간대 변경 감지용 by Claude */
     const hasTimeZone = syncStateInfo.some(
-      (c: { name: string }) => c.name === "time_zone"
+      (c: { name: string }) => c.name === "time_zone",
     );
     if (!hasTimeZone) {
       await db.execAsync(`
@@ -321,27 +315,27 @@ export const initPhotoMetadataDb = async () => {
 
     /* 2026.10.18 기존 설치본에 네이티브 동기화 체크포인트 컬럼 추가 by Claude */
     const syncStateColumns = await db.getAllAsync<{ name: string }>(
-      `PRAGMA table_info(photo_sync_state)`
+      `PRAGMA table_info(photo_sync_state)`,
     );
     if (
       !syncStateColumns.some(
-        (c: { name: string }) => c.name === "native_checkpoint"
+        (c: { name: string }) => c.name === "native_checkpoint",
       )
     ) {
       await db.execAsync(
-        `ALTER TABLE photo_sync_state ADD COLUMN native_checkpoint TEXT;`
+        `ALTER TABLE photo_sync_state ADD COLUMN native_checkpoint TEXT;`,
       );
     }
 
     /* 2026.10.18 기존 설치본에 장소 컬럼/인덱스를 추가 (SQL 위치 필터용) by Claude */
     const metaInfo = await db.getAllAsync<{ name: string }>(
-      `PRAGMA table_info(photo_metadata)`
+      `PRAGMA table_info(photo_metadata)`,
     );
     const hasColumn = (name: string) =>
       metaInfo.some((c: { name: string }) => c.name === name);
     if (!hasColumn("country_code")) {
       await db.execAsync(
-        `ALTER TABLE photo_metadata ADD COLUMN country_code TEXT;`
+        `ALTER TABLE photo_metadata ADD COLUMN country_code TEXT;`,
       );
     }
     if (!hasColumn("city")) {
@@ -349,17 +343,17 @@ export const initPhotoMetadataDb = async () => {
     }
     if (!hasColumn("city_approx")) {
       await db.execAsync(
-        `ALTER TABLE photo_metadata ADD COLUMN city_approx TEXT;`
+        `ALTER TABLE photo_metadata ADD COLUMN city_approx TEXT;`,
       );
     }
     /* 2026.11.04 기존 설치본에 is_screenshot 컬럼 추가 — 기존 row는 값이 없으므로 네이티브 체크포인트를 비워
        다음 동기화가 전수 패스로 돌며 채우도록 함 by yen */
     if (!hasColumn("is_screenshot")) {
       await db.execAsync(
-        `ALTER TABLE photo_metadata ADD COLUMN is_screenshot INTEGER;`
+        `ALTER TABLE photo_metadata ADD COLUMN is_screenshot INTEGER;`,
       );
       await db.runAsync(
-        `UPDATE photo_sync_state SET native_checkpoint = NULL WHERE id = 1`
+        `UPDATE photo_sync_state SET native_checkpoint = NULL WHERE id = 1`,
       );
     } else if (
       Platform.OS === "android" &&
@@ -369,14 +363,14 @@ export const initPhotoMetadataDb = async () => {
       /* 2026.11.08 Android 파일명 규칙(screen_shot/screencapture)이 추가돼 기존 판별값을 한 번 다시 계산 —
          체크포인트를 비워 다음 동기화가 전수 패스로 돌게 함. 재판별 중에도 기존 값은 유지됨 by yen */
       await db.runAsync(
-        `UPDATE photo_sync_state SET native_checkpoint = NULL WHERE id = 1`
+        `UPDATE photo_sync_state SET native_checkpoint = NULL WHERE id = 1`,
       );
     }
     /* 2026.11.15 기존 설치본에 camera_exif 컬럼 추가 — 값은 NULL(미확인)로 시작하고,
        GPS 없음(0/0) 사진은 좌표 백그라운드 작업이 다시 읽어 EXIF 여부를 채움 by yen */
     if (!hasColumn("camera_exif")) {
       await db.execAsync(
-        `ALTER TABLE photo_metadata ADD COLUMN camera_exif INTEGER;`
+        `ALTER TABLE photo_metadata ADD COLUMN camera_exif INTEGER;`,
       );
     }
     await db.execAsync(`
@@ -451,7 +445,7 @@ export const upsertPhotoMetadataRows = async (rows: PhotoMetadataRow[]) => {
         /* 2026.11.04 판별값이 없는 경로(구 바이너리 등)에서 기존 값을 덮어쓰지 않도록 COALESCE by yen */
         is_screenshot = COALESCE(excluded.is_screenshot, photo_metadata.is_screenshot)
       `,
-      JSON.stringify(rows)
+      JSON.stringify(rows),
     );
   });
 };
@@ -474,7 +468,7 @@ export const getDisplayUriCacheBySourceUris = async (sourceUris: string[]) => {
     FROM display_uri_cache
     WHERE source_uri IN (${placeholders})
     `,
-    ...uniqueUris
+    ...uniqueUris,
   );
 
   return rows.map((row) => ({
@@ -485,9 +479,7 @@ export const getDisplayUriCacheBySourceUris = async (sourceUris: string[]) => {
   }));
 };
 
-export const upsertDisplayUriCacheRows = async (
-  rows: DisplayUriCacheRow[]
-) => {
+export const upsertDisplayUriCacheRows = async (rows: DisplayUriCacheRow[]) => {
   if (rows.length === 0) return;
   await initPhotoMetadataDb();
   const db = await getDb();
@@ -511,7 +503,7 @@ export const upsertDisplayUriCacheRows = async (
         row.sourceUri,
         row.assetId,
         row.displayUri,
-        row.updatedAt
+        row.updatedAt,
       );
     }
   }, "auxiliary");
@@ -531,7 +523,7 @@ export const getPhotoSyncState = async () => {
     SELECT next_cursor, has_next_page, pass_started_at
     FROM photo_sync_state
     WHERE id = 1
-    `
+    `,
   );
 
   return {
@@ -567,7 +559,7 @@ export const updatePhotoSyncState = async (params: {
       params.hasNextPage ? 1 : 0,
       params.lastSyncedAt,
       params.passStartedAt,
-      Date.now()
+      Date.now(),
     );
   }, "auxiliary");
 };
@@ -575,13 +567,13 @@ export const updatePhotoSyncState = async (params: {
 /* 2026.10.04 기기 시간대 변경(여행/DST) 시 taken_minute를 캐시된 타임스탬프에서 일괄 재계산 — 라이브러리/네트워크 재조회 없음.
    photo_metadata.updated_at은 갱신하지 않음(삭제 정리의 '패스 방문' 마커이므로) by Claude */
 export const ensureTakenMinutesMatchTimeZone = async (
-  currentTimeZone: string
+  currentTimeZone: string,
 ) => {
   await initPhotoMetadataDb();
   const db = await getDb();
 
   const row = await db.getFirstAsync<{ time_zone: string | null }>(
-    `SELECT time_zone FROM photo_sync_state WHERE id = 1`
+    `SELECT time_zone FROM photo_sync_state WHERE id = 1`,
   );
   const storedTimeZone = row?.time_zone ?? null;
   if (storedTimeZone === currentTimeZone) {
@@ -597,13 +589,13 @@ export const ensureTakenMinutesMatchTimeZone = async (
       SET taken_minute = CAST(strftime('%H', taken_at / 1000, 'unixepoch', 'localtime') AS INTEGER) * 60
                        + CAST(strftime('%M', taken_at / 1000, 'unixepoch', 'localtime') AS INTEGER)
       WHERE taken_at IS NOT NULL
-      `
+      `,
     );
     changedRows = result.changes ?? 0;
     await db.runAsync(
       `UPDATE photo_sync_state SET time_zone = ?, updated_at = ? WHERE id = 1`,
       currentTimeZone,
-      Date.now()
+      Date.now(),
     );
   });
 
@@ -626,7 +618,7 @@ export const markPhotoMetadataDeletedBefore = async (cutoffMs: number) => {
         AND updated_at < ?
       `,
       Date.now(),
-      cutoffMs
+      cutoffMs,
     );
     changes = result.changes ?? 0;
   });
@@ -640,7 +632,7 @@ export const getPhotoMetadataCount = async () => {
   await initPhotoMetadataDb();
   const db = await getDb();
   const row = await db.getFirstAsync<{ count: number }>(
-    `SELECT COUNT(*) as count FROM photo_metadata WHERE is_deleted = 0`
+    `SELECT COUNT(*) as count FROM photo_metadata WHERE is_deleted = 0`,
   );
   return row?.count ?? 0;
 };
@@ -650,7 +642,7 @@ export const hasPhotoMetadata = async () => {
   await initPhotoMetadataDb();
   const db = await getDb();
   const row = await db.getFirstAsync<{ found: number }>(
-    `SELECT 1 as found FROM photo_metadata WHERE is_deleted = 0 LIMIT 1`
+    `SELECT 1 as found FROM photo_metadata WHERE is_deleted = 0 LIMIT 1`,
   );
   return !!row;
 };
@@ -666,7 +658,7 @@ export const getOldestPhotoTakenAt = async () => {
     FROM photo_metadata
     WHERE is_deleted = 0
       AND taken_at IS NOT NULL
-    `
+    `,
   );
   return row?.oldestTakenAt ?? null;
 };
@@ -686,7 +678,7 @@ const buildPlaceClause = (place?: PlaceFilter) => {
     clauses.push(
       place?.includeNoLocation
         ? `AND (${inClause} OR ${noLocationSql})`
-        : `AND ${inClause}`
+        : `AND ${inClause}`,
     );
     args.push(...countryCodes);
   } else if (place?.includeNoLocation) {
@@ -699,7 +691,7 @@ const buildPlaceClause = (place?: PlaceFilter) => {
        다른 이름을 갖는 동안에도 선택이 유지되도록). 위치를 모르는 사진은 'Others' 묶음이
        담당하므로 여기서 통과시키지 않는다 by Claude */
     clauses.push(
-      `AND (city IN (${placeholders}) OR city_approx IN (${placeholders}))`
+      `AND (city IN (${placeholders}) OR city_approx IN (${placeholders}))`,
     );
     args.push(...cities, ...cities);
   }
@@ -725,7 +717,8 @@ const MEDIA_KIND_SQL: Record<MediaKind, string> = {
    항상 이 인덱스로 조회 가능 by yen */
 const buildMediaKindIndexHint = (mediaKinds?: readonly MediaKind[]) => {
   if (!mediaKinds || mediaKinds.length !== 1) return "";
-  if (mediaKinds[0] === "others") return "INDEXED BY idx_photo_metadata_kind_others";
+  if (mediaKinds[0] === "others")
+    return "INDEXED BY idx_photo_metadata_kind_others";
   if (mediaKinds[0] === "screenshots") {
     return "INDEXED BY idx_photo_metadata_kind_screenshots";
   }
@@ -733,9 +726,9 @@ const buildMediaKindIndexHint = (mediaKinds?: readonly MediaKind[]) => {
 };
 const buildMediaKindClause = (mediaKinds?: readonly MediaKind[]) => {
   if (isAllMediaKinds(mediaKinds)) return "";
-  const parts = ALL_MEDIA_KINDS.filter((kind) => mediaKinds!.includes(kind)).map(
-    (kind) => MEDIA_KIND_SQL[kind]
-  );
+  const parts = ALL_MEDIA_KINDS.filter((kind) =>
+    mediaKinds!.includes(kind),
+  ).map((kind) => MEDIA_KIND_SQL[kind]);
   return `AND (${parts.join(" OR ")})`;
 };
 
@@ -759,7 +752,7 @@ export const getPhotosMissingPlace = async (limit: number) => {
     ORDER BY taken_at DESC
     LIMIT ?
     `,
-    limit
+    limit,
   );
 };
 
@@ -770,7 +763,7 @@ export const updatePhotoPlacesByAssetIds = async (
     countryCode: string | null;
     city: string | null;
     cityApprox: string | null;
-  }[]
+  }[],
 ) => {
   if (rows.length === 0) return;
   await initPhotoMetadataDb();
@@ -786,7 +779,7 @@ export const updatePhotoPlacesByAssetIds = async (
       FROM json_each(?) AS r
       WHERE photo_metadata.asset_id = json_extract(r.value, '$.assetId')
       `,
-      JSON.stringify(rows)
+      JSON.stringify(rows),
     );
   });
 };
@@ -803,7 +796,7 @@ export const hasPhotosWithoutLocation = async () => {
       AND country_code IS NULL
       AND (latitude IS NULL OR (latitude = 0 AND longitude = 0))
     LIMIT 1
-    `
+    `,
   );
   return !!row;
 };
@@ -822,11 +815,16 @@ export const getDistinctPlaces = async () => {
     FROM photo_metadata
     WHERE is_deleted = 0
       AND country_code IS NOT NULL
-    `
+    `,
   );
 };
 
-function buildTimeClause({ dateStartMs, dateEndNextMs, timeStart, timeEnd }: {
+function buildTimeClause({
+  dateStartMs,
+  dateEndNextMs,
+  timeStart,
+  timeEnd,
+}: {
   dateStartMs: number;
   dateEndNextMs: number;
   timeStart: number;
@@ -836,7 +834,10 @@ function buildTimeClause({ dateStartMs, dateEndNextMs, timeStart, timeEnd }: {
     return { sql: "taken_minute BETWEEN ? AND ?", args: [timeStart, timeEnd] };
   }
 
-  const { firstMorningStartMs, lastEveningEndMs } = getOvernightDateBounds(dateStartMs, dateEndNextMs);
+  const { firstMorningStartMs, lastEveningEndMs } = getOvernightDateBounds(
+    dateStartMs,
+    dateEndNextMs,
+  );
   return {
     sql: "((taken_at < ? AND taken_minute >= ?) OR (taken_at >= ? AND taken_minute <= ?))",
     args: [lastEveningEndMs, timeStart, firstMorningStartMs, timeEnd],
@@ -904,7 +905,7 @@ export const queryPhotoMetadataByDateTime = async (params: {
     ...timeFilter.args,
     ...placeFilter.args,
     ...keysetArgs,
-    params.limit
+    params.limit,
   );
 
   /* 2026.04.15 시간 필터를 SQL로 완전 이관해 긴 기간 검색 시 JS 후처리 비용을 제거하기 위해 반환 필터를 제거 by June */
@@ -955,7 +956,7 @@ export const queryPhotoMapPointsByDateTime = async (params: {
     params.dateEndNextMs,
     ...timeFilter.args,
     ...placeFilter.args,
-    params.limit
+    params.limit,
   );
 };
 
@@ -977,7 +978,7 @@ export const stageSyncSeenIds = async (assetIds: string[]) => {
   await enqueueWrite(async () => {
     await db.runAsync(
       `INSERT OR IGNORE INTO sync_seen (asset_id) SELECT value FROM json_each(?)`,
-      JSON.stringify(unique)
+      JSON.stringify(unique),
     );
   }, "auxiliary");
 };
@@ -994,7 +995,7 @@ export const markDeletedNotStaged = async () => {
       WHERE is_deleted = 0
         AND asset_id NOT IN (SELECT asset_id FROM sync_seen)
       `,
-      Date.now()
+      Date.now(),
     );
     changes = result.changes ?? 0;
     await db.execAsync(`DELETE FROM sync_seen;`);
@@ -1007,7 +1008,7 @@ export const getNativeSyncCheckpoint = async () => {
   await initPhotoMetadataDb();
   const db = await getDb();
   const row = await db.getFirstAsync<{ native_checkpoint: string | null }>(
-    `SELECT native_checkpoint FROM photo_sync_state WHERE id = 1`
+    `SELECT native_checkpoint FROM photo_sync_state WHERE id = 1`,
   );
   return row?.native_checkpoint ?? null;
 };
@@ -1019,13 +1020,15 @@ export const setNativeSyncCheckpoint = async (checkpoint: string | null) => {
     await db.runAsync(
       `UPDATE photo_sync_state SET native_checkpoint = ?, updated_at = ? WHERE id = 1`,
       checkpoint,
-      Date.now()
+      Date.now(),
     );
   }, "auxiliary");
 };
 
 /* 2026.10.18 네이티브 델타가 알려준 삭제 자산을 즉시 soft-delete 처리 by Claude */
-export const markPhotoMetadataDeletedByAssetIds = async (assetIds: string[]) => {
+export const markPhotoMetadataDeletedByAssetIds = async (
+  assetIds: string[],
+) => {
   const unique = [...new Set(assetIds)].filter(Boolean);
   if (unique.length === 0) return 0;
   await initPhotoMetadataDb();
@@ -1043,7 +1046,7 @@ export const markPhotoMetadataDeletedByAssetIds = async (assetIds: string[]) => 
           AND asset_id IN (${placeholders})
         `,
         Date.now(),
-        ...chunk
+        ...chunk,
       );
       changes += result.changes ?? 0;
     }
@@ -1069,7 +1072,7 @@ export const getPhotosMissingCoords = async (limit: number) => {
     ORDER BY taken_at DESC
     LIMIT ?
     `,
-    limit
+    limit,
   );
   return rows.map((row) => row.assetId);
 };
@@ -1097,7 +1100,7 @@ export const countPhotosMissingCoordsByDateTime = async (params: {
     `,
     params.dateStartMs,
     params.dateEndNextMs,
-    ...timeFilter.args
+    ...timeFilter.args,
   );
 
   return row?.count ?? 0;
@@ -1112,13 +1115,11 @@ export const updatePhotoCoordinatesByAssetIds = async (
     latitude: number;
     longitude: number;
     cameraExif?: number | null;
-  }[]
+  }[],
 ) => {
   const valid = rows.filter(
     (r) =>
-      r.assetId &&
-      Number.isFinite(r.latitude) &&
-      Number.isFinite(r.longitude)
+      r.assetId && Number.isFinite(r.latitude) && Number.isFinite(r.longitude),
   );
   if (valid.length === 0) return;
 
@@ -1141,8 +1142,8 @@ export const updatePhotoCoordinatesByAssetIds = async (
           latitude: r.latitude,
           longitude: r.longitude,
           cameraExif: r.cameraExif ?? null,
-        }))
-      )
+        })),
+      ),
     );
   });
 };
@@ -1185,8 +1186,9 @@ export const countPhotoMetadataByDateTime = async (params: {
   const cached = cache?.get(cacheKey);
   if (cached) return cached;
 
-  const count = db.getFirstAsync<{ count: number }>(
-    `
+  const count = db
+    .getFirstAsync<{ count: number }>(
+      `
     SELECT COUNT(*) as count
     FROM photo_metadata
     /* 2026.11.16 Others/Screenshots 단독 선택 시 전용 인덱스 by yen */
@@ -1199,14 +1201,15 @@ export const countPhotoMetadataByDateTime = async (params: {
       ${placeFilter.sql}
       ${mediaKindClause}
     `,
-    ...args
-  ).then(
-    (row) => row?.count ?? 0,
-    (error: unknown) => {
-      cache?.delete(cacheKey);
-      throw error;
-    }
-  );
+      ...args,
+    )
+    .then(
+      (row) => row?.count ?? 0,
+      (error: unknown) => {
+        cache?.delete(cacheKey);
+        throw error;
+      },
+    );
   cache?.set(cacheKey, count);
   return count;
 };

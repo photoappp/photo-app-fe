@@ -42,15 +42,22 @@ function runPreflight(profile, platform, flags) {
 
 test("Android QA uses the APK artifact, test ads, and a separate 60-second grant", () => {
   assert.equal(qaProfile.android.buildType, "apk");
-  assert.doesNotThrow(() => runPreflight("android-qa-apk", "android", qaProfile.env));
+  assert.doesNotThrow(() =>
+    runPreflight("android-qa-apk", "android", qaProfile.env),
+  );
   const qa = getBuildSettings("android", qaProfile.env);
   assert.equal(qa.useTestAdUnits, true);
   assert.equal(qa.earnedAccessDurationMs, 60_000);
-  assert.notEqual(qa.earnedAccessStorageKey, getBuildSettings("android", {}).earnedAccessStorageKey);
+  assert.notEqual(
+    qa.earnedAccessStorageKey,
+    getBuildSettings("android", {}).earnedAccessStorageKey,
+  );
 });
 
 test("regular builds retain two hours and the production grant key", () => {
-  const store = getBuildSettings("android", { EXPO_PUBLIC_USE_TEST_ADS: "false" });
+  const store = getBuildSettings("android", {
+    EXPO_PUBLIC_USE_TEST_ADS: "false",
+  });
   const ios = getBuildSettings("ios", qaProfile.env);
   assert.equal(store.useTestAdUnits, false);
   for (const build of [store, ios, getBuildSettings("android", {})]) {
@@ -60,23 +67,44 @@ test("regular builds retain two hours and the production grant key", () => {
 });
 
 test("the reward override is rejected for iOS and non-QA profiles", () => {
-  assert.throws(() => runPreflight("android-qa-apk", "ios", qaProfile.env), /One-minute rewards require/);
-  assert.throws(() => runPreflight("production", "android", qaProfile.env), /One-minute rewards require/);
+  assert.throws(
+    () => runPreflight("android-qa-apk", "ios", qaProfile.env),
+    /One-minute rewards require/,
+  );
+  assert.throws(
+    () => runPreflight("production", "android", qaProfile.env),
+    /One-minute rewards require/,
+  );
 });
 
 test("Android QA fails if the override is absent or test ads are disabled", () => {
-  assert.throws(() => runPreflight("android-qa-apk", "android", {}), /One-minute rewards require/);
-  assert.throws(() => runPreflight("android-qa-apk", "android", {
-    ...qaProfile.env,
-    EXPO_PUBLIC_USE_TEST_ADS: "false",
-  }), /One-minute rewards require/);
+  assert.throws(
+    () => runPreflight("android-qa-apk", "android", {}),
+    /One-minute rewards require/,
+  );
+  assert.throws(
+    () =>
+      runPreflight("android-qa-apk", "android", {
+        ...qaProfile.env,
+        EXPO_PUBLIC_USE_TEST_ADS: "false",
+      }),
+    /One-minute rewards require/,
+  );
 });
 
 test("the store profile requires live mode and rejects missing live configuration", () => {
-  assert.throws(() => runPreflight("store", "android", {
-    EXPO_PUBLIC_USE_TEST_ADS: "true",
-  }), /explicitly enable live ads/);
-  assert.throws(() => runPreflight("store", "android", {
-    EXPO_PUBLIC_USE_TEST_ADS: "false",
-  }), /real AdMob app ID|Missing or invalid live ad unit/);
+  assert.throws(
+    () =>
+      runPreflight("store", "android", {
+        EXPO_PUBLIC_USE_TEST_ADS: "true",
+      }),
+    /explicitly enable live ads/,
+  );
+  assert.throws(
+    () =>
+      runPreflight("store", "android", {
+        EXPO_PUBLIC_USE_TEST_ADS: "false",
+      }),
+    /real AdMob app ID|Missing or invalid live ad unit/,
+  );
 });

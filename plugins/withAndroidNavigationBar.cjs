@@ -1,8 +1,8 @@
-const { withMainActivity } = require('expo/config-plugins');
+const { withMainActivity } = require("expo/config-plugins");
 
 const CLASS_DECLARATION = /class MainActivity\s*:\s*ReactActivity\(\)\s*\{/;
-const INITIALIZE = 'super.onCreate(null)';
-const APPLY_ON_CREATE = INITIALIZE + '\n    hideAppNavigationBars()';
+const INITIALIZE = "super.onCreate(null)";
+const APPLY_ON_CREATE = INITIALIZE + "\n    hideAppNavigationBars()";
 const NAVIGATION_BAR_METHODS = `
   private val dialogFocusObservers =
     java.util.Collections.newSetFromMap(
@@ -64,21 +64,36 @@ const NAVIGATION_BAR_METHODS = `
 `;
 
 module.exports = function withAndroidNavigationBar(config) {
-  return withMainActivity(config, mod => {
+  return withMainActivity(config, (mod) => {
     const { language, contents } = mod.modResults;
-    const source = contents.replace(/\r\n/g, '\n');
-    if (language !== 'kt') {
-      throw new Error('withAndroidNavigationBar requires a Kotlin MainActivity.');
+    const source = contents.replace(/\r\n/g, "\n");
+    if (language !== "kt") {
+      throw new Error(
+        "withAndroidNavigationBar requires a Kotlin MainActivity.",
+      );
     }
-    if (source.includes(NAVIGATION_BAR_METHODS) && source.includes(APPLY_ON_CREATE)) {
+    if (
+      source.includes(NAVIGATION_BAR_METHODS) &&
+      source.includes(APPLY_ON_CREATE)
+    ) {
       return mod;
     }
-    if (!CLASS_DECLARATION.test(source) || source.split(INITIALIZE).length !== 2 ||
-        /\bfun\s+(?:hideAppNavigationBars|onResume|onWindowFocusChanged)\s*\(/.test(source)) {
-      throw new Error('withAndroidNavigationBar could not update the Expo MainActivity template.');
+    if (
+      !CLASS_DECLARATION.test(source) ||
+      source.split(INITIALIZE).length !== 2 ||
+      /\bfun\s+(?:hideAppNavigationBars|onResume|onWindowFocusChanged)\s*\(/.test(
+        source,
+      )
+    ) {
+      throw new Error(
+        "withAndroidNavigationBar could not update the Expo MainActivity template.",
+      );
     }
     mod.modResults.contents = source
-      .replace(CLASS_DECLARATION, declaration => declaration + NAVIGATION_BAR_METHODS)
+      .replace(
+        CLASS_DECLARATION,
+        (declaration) => declaration + NAVIGATION_BAR_METHODS,
+      )
       .replace(INITIALIZE, APPLY_ON_CREATE);
     return mod;
   });

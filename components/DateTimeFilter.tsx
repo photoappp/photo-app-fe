@@ -43,7 +43,6 @@ const fmtDate = (d: Date) =>
   `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
 const fmtTime = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 
-
 const today = clampToToday(new Date());
 const recent31DaysStart = new Date(
   today.getFullYear(),
@@ -175,11 +174,20 @@ const DATE_PRESETS: DatePreset[] = [
   },
 ];
 
-const RELATIVE_DATE_PRESETS = DATE_PRESETS.filter(preset => preset.key !== "all_times");
+const RELATIVE_DATE_PRESETS = DATE_PRESETS.filter(
+  (preset) => preset.key !== "all_times",
+);
 
 const FILTER_SHEET_GAP = 10;
 
-function FilterSheet({ visible, title, closeLabel, onClose, children, footer }: {
+function FilterSheet({
+  visible,
+  title,
+  closeLabel,
+  onClose,
+  children,
+  footer,
+}: {
   visible: boolean;
   title: string;
   closeLabel: string;
@@ -193,29 +201,49 @@ function FilterSheet({ visible, title, closeLabel, onClose, children, footer }: 
     paddingRight: Math.max(14, insets.right),
   };
   const scrollRef = useRef<ScrollView>(null);
-  const scrollMetrics = useRef({ contentHeight: 0, viewportHeight: 0, offset: 0, dragStart: 0 });
-  const footerDrag = useMemo(() => PanResponder.create({
-    onMoveShouldSetPanResponderCapture: (_, { dx, dy }) => {
-      const { contentHeight, viewportHeight } = scrollMetrics.current;
-      // Tolerate small finger movements while still capturing intentional swipes.
-      return viewportHeight > 0 && contentHeight > viewportHeight &&
-        Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx);
-    },
-    onPanResponderGrant: () => {
-      scrollMetrics.current.dragStart = scrollMetrics.current.offset;
-    },
-    onPanResponderMove: (_, { dy }) => {
-      const { contentHeight, viewportHeight, dragStart } = scrollMetrics.current;
-      const maxOffset = Math.max(0, contentHeight - viewportHeight);
-      const y = Math.max(0, Math.min(maxOffset, dragStart - dy));
-      scrollRef.current?.scrollTo({ y, animated: false });
-    },
-  }), []);
+  const scrollMetrics = useRef({
+    contentHeight: 0,
+    viewportHeight: 0,
+    offset: 0,
+    dragStart: 0,
+  });
+  const footerDrag = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponderCapture: (_, { dx, dy }) => {
+          const { contentHeight, viewportHeight } = scrollMetrics.current;
+          // Tolerate small finger movements while still capturing intentional swipes.
+          return (
+            viewportHeight > 0 &&
+            contentHeight > viewportHeight &&
+            Math.abs(dy) > 12 &&
+            Math.abs(dy) > Math.abs(dx)
+          );
+        },
+        onPanResponderGrant: () => {
+          scrollMetrics.current.dragStart = scrollMetrics.current.offset;
+        },
+        onPanResponderMove: (_, { dy }) => {
+          const { contentHeight, viewportHeight, dragStart } =
+            scrollMetrics.current;
+          const maxOffset = Math.max(0, contentHeight - viewportHeight);
+          const y = Math.max(0, Math.min(maxOffset, dragStart - dy));
+          scrollRef.current?.scrollTo({ y, animated: false });
+        },
+      }),
+    [],
+  );
 
   return (
-    <Modal visible={visible} transparent animationType="slide"
-      onRequestClose={() => onClose("request")}>
-      <View style={[styles.modalBackdrop, { paddingTop: Math.max(12, insets.top) }]}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={() => onClose("request")}
+    >
+      <View
+        style={[styles.modalBackdrop, { paddingTop: Math.max(12, insets.top) }]}
+      >
         <Pressable
           style={StyleSheet.absoluteFill}
           accessible={false}
@@ -228,13 +256,14 @@ function FilterSheet({ visible, title, closeLabel, onClose, children, footer }: 
             bounces={false}
             nestedScrollEnabled
             showsVerticalScrollIndicator={false}
-            onLayout={event => {
-              scrollMetrics.current.viewportHeight = event.nativeEvent.layout.height;
+            onLayout={(event) => {
+              scrollMetrics.current.viewportHeight =
+                event.nativeEvent.layout.height;
             }}
             onContentSizeChange={(_, height) => {
               scrollMetrics.current.contentHeight = height;
             }}
-            onScroll={event => {
+            onScroll={(event) => {
               scrollMetrics.current.offset = event.nativeEvent.contentOffset.y;
             }}
             scrollEventThrottle={16}
@@ -270,7 +299,9 @@ function FilterSheet({ visible, title, closeLabel, onClose, children, footer }: 
 }
 
 function FilterButton({
-  label, onPress, selected,
+  label,
+  onPress,
+  selected,
 }: {
   label: string;
   onPress: () => void;
@@ -284,12 +315,22 @@ function FilterButton({
       style={styles.pairedBtn}
     >
       {({ pressed }) => (
-        <View style={[
-          styles.filterButtonBody,
-          selected ? styles.presetSelected : styles.presetIdle,
-          pressed && (selected ? styles.presetSelectedPressed : styles.presetIdlePressed),
-        ]}>
-          <Text style={[styles.presetTxt, selected ? styles.presetSelectedText : styles.presetIdleText]}>
+        <View
+          style={[
+            styles.filterButtonBody,
+            selected ? styles.presetSelected : styles.presetIdle,
+            pressed &&
+              (selected
+                ? styles.presetSelectedPressed
+                : styles.presetIdlePressed),
+          ]}
+        >
+          <Text
+            style={[
+              styles.presetTxt,
+              selected ? styles.presetSelectedText : styles.presetIdleText,
+            ]}
+          >
             {label}
           </Text>
         </View>
@@ -298,7 +339,13 @@ function FilterButton({
   );
 }
 
-function FilterRow({ icon, label, value, onPress, disabled = false }: {
+function FilterRow({
+  icon,
+  label,
+  value,
+  onPress,
+  disabled = false,
+}: {
   icon: ReactNode;
   label: string;
   value: string;
@@ -318,12 +365,16 @@ function FilterRow({ icon, label, value, onPress, disabled = false }: {
       {({ pressed }) => (
         <>
           {icon}
-          <View style={[
-            styles.filterCard,
-            disabled && styles.filterCardNoShadow,
-            pressed && !disabled && styles.filterCardPressed,
-          ]}>
-            <Text style={styles.filterValue} numberOfLines={1}>{value}</Text>
+          <View
+            style={[
+              styles.filterCard,
+              disabled && styles.filterCardNoShadow,
+              pressed && !disabled && styles.filterCardPressed,
+            ]}
+          >
+            <Text style={styles.filterValue} numberOfLines={1}>
+              {value}
+            </Text>
             {disabled && <View style={styles.disabledCardOverlay} />}
           </View>
         </>
@@ -360,10 +411,13 @@ export default function DateTimeFilter({
   const [timeStart, setTimeStart] = useState(0);
   const [timeEnd, setTimeEnd] = useState(1439);
 
-  const normalizeTimeRange = useCallback((nextStart: number, nextEnd: number) => {
-    const clampTime = (value: number) => Math.max(0, Math.min(1439, value));
-    return { timeStart: clampTime(nextStart), timeEnd: clampTime(nextEnd) };
-  }, []);
+  const normalizeTimeRange = useCallback(
+    (nextStart: number, nextEnd: number) => {
+      const clampTime = (value: number) => Math.max(0, Math.min(1439, value));
+      return { timeStart: clampTime(nextStart), timeEnd: clampTime(nextEnd) };
+    },
+    [],
+  );
 
   // ---- 모달 표시 상태 ----
   const [dateModalVisible, setDateModalVisible] = useState(false);
@@ -376,29 +430,39 @@ export default function DateTimeFilter({
   const datePresetRevisionRef = useRef(0);
   const [datePresetPending, setDatePresetPending] = useState(false);
   const chosenDatePresetRef = useRef<DatePreset["key"] | undefined>(undefined);
-  const allDatesRangeRef = useRef<{ start: Date; end: Date } | undefined>(undefined);
+  const allDatesRangeRef = useRef<{ start: Date; end: Date } | undefined>(
+    undefined,
+  );
 
   const cancelDatePreset = useCallback(() => {
     datePresetRevisionRef.current += 1;
     setDatePresetPending(false);
   }, []);
 
-  useEffect(() => () => { datePresetRevisionRef.current += 1; }, []);
+  useEffect(
+    () => () => {
+      datePresetRevisionRef.current += 1;
+    },
+    [],
+  );
 
-  const onWheelScrolling = useCallback((field: string, active: boolean) => {
-    if (active) {
-      scrollingFields.current.add(field);
-      if (field.startsWith("date-")) cancelDatePreset();
-    } else {
-      scrollingFields.current.delete(field);
-    }
-    setWheelsScrolling(scrollingFields.current.size > 0);
-  }, [cancelDatePreset]);
+  const onWheelScrolling = useCallback(
+    (field: string, active: boolean) => {
+      if (active) {
+        scrollingFields.current.add(field);
+        if (field.startsWith("date-")) cancelDatePreset();
+      } else {
+        scrollingFields.current.delete(field);
+      }
+      setWheelsScrolling(scrollingFields.current.size > 0);
+    },
+    [cancelDatePreset],
+  );
 
   const resetWheels = () => {
     scrollingFields.current.clear();
     setWheelsScrolling(false);
-    setWheelResetKey(key => key + 1);
+    setWheelResetKey((key) => key + 1);
   };
 
   /* 2026.10.19 시트를 여는 순간의 값을 스냅샷으로 들고, 시트 안의 조작은 모두 '초안(draft)'으로 취급한다.
@@ -449,10 +513,18 @@ export default function DateTimeFilter({
     const snapshot = dateDraftSnapshotRef.current;
     if (!dateModalVisible || !snapshot) return;
     dateDraftSnapshotRef.current = null;
-    closingDateRef.current = { start: dateStart, end: dateEnd, presetKey: chosenDatePresetRef.current };
+    closingDateRef.current = {
+      start: dateStart,
+      end: dateEnd,
+      presetKey: chosenDatePresetRef.current,
+    };
     chosenDatePresetRef.current = snapshot.presetKey;
     lockSheetTransition();
-    console.log("[FilterSheet] close", { type: "date", source, applied: false });
+    console.log("[FilterSheet] close", {
+      type: "date",
+      source,
+      applied: false,
+    });
     setDateStart(snapshot.dateStart);
     setDateEnd(snapshot.dateEnd);
     cancelDatePreset();
@@ -466,20 +538,27 @@ export default function DateTimeFilter({
     timeDraftSnapshotRef.current = null;
     closingTimeRef.current = { start: timeStart, end: timeEnd };
     lockSheetTransition();
-    console.log("[FilterSheet] close", { type: "time", source, applied: false });
+    console.log("[FilterSheet] close", {
+      type: "time",
+      source,
+      applied: false,
+    });
     setTimeStart(snapshot.timeStart);
     setTimeEnd(snapshot.timeEnd);
     resetWheels();
     setTimeModalVisible(false);
   };
 
-  const closeLocationSheet = useCallback((source: string) => {
-    if (!locationSheetOpenRef.current) return;
-    locationSheetOpenRef.current = false;
-    locationClosingUntilRef.current = lockSheetTransition();
-    console.log("[FilterSheet] close", { type: "location", source });
-    setLocationModalVisible(false);
-  }, [lockSheetTransition]);
+  const closeLocationSheet = useCallback(
+    (source: string) => {
+      if (!locationSheetOpenRef.current) return;
+      locationSheetOpenRef.current = false;
+      locationClosingUntilRef.current = lockSheetTransition();
+      console.log("[FilterSheet] close", { type: "location", source });
+      setLocationModalVisible(false);
+    },
+    [lockSheetTransition],
+  );
 
   useEffect(() => {
     if (Platform.OS !== "android") return;
@@ -505,8 +584,7 @@ export default function DateTimeFilter({
       dateModalVisible,
       timeModalVisible,
       locationModalVisible,
-      transitionLocked:
-        Date.now() < sheetTransitionLockUntilRef.current,
+      transitionLocked: Date.now() < sheetTransitionLockUntilRef.current,
       remainingMs: Math.max(
         0,
         sheetTransitionLockUntilRef.current - Date.now(),
@@ -518,7 +596,11 @@ export default function DateTimeFilter({
     console.log("[FilterSheet] open", { type: "date" });
     void recordAnalyticsEvent("tap_date_filter", { screen_name: "home" });
     /* 2026.10.19 되돌리기용 스냅샷 — 닫기로 빠져나가면 이 값으로 복원 by Claude */
-    dateDraftSnapshotRef.current = { dateStart, dateEnd, presetKey: chosenDatePresetRef.current };
+    dateDraftSnapshotRef.current = {
+      dateStart,
+      dateEnd,
+      presetKey: chosenDatePresetRef.current,
+    };
     setDateModalVisible(true);
   };
 
@@ -529,8 +611,7 @@ export default function DateTimeFilter({
       dateModalVisible,
       timeModalVisible,
       locationModalVisible,
-      transitionLocked:
-        Date.now() < sheetTransitionLockUntilRef.current,
+      transitionLocked: Date.now() < sheetTransitionLockUntilRef.current,
       remainingMs: Math.max(
         0,
         sheetTransitionLockUntilRef.current - Date.now(),
@@ -564,8 +645,7 @@ export default function DateTimeFilter({
       dateModalVisible,
       timeModalVisible,
       locationModalVisible,
-      transitionLocked:
-        Date.now() < sheetTransitionLockUntilRef.current,
+      transitionLocked: Date.now() < sheetTransitionLockUntilRef.current,
       remainingMs: Math.max(
         0,
         sheetTransitionLockUntilRef.current - Date.now(),
@@ -591,7 +671,10 @@ export default function DateTimeFilter({
       if (locationUnlockedUntil <= Date.now()) closeLocationSheet("expired");
     };
     closeIfExpired();
-    const timer = setTimeout(closeIfExpired, Math.max(0, locationUnlockedUntil - Date.now()));
+    const timer = setTimeout(
+      closeIfExpired,
+      Math.max(0, locationUnlockedUntil - Date.now()),
+    );
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") closeIfExpired();
     });
@@ -616,7 +699,8 @@ export default function DateTimeFilter({
 
     const now = new Date();
     const nextDateStart = clampToToday(value.dateStart, now);
-    const latestEnd = value.timeStart > value.timeEnd ? shiftLocalDay(now, 1) : now;
+    const latestEnd =
+      value.timeStart > value.timeEnd ? shiftLocalDay(now, 1) : now;
     const nextDateEnd = clampToToday(value.dateEnd, latestEnd);
     const externalSig = `${nextDateStart.getTime()}|${nextDateEnd.getTime()}|${value.timeStart}|${value.timeEnd}`;
 
@@ -674,7 +758,8 @@ export default function DateTimeFilter({
           ? await resolveOldestPhotoDate()
           : null;
         /* 2026.04.22 resolver 미응답 시 현재 로드된 사진으로 보정해 사용자가 즉시 체감 가능한 범위를 제공하기 위해 fallback 적용 by June */
-        const oldestDate = resolvedOldestDate ?? getOldestDateFromLoadedPhotos();
+        const oldestDate =
+          resolvedOldestDate ?? getOldestDateFromLoadedPhotos();
         if (oldestDate && Number.isFinite(oldestDate.getTime())) {
           /* 2026.04.22 필터 시작 시각 변동으로 인한 일자 경계 흔들림을 막기 위해 시작일을 해당 날짜의 자정으로 정규화 by June */
           start = new Date(
@@ -745,8 +830,12 @@ export default function DateTimeFilter({
   /* 2026.10.19 emit할 값을 인자로 받는다 — 이전에는 렌더 클로저의 state를 읽어서,
      setState 직후에 호출하면 한 틱 전 값이 올라가는 문제가 있었다(칩 초기화 버튼이 그 경로였다) by Claude */
   const emitChange = (payload: DateTimeFilterValue) => {
-    const { dateStart: nextStart, dateEnd: nextEnd, timeStart: nextTimeStart, timeEnd: nextTimeEnd } =
-      payload;
+    const {
+      dateStart: nextStart,
+      dateEnd: nextEnd,
+      timeStart: nextTimeStart,
+      timeEnd: nextTimeEnd,
+    } = payload;
 
     /* 2026.10.19 동일 값 중복 emit 가드를 제거했다 — 상위 handleDateTimeChange가 이미
        valueUnchanged로 걸러내고, 여기서 또 막으면 직전 emit이 적용되지 않은 상황(검색 취소 등)에서
@@ -763,7 +852,8 @@ export default function DateTimeFilter({
   };
 
   const currentDay = clampToToday(new Date());
-  const isOvernight = (timeSnapshot?.timeStart ?? timeStart) > (timeSnapshot?.timeEnd ?? timeEnd);
+  const isOvernight =
+    (timeSnapshot?.timeStart ?? timeStart) > (timeSnapshot?.timeEnd ?? timeEnd);
   const latestEnd = isOvernight ? shiftLocalDay(currentDay, 1) : currentDay;
   // iOS can keep the sheet mounted through the native dismissal animation.
   const sheetDate = dateModalVisible ? null : closingDateRef.current;
@@ -778,44 +868,68 @@ export default function DateTimeFilter({
     ? ALL_TIME_PRESET
     : PRESETS.find(matchesTimeRange);
   const draftStartDay = fmtDate(visibleDateStart);
-  const draftEndDay = fmtDate(isOvernight ? shiftLocalDay(visibleDateEnd, -1) : visibleDateEnd);
+  const draftEndDay = fmtDate(
+    isOvernight ? shiftLocalDay(visibleDateEnd, -1) : visibleDateEnd,
+  );
   const matchesDraft = ({ start, end }: { start: Date; end: Date }) =>
     fmtDate(start) === draftStartDay && fmtDate(end) === draftEndDay;
-  const relativePreset = RELATIVE_DATE_PRESETS.find(preset =>
-    matchesDraft(preset.getRange(currentDay))
+  const relativePreset = RELATIVE_DATE_PRESETS.find((preset) =>
+    matchesDraft(preset.getRange(currentDay)),
   );
-  const chosenDatePreset = sheetDate ? sheetDate.presetKey : chosenDatePresetRef.current;
+  const chosenDatePreset = sheetDate
+    ? sheetDate.presetKey
+    : chosenDatePresetRef.current;
   const allDatesRange = allDatesRangeRef.current;
-  const matchesAllDates = allDatesRange !== undefined && matchesDraft(allDatesRange);
+  const matchesAllDates =
+    allDatesRange !== undefined && matchesDraft(allDatesRange);
   const shouldSelectAllDates =
-    datePresetPending || (matchesAllDates && (chosenDatePreset === "all_times" || !relativePreset));
-  const selectedDatePreset = shouldSelectAllDates ? "all_times" : relativePreset?.key;
+    datePresetPending ||
+    (matchesAllDates && (chosenDatePreset === "all_times" || !relativePreset));
+  const selectedDatePreset = shouldSelectAllDates
+    ? "all_times"
+    : relativePreset?.key;
 
   /* 2026.10.19 Search 버튼 — 시트 안의 초안을 확정해 검색을 돌린다. 검색의 유일한 트리거 by Claude */
   const isDateRangeReversed = visibleDateStart > visibleDateEnd;
   const isSearchDisabled = searching || interactionBlocked || wheelsScrolling;
 
   const runDateSearch = () => {
-    if (!dateDraftSnapshotRef.current || isSearchDisabled || datePresetPending || scrollingFields.current.size) return;
+    if (
+      !dateDraftSnapshotRef.current ||
+      isSearchDisabled ||
+      datePresetPending ||
+      scrollingFields.current.size
+    )
+      return;
     const [appliedStart, sortedEnd] = isDateRangeReversed
       ? [dateEnd, dateStart]
       : [dateStart, dateEnd];
-    const appliedEnd = isOvernight && sortedEnd.getTime() === appliedStart.getTime()
-      ? shiftLocalDay(sortedEnd, 1)
-      : sortedEnd;
+    const appliedEnd =
+      isOvernight && sortedEnd.getTime() === appliedStart.getTime()
+        ? shiftLocalDay(sortedEnd, 1)
+        : sortedEnd;
     console.log("[FilterSheet] search", { type: "date" });
     /* 닫기와 같은 전환 잠금 — 닫히는 애니메이션 중 재오픈으로 시트가 꼬이지 않게 by Claude */
     lockSheetTransition();
     /* 되돌릴 대상이 없어지므로 스냅샷을 비운다 — 이후 닫기에서 복원되지 않도록 */
     dateDraftSnapshotRef.current = null;
     // Keep the displayed draft stable until the native sheet finishes dismissing.
-    closingDateRef.current = { start: dateStart, end: dateEnd, presetKey: chosenDatePresetRef.current };
+    closingDateRef.current = {
+      start: dateStart,
+      end: dateEnd,
+      presetKey: chosenDatePresetRef.current,
+    };
     setDateStart(appliedStart);
     setDateEnd(appliedEnd);
     cancelDatePreset();
     resetWheels();
     setDateModalVisible(false);
-    emitChange({ dateStart: appliedStart, dateEnd: appliedEnd, timeStart, timeEnd });
+    emitChange({
+      dateStart: appliedStart,
+      dateEnd: appliedEnd,
+      timeStart,
+      timeEnd,
+    });
   };
 
   const runTimeSearch = () => {
@@ -824,7 +938,8 @@ export default function DateTimeFilter({
     const wasOvernight = snapshot.timeStart > snapshot.timeEnd;
     const nextOvernight = timeStart > timeEnd;
     const endDayOffset = Number(nextOvernight) - Number(wasOvernight);
-    const appliedEnd = endDayOffset === 0 ? dateEnd : shiftLocalDay(dateEnd, endDayOffset);
+    const appliedEnd =
+      endDayOffset === 0 ? dateEnd : shiftLocalDay(dateEnd, endDayOffset);
     console.log("[FilterSheet] search", { type: "time" });
     lockSheetTransition();
     timeDraftSnapshotRef.current = null;
@@ -891,7 +1006,7 @@ export default function DateTimeFilter({
           boundary="start"
           maxDate={currentDay}
           value={visibleDateStart}
-          onChange={date => {
+          onChange={(date) => {
             if (!dateDraftSnapshotRef.current) return;
             cancelDatePreset();
             setDateStart(date);
@@ -903,7 +1018,7 @@ export default function DateTimeFilter({
           boundary="end"
           maxDate={latestEnd}
           value={visibleDateEnd}
-          onChange={date => {
+          onChange={(date) => {
             if (!dateDraftSnapshotRef.current) return;
             cancelDatePreset();
             setDateEnd(date);
@@ -911,9 +1026,9 @@ export default function DateTimeFilter({
           onWheelScrolling={onWheelScrolling}
           resetKey={wheelResetKey}
         />
-        {[0, 2, 4].map(index => (
+        {[0, 2, 4].map((index) => (
           <View key={index} style={styles.sheetRow}>
-            {RELATIVE_DATE_PRESETS.slice(index, index + 2).map(preset => (
+            {RELATIVE_DATE_PRESETS.slice(index, index + 2).map((preset) => (
               <FilterButton
                 key={preset.key}
                 label={t(preset.key)}
@@ -954,14 +1069,24 @@ export default function DateTimeFilter({
         }
       >
         <View style={styles.sheetRow}>
-          <TimeFilterWheels boundary="start" value={visibleTimeStart} onChange={onChangeTimeStartSafe}
-            onWheelScrolling={onWheelScrolling} resetKey={wheelResetKey} />
-          <TimeFilterWheels boundary="end" value={visibleTimeEnd} onChange={onChangeTimeEndSafe}
-            onWheelScrolling={onWheelScrolling} resetKey={wheelResetKey} />
+          <TimeFilterWheels
+            boundary="start"
+            value={visibleTimeStart}
+            onChange={onChangeTimeStartSafe}
+            onWheelScrolling={onWheelScrolling}
+            resetKey={wheelResetKey}
+          />
+          <TimeFilterWheels
+            boundary="end"
+            value={visibleTimeEnd}
+            onChange={onChangeTimeEndSafe}
+            onWheelScrolling={onWheelScrolling}
+            resetKey={wheelResetKey}
+          />
         </View>
-        {[0, 2].map(index => (
+        {[0, 2].map((index) => (
           <View key={index} style={styles.sheetRow}>
-            {PRESETS.slice(index, index + 2).map(preset => (
+            {PRESETS.slice(index, index + 2).map((preset) => (
               <FilterButton
                 key={preset.label}
                 label={preset.label}
@@ -1067,7 +1192,11 @@ const styles = StyleSheet.create({
   },
   sheetScroll: { flexGrow: 0, flexShrink: 1 },
   sheetContent: { paddingHorizontal: 14, paddingTop: 8, gap: FILTER_SHEET_GAP },
-  sheetFooter: { flexShrink: 0, paddingTop: FILTER_SHEET_GAP, gap: FILTER_SHEET_GAP },
+  sheetFooter: {
+    flexShrink: 0,
+    paddingTop: FILTER_SHEET_GAP,
+    gap: FILTER_SHEET_GAP,
+  },
   sheetHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -1076,11 +1205,27 @@ const styles = StyleSheet.create({
     // Cancel the content gap after the header while keeping the close hit area.
     marginBottom: -FILTER_SHEET_GAP,
   },
-  sheetTitle: { flex: 1, fontWeight: "700", fontSize: 20, color: "#273247", top: 3 },
-  sheetClose: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
+  sheetTitle: {
+    flex: 1,
+    fontWeight: "700",
+    fontSize: 20,
+    color: "#273247",
+    top: 3,
+  },
+  sheetClose: {
+    width: 48,
+    height: 48,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   sheetRow: { flexDirection: "row", gap: 10 },
   pairedBtn: { flex: 1, minWidth: 0, borderRadius: 15 },
-  presetTxt: { textAlign: "center", fontSize: 15, fontWeight: "600", color: "#FFF" },
+  presetTxt: {
+    textAlign: "center",
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#FFF",
+  },
   /* 2026.12.01 선택된 프리셋: 연한 파랑 배경 + 얇은 #2B7FFF 테두리 + #2B7FFF 글자 by yen */
   presetSelected: {
     backgroundColor: filterPresetColors.selected,
@@ -1088,7 +1233,9 @@ const styles = StyleSheet.create({
     borderColor: filterPresetColors.selectedBorder,
   },
   presetSelectedText: { color: filterPresetColors.selectedText },
-  presetSelectedPressed: { backgroundColor: filterPresetColors.selectedPressed },
+  presetSelectedPressed: {
+    backgroundColor: filterPresetColors.selectedPressed,
+  },
   presetIdle: { backgroundColor: filterPresetColors.idle },
   presetIdlePressed: { backgroundColor: filterPresetColors.idlePressed },
   presetIdleText: { color: filterPresetColors.idleText },
