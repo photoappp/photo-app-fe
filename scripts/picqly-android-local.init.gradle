@@ -30,6 +30,15 @@ gradle.beforeProject { project ->
             inputs.property('picqlyLocalAds', qa ? 'qa-test' : 'live')
             inputs.property('picqlyAndroidBanner', System.getenv('EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID') ?: '')
             inputs.property('picqlyAndroidRewarded', System.getenv('EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID') ?: '')
+            // Metro copies current assets but leaves removed imports in reused output directories.
+            def previousFonts = project.fileTree(resourcesDir.dir('raw')) {
+                include 'assets_fonts_spacemonoregular.ttf',
+                    'node_modules_expo_vectoricons_build_vendor_reactnativevectoricons_fonts_*.ttf'
+                exclude '*_ionicons.ttf'
+            }
+            doFirst {
+                previousFonts.files.each { font -> java.nio.file.Files.delete(font.toPath()) }
+            }
         }
     }
 }
