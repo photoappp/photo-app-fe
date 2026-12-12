@@ -549,7 +549,7 @@ export default function SimplifiedSettings() {
 
       {/* 2026.05.13 설정 화면 하단 Sunny 섹션 아래 흰 영역에 배너를 배치 by June */}
       <View style={styles.settingsBannerWrap}>
-        <BottomBannerAd />
+        <BottomBannerAd unavailableText={t.bannerUnavailable} />
       </View>
     </View>
   );

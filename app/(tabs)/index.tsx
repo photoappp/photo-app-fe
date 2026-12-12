@@ -6207,7 +6207,6 @@ export default function HomeScreen() {
     () => t("locationSearchSearchPromptHint"),
     [t],
   );
-  const locationSearchRemainingLabel = "";
 
   useEffect(() => {
     if (!isMainInteractionBlocked) return;
@@ -6734,9 +6733,6 @@ export default function HomeScreen() {
                     )}
                   </Text>
                   <Text style={styles.locationSearchProgressSubText}>
-                    {locationSearchRemainingLabel}
-                  </Text>
-                  <Text style={styles.locationSearchProgressSubText}>
                     {t(locationSearchPhaseText)}
                   </Text>
                   <TouchableOpacity
@@ -7242,7 +7238,8 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   locationSearchProgressSubText: {
-    marginTop: 8,
+    // Preserve the spacing between the percentage and the current search phase.
+    marginTop: 40,
     fontSize: 15,
     color: "#6B7280",
     textAlign: "center",

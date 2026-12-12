@@ -27,8 +27,8 @@ Android Studio Device Streaming generates a local device-list cache. Keep it out
 - Android prebuild adds a release-only discard rule for Expo dev-menu's four Inter fonts. All four were still present in the build 40 AAB. Revisit the rule before using Inter in the app.
 
 - The Expo dev launcher patch limits Android QR scanner dependencies and the `barcode_ui` manifest entry to `debug` and `debugOptimized`. The build 40 AAB omitted all four scanner libraries present in build 38 (8.42 MiB compressed across ABIs). Verify QR scanning separately in the development client.
-- Import icons directly from `@expo/vector-icons/Ionicons`. Only Ionicons appeared in the build 40 Metro source map, but the AAB also contained 18 unused icon fonts and Space Mono from earlier builds. Removing the 19 stale files from the local generated resources directory freed 3,780,368 bytes there. The signed APK and AAB remained unchanged.
-- The local Gradle script clears stale Space Mono and non-Ionicons Expo font copies before Metro runs the release bundle task. On the next build, compare the archive with the source map and check grid, viewer and reward icons on a device. Download size savings remain unmeasured.
+- Import icons directly from `@expo/vector-icons/Ionicons`. The local Gradle script clears stale Space Mono and non-Ionicons Expo font copies before Metro runs the release bundle task. Build 40 from `b93cb45` included 19 stale fonts totaling 3,780,368 uncompressed bytes despite only Ionicons appearing in the Metro source map.
+- The build 40 rebuild from `a625d5e` retained Ionicons and four Inter fonts in both archives. Compared with `b93cb45`, the APK was 1,875,496 bytes smaller and the AAB was 1,881,827 bytes smaller. These are archive sizes. Play download savings and on-device grid, viewer and reward icon rendering remain unverified.
 
 - Android package ID is `com.photoapp.fe`. The iOS bundle ID is `com.sunnyinnolab.phoview`.
 - Android indexes images and requests photo-library access. The map uses coordinates embedded in accessible photos through `ACCESS_MEDIA_LOCATION`. The Android configuration blocks `READ_MEDIA_VIDEO`; the app does not use the device's current location.
@@ -79,9 +79,17 @@ The Android bridge patch for `react-native-google-mobile-ads` 16.3.3 forwards co
 
 After the UMP privacy form closes, an eligible replacement load can resume once any invalidated SDK load has reported its result. Previously exhausted load cycles still require manual recovery. Android's Expo config plugin reapplies navigation-bar hiding on activity resume and window focus, including discoverable app dialog windows on Android 10 and later. The SDK's immersive option handles the separate rewarded ad activity. These window changes require a new Android build. Dialog visibility on older Android versions and transitions in both navigation modes still need device verification.
 
-The Settings banner relies on SDK-managed refresh. The installed wrapper exposes no pause or request-ownership signal for safely adding app-managed retries alongside automatic refresh. Confirm the effective AdMob refresh setting and check navigation, background return and rotation on the device.
-
 The wrapper does not expose a native disposal API for individual rewarded instances or a terminal signal for a dismissal without an earned callback. The original reward callback stays eligible on that path. Native instance cleanup, long-session resource use, late reward delivery and Android navigation-bar visibility throughout ad playback and return require device verification.
+
+### Settings banner
+
+The native Settings footer reserves 90 layout units plus the bottom safe area. The adaptive banner uses the measured inner width. A compatible loaded view stays mounted while temporarily hidden. A banner that no longer fits is removed before a narrower one is requested. The web preview has no banner.
+
+New app requests require a visible, active Settings screen, a measured width, UMP eligibility and an initialized SDK. The banner and rewarded controller share one connectivity monitor. Requests wait during connectivity checks and confirmed outages. On return, only due work resumes. Failed SDK initialization has separate 6- and 12-second retry delays.
+
+After a failed initial load, the app removes the failed view and waits 6 seconds before retrying, then 12 seconds after the second failure. The third failure starts a 10-second localized **Ad Unavailable** notice. One final three-attempt cycle is due 70 seconds after that third failure. Navigation and backgrounding preserve deadlines and budgets. Duplicate and stale callbacks are ignored. A successful load ends the failure cycle.
+
+On December 12, 2026 both PicQly banner units showed **Google optimized** refresh in AdMob. The SDK owns refresh after success. Refresh failures leave the loaded view in place and do not trigger app retries. The wrapper exposes no explicit pause or native refresh ownership signal. Check native teardown, request overlap and impression behavior on both platforms using test ads. Compare `[SettingsBanner]` request IDs, dimensions, load results and impressions through offline recovery, navigation, background return and width changes. Check the footer for jumps and flicker. The signed build from `a625d5e` predates these changes.
 
 ### Windows local Android builds
 
@@ -123,7 +131,11 @@ For the local development web preview, set `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` an
 
 ## Checks
 
-The December 12 maintenance pass recorded eight passing Node tests, zero Expo lint errors and 21 warnings. TypeScript passed with `--noEmit --noUnusedLocals --noUnusedParameters`. A separate Prettier 3.6.2 check with automatic line-ending detection flagged 58 of the 70 files inspected. No bulk formatting was applied.
+The December 12 cleanup removed 17 unused translation keys in each of seven languages, including the obsolete 12-hour offer. Each language now has the same 127 keys. Location search still shows the estimate before starting, then the percentage and current phase. Spacing between the two progress labels now uses a margin in place of an empty text row.
+
+The December 12 maintenance pass after the Settings banner changes covered 11 passing Node tests, zero Expo lint errors and 21 warnings. TypeScript passed with `--noEmit --noUnusedLocals --noUnusedParameters`. The three banner tests simulate retry limits across remounts, recovery after connectivity and consent changes, and view reuse after refresh failures or width changes. They do not exercise the native SDK.
+
+Prettier 3.6.2 with `--end-of-line auto` flagged 58 of 73 inspected files. The three new files were formatted. No repository-wide rewrite was applied.
 
 For every UI QA pass, open and close the tested screens and popups while watching the background for jumps and flashes. Check button icons, text contrast, wrapping and tap results, including edges and gaps between adjacent controls. Try photo controls over both light and dark images.
 

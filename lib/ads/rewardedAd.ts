@@ -1,4 +1,4 @@
-import * as Network from "expo-network";
+import { getAdNetwork, subscribeAdNetwork } from "@/lib/ads/adNetwork";
 import { AppState, Platform } from "react-native";
 import { AdEventType, RewardedAd, RewardedAdEventType } from "react-native-google-mobile-ads";
 import { AdUnitIds, hasAdUnitConfiguration } from "@/lib/ads/adUnitIds";
@@ -60,7 +60,6 @@ let sequence = 0;
 let consentRevision = 0;
 let privacyOpen = false;
 let recovering = false;
-let connectivity: "checking" | "unknown" | "online" | "offline" = "checking";
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 let openTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -87,8 +86,8 @@ function isExpired(slot: Slot) {
 function canRequest() {
   const consent = getAdsConsentState();
   return hasAdUnitConfiguration && consent.allowed === true && !consent.privacyOptionsOpen &&
-    AppState.currentState === "active" && connectivity !== "offline" &&
-    connectivity !== "checking";
+    AppState.currentState === "active" && getAdNetwork() !== "offline" &&
+    getAdNetwork() !== "checking";
 }
 
 function isCurrentReady() {
@@ -101,7 +100,7 @@ function publishStatus() {
   let status: RewardedAdStatus = "unavailable";
   if (presentation) status = "presenting";
   else if (isCurrentReady()) status = "ready";
-  else if (!hasAdUnitConfiguration || connectivity === "offline") status = "unavailable";
+  else if (!hasAdUnitConfiguration || getAdNetwork() === "offline") status = "unavailable";
   else if (recovering || consent.allowed === null) status = "preparing";
   else if (consent.initializationFailed) status = "retryable";
   else if (consent.allowed) {
@@ -294,41 +293,7 @@ function issueLoad(slot: Slot) {
 
 export function loadRewardedAd(nextHandlers: RewardedAdHandlers) {
   handlers = nextHandlers;
-  let enabled = true;
-  let networkRevision = 0;
-  connectivity = "checking";
-
-  function applyNetwork(state: Network.NetworkState) {
-    if (state.isConnected === true && state.isInternetReachable !== false) connectivity = "online";
-    else if (state.type === Network.NetworkStateType.UNKNOWN) connectivity = "unknown";
-    else if (state.isConnected === false || state.isInternetReachable === false) {
-      connectivity = "offline";
-    } else connectivity = "unknown";
-    reconcile();
-  }
-
-  function refreshNetwork(lastEvent: Network.NetworkState = {}) {
-    const revision = ++networkRevision;
-    void Network.getNetworkStateAsync().then(
-      (state) => { if (enabled && revision === networkRevision) applyNetwork(state); },
-      () => { if (enabled && revision === networkRevision) applyNetwork(lastEvent); },
-    );
-  }
-
-  const networkSubscription = Network.addNetworkStateListener((state) => {
-    // A transition event can still describe the previous network. Hold dispatch
-    // until the latest query settles rather than starting work from that event.
-    connectivity = "checking";
-    reconcile();
-    refreshNetwork(state);
-  });
-  const foregroundSubscription = AppState.addEventListener("change", (state) => {
-    if (state === "active") {
-      connectivity = "checking";
-      refreshNetwork();
-    }
-    reconcile();
-  });
+  const unsubscribeNetwork = subscribeAdNetwork(reconcile);
   const unsubscribeConsent = subscribeToAdsConsent(() => {
     const consent = getAdsConsentState();
     if (consent.privacyOptionsOpen && !privacyOpen) {
@@ -344,13 +309,10 @@ export function loadRewardedAd(nextHandlers: RewardedAdHandlers) {
     reconcile();
   });
 
-  refreshNetwork();
   reconcile();
 
   return () => {
-    enabled = false;
-    networkSubscription.remove();
-    foregroundSubscription.remove();
+    unsubscribeNetwork();
     unsubscribeConsent();
     handlers = null;
     if (wakeTimer !== undefined) clearTimeout(wakeTimer);
@@ -381,7 +343,7 @@ export async function retryRewardedAd() {
   const consent = getAdsConsentState();
   if (!handlers || recovering || presentation || !hasAdUnitConfiguration ||
       (current.failure === "privacyChanged" && (!consent.initializationFailed || next.state === "loading")) ||
-      AppState.currentState !== "active" || connectivity === "offline" ||
+      AppState.currentState !== "active" || getAdNetwork() === "offline" ||
       consent.privacyOptionsOpen || (!consent.allowed && !consent.initializationFailed)) return;
 
   expire(current);

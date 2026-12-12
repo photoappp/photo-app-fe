@@ -76,6 +76,12 @@ function createHarness() {
       retryAdsInitialization: async () => false,
     },
   };
+  const network = {};
+  const networkSource = readFileSync(path.join(path.dirname(source), "adNetwork.ts"), "utf8");
+  runInNewContext(ts.transpileModule(networkSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText, { exports: network, require: (name) => dependencies[name] });
+  dependencies["@/lib/ads/adNetwork"] = network;
   runInNewContext(outputText, {
     exports,
     require(name) {
