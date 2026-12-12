@@ -20,6 +20,19 @@ Android Studio Device Streaming generates a local device-list cache. Keep it out
 
    `npm run web` starts Expo's browser server. The full app cannot currently bundle for web because the photo viewer requires a platform-specific `ImageItem` and Google Mobile Ads imports native components. Use a native development build for the full app. Verify photo permissions, native sync, and ads on a device.
 
+### Local checks
+
+Run these from the repository root after installing the locked dependencies.
+
+```bash
+npm run lint
+npm run format:check
+npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+npm test
+```
+
+`npm run format:check` checks without writing. `npm run format` applies the pinned Prettier 3.6.2 rules in `.prettierrc.json`. Both use the same file patterns in `package.json`. They cover JS, CJS, TS and TSX source files in the root and selected source directories, plus `app.json`, `eas.json`, `firebase.json`, `package.json` and `tsconfig.json`. Native projects, geographic JSON data, lockfiles, generated `expo-env.d.ts` and build outputs are outside this scope.
+
 ## Configuration
 
 - The 15 optimized images in `assets/images/` for Sunny Games & Apps total 4,898,261 bytes, down from 6,234,838 bytes. These figures measure source assets. APK, AAB and App Store download sizes must be measured separately.
@@ -129,6 +142,8 @@ The December 12, 2026 APK and AAB from `b93cb45` passed local checks for signing
 
 EAS auto-increment is disabled. Before the first local-version iOS build, use an authorized `APP_STORE_CONNECT_API_TOKEN` and run `node scripts/confirm-testflight-registration.cjs --initialize <version> <build> <receipt.json>` for the latest valid TestFlight registration. This one-time migration initializes iOS without replaying an Android increase. Run the same script with `--preflight` before a build. For subsequent registrations, omit `--initialize` to advance both platform version pairs once. Android APK and AAB builds retain the configured version and code.
 
+When the registration script updates `app.json`, its JSON serializer expands short arrays across multiple lines. If the formatting check flags that file, run `npx prettier --write app.json`, then `npm run format:check`. Review the version changes with `git diff -- app.json` before committing.
+
 The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loopback address. In a compatible development preview it simulates ad completion in the visible tab and keeps the unlock in memory until expiry or reload. This flag does not resolve the native imports described under Local development.
 
 ## Checks
@@ -144,6 +159,8 @@ The December 12 maintenance pass after the Settings banner changes covered 11 pa
 The earlier banner maintenance pass flagged 58 of 73 files in Prettier. After the subsequent Settings and reward prompt edits, Prettier 3.6.2 with `--end-of-line auto --check` flagged 62 of 73 files (tracked TS, TSX, JS and CJS files plus `app.json`, `eas.json`, `firebase.json`, `package.json` and `tsconfig.json`). The banner controller was formatted without a repository-wide rewrite. The follow-up check passed all 12 Node tests and the TypeScript unused-symbol check. Expo lint reported 19 React Hook dependency warnings and two array-style warnings, with no errors.
 
 The separate formatting pass on December 12, 2026 normalized those 62 files. All 73 then passed `npm run format:check`. The normalized syntax trees and parsed JSON values matched the pre-format revision. All 12 tests and TypeScript checks passed again. Lint retained the same 21 warnings and zero errors.
+
+The follow-up audit at `79841fb` accounted for all 29 tracked images and icons, including six referenced by `app.json`. All seven locales had the same 127 translation keys. The hidden theme selector and its translations remain intentionally available for reuse. The audit found no additional files, resources or APIs safe to remove.
 
 For every UI QA pass, open and close the tested screens and popups while watching the background for jumps and flashes. Check button icons, text contrast, wrapping and tap results, including edges and gaps between adjacent controls. Try photo controls over both light and dark images.
 
@@ -163,8 +180,6 @@ On December 10, 2026, the eight advertising and reward tests passed. After the l
 
 On December 10, the installed first-review APK 1.0.2 (37), built from `ccef7be`, matched the exported APK SHA-256 (`1882f09f61604ac18b3104262bdb3a3a929b7a1faf8d0d59efd1d6633177830b`) on a Galaxy M33 running Android 16. The All and Search controls were fully visible. The All label changed between yellow and white with selection, and the time sheet showed the pressed text feedback. Deselecting Toronto retained Daegu, and deselecting Canada removed Toronto from the available city list. Date and time searches applied their drafts, and an All Dates search loaded further photo pages on swipe. The map showed roads, Toronto, Richmond Hill, Markham and a grouped photo marker after zooming out. UMP recorded `IABTCF_gdprApplies=0` at startup. The consent form under conditions requiring it and the actual two-hour reward expiry were not verified. The reward-expiry check was stopped at the user's request.
 
-- `npm run lint` runs Expo ESLint.
-- `npm run format:check` checks formatting without writing files. Use `npm run format` to apply the same rules. Both use the pinned Prettier 3.6.2 and `.prettierrc.json`. The shared `prettier` script in `package.json` selects root and app source files, plugins, scripts, tests, types and the five configuration files listed above. It excludes native projects, geographic JSON data, dependency lockfiles and build outputs.
 - After the photo-permission cleanup, Expo ESLint reported zero errors and 21 warnings, and all eight automated tests passed. TypeScript passed with `--noEmit --noUnusedLocals --noUnusedParameters`. The project excludes `dist/` so archived release sources are outside the current app's type check.
 - On the SUAAT S3, the inspected camera JPEG and transferred iPhone image copies lacked embedded GPS coordinates. They appeared in the photo grid and could not provide map markers. To verify marker rendering on that device, use a transferred file whose coordinates are confirmed on the tablet.
 - `npm test` runs the Node tests for ad profiles, reward duration and storage keys, live-ad preflight rejection, and mocked rewarded and banner ad lifecycles. Banner tests cover connectivity checks, retry limits across remounts, consent and foreground changes, refresh failures and width changes.
