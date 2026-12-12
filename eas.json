@@ -29,7 +29,9 @@
     "testflight": {
       "extends": "production",
       "env": {
-        "EXPO_PUBLIC_USE_TEST_ADS": "true"
+        "EXPO_PUBLIC_USE_TEST_ADS": "false",
+        "EXPO_PUBLIC_ADMOB_IOS_BANNER_ID": "ca-app-pub-3506417530430977/2425048041",
+        "EXPO_PUBLIC_ADMOB_IOS_REWARDED_ID": "ca-app-pub-3506417530430977/7183711822"
       }
     },
     "android-qa-apk": {

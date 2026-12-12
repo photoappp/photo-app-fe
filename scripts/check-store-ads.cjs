@@ -21,7 +21,14 @@ if (
     "One-minute rewards require the Android QA APK profile with test ads.",
   );
 }
-if ((profile === "store" || profile === "production") && testAds !== "false") {
+const testFlight = profile === "testflight";
+if (testFlight && platform !== "ios") {
+  throw new Error("The TestFlight profile requires iOS.");
+}
+if (
+  (profile === "store" || profile === "production" || testFlight) &&
+  testAds !== "false"
+) {
   throw new Error(
     "The EAS " + profile + " profile must explicitly enable live ads.",
   );
@@ -82,4 +89,7 @@ for (const placement of ["BANNER", "REWARDED"]) {
     "EXPO_PUBLIC_ADMOB_" + platform.toUpperCase() + "_" + placement + "_ID";
   if (!validUnitId(process.env[name]))
     throw new Error("Missing or invalid live ad unit: " + name);
+  if (testFlight && process.env[name] !== eas.build.testflight.env[name]) {
+    throw new Error("Unexpected PicQly TestFlight ad unit: " + name);
+  }
 }

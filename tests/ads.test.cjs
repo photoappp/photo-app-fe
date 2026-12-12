@@ -66,6 +66,38 @@ test("regular builds retain two hours and the production grant key", () => {
   }
 });
 
+test("TestFlight uses PicQly iOS placements and the normal reward", () => {
+  const { env } = require("../eas.json").build.testflight;
+  const ios = getBuildSettings("ios", env);
+  assert.equal(ios.useTestAdUnits, false);
+  assert.equal(ios.earnedAccessDurationMs, 7_200_000);
+  assert.equal(
+    env.EXPO_PUBLIC_ADMOB_IOS_BANNER_ID,
+    "ca-app-pub-3506417530430977/2425048041",
+  );
+  assert.equal(
+    env.EXPO_PUBLIC_ADMOB_IOS_REWARDED_ID,
+    "ca-app-pub-3506417530430977/7183711822",
+  );
+  runPreflight("testflight", "ios", env);
+  assert.throws(
+    () =>
+      runPreflight("testflight", "ios", {
+        ...env,
+        EXPO_PUBLIC_USE_TEST_ADS: "true",
+      }),
+    /explicitly enable live ads/,
+  );
+  assert.throws(
+    () =>
+      runPreflight("testflight", "ios", {
+        ...env,
+        EXPO_PUBLIC_ADMOB_IOS_BANNER_ID: env.EXPO_PUBLIC_ADMOB_IOS_REWARDED_ID,
+      }),
+    /Unexpected PicQly TestFlight ad unit/,
+  );
+});
+
 test("the reward override is rejected for iOS and non-QA profiles", () => {
   assert.throws(
     () => runPreflight("android-qa-apk", "ios", qaProfile.env),
