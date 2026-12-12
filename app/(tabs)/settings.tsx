@@ -302,6 +302,8 @@ export default function SimplifiedSettings() {
     }
   };
 
+  const isOpenSource = screen === "openSource";
+
   /**
    * 서브 리스트 아이템 렌더링 (사용자 데이터, 오픈소스 등)
    */
@@ -311,8 +313,14 @@ export default function SimplifiedSettings() {
     item: { id: string; title: string; value: string | number };
   }) => (
     <View style={styles.row}>
-      <Text style={[styles.label, { color: colors.text }]}>{item.title}</Text>
-      <Text style={[styles.value, { color: colors.secondary }]}>
+      <Text
+        style={[styles.label, isOpenSource && styles.packageName, { color: colors.text }]}
+        numberOfLines={isOpenSource ? 1 : undefined}
+        ellipsizeMode="tail"
+      >
+        {item.title}
+      </Text>
+      <Text style={[styles.value, isOpenSource && styles.packageVersion, { color: colors.secondary }]}>
         {item.value}
       </Text>
     </View>
@@ -589,6 +597,8 @@ const styles = StyleSheet.create({
 
   // 값 텍스트 스타일
   value: { fontSize: 16 },
+  packageName: { flex: 1, minWidth: 0, marginEnd: 12 },
+  packageVersion: { flexShrink: 0, textAlign: "right" },
 
   // 링크 텍스트 스타일
   link: { fontSize: 14, color: "#007aff" },

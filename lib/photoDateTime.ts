@@ -1,4 +1,5 @@
-import { addDays, startOfDay } from "date-fns";
+import { addDays } from "date-fns/addDays";
+import { startOfDay } from "date-fns/startOfDay";
 
 export function shiftLocalDay(date: Date | number, days: number): Date {
   return startOfDay(addDays(date, days));

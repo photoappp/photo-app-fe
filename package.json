@@ -10,7 +10,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "postinstall": "patch-package --error-on-fail",
-    "eas-build-pre-install": "node ./scripts/check-store-ads.cjs"
+    "eas-build-pre-install": "node ./scripts/check-store-ads.cjs && node ./scripts/confirm-testflight-registration.cjs --eas-source-check"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

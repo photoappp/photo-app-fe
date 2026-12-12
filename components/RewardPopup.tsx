@@ -1,7 +1,7 @@
 /* 2026.06.23 버튼 클릭 시 노출되는 공용 리워드(광고 시청) 팝업 UI by yen
    - 디자인: 상단 그라데이션 헤더(선물 아이콘) + 혜택 목록 + Watch Ad 버튼
    - 게이트 로직은 RewardGateContext가 담당하고, 이 컴포넌트는 표시만 담당해 재사용 가능하게 분리 */
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect } from "react";
 import {

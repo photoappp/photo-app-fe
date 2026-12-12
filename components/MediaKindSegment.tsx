@@ -4,7 +4,8 @@ import { useI18n } from "@/components/context/useI18n";
 import { ALL_MEDIA_KINDS, type MediaKind } from "@/lib/db/photoMetadataDb";
 /* 2026.11.30 선택된 버튼의 파랑→보라 그라데이션 복원 by yen */
 import { LinearGradient } from "expo-linear-gradient";
-import { Platform, StyleSheet, TouchableOpacity, View } from "react-native";
+import { useState } from "react";
+import { PixelRatio, Platform, StyleSheet, TouchableOpacity, View } from "react-native";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
 import { Text } from "@/components/FixedText";
 
@@ -22,13 +23,37 @@ const OPTIONS = [
   { value: "others", key: "mediaKindOthers" },
 ] as const;
 
+const LABEL_SIZE = 14;
+const JAPANESE_INSET = 1;
+
 export default function MediaKindSegment({ value, onChange, disabled }: Props) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const [screenshotWidth, setScreenshotWidth] = useState(0);
+  const scale = PixelRatio.get();
+  const availablePixels = (screenshotWidth - 2 * JAPANESE_INSET) * scale;
 
   return (
     <View style={styles.container}>
       {OPTIONS.map((option, index) => {
         const selected = value.includes(option.value);
+        const label = t(option.key);
+        const fitKana = language === "ja" && option.value === "screenshots";
+        const fillStyle = [styles.segmentFill, fitKana && styles.kanaFill];
+        // Each kana in スクリーンショット occupies one em. Round down before Android rounds to pixels.
+        const fontSize =
+          fitKana && availablePixels >= label.length
+            ? Math.min(LABEL_SIZE, Math.floor(availablePixels / label.length) / scale)
+            : LABEL_SIZE;
+        const caption = (
+          <Text
+            style={[styles.label, selected && styles.labelSelected, { fontSize }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit={!fitKana}
+            minimumFontScale={0.8}
+          >
+            {label}
+          </Text>
+        );
         const previousOption = OPTIONS[index - 1];
         const showDivider = previousOption && !selected && !value.includes(previousOption.value);
 
@@ -36,6 +61,11 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
           <TouchableOpacity
             key={option.value}
             style={styles.segment}
+            onLayout={
+              option.value === "screenshots"
+                ? (event) => setScreenshotWidth(event.nativeEvent.layout.width)
+                : undefined
+            }
             activeOpacity={0.8}
             disabled={disabled}
             onPress={() => {
@@ -61,28 +91,12 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
                 colors={["#2B7FFF", "#AD46FF"]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
-                style={styles.segmentFill}
+                style={fillStyle}
               >
-                <Text
-                  style={[styles.label, styles.labelSelected]}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.8}
-                >
-                  {t(option.key)}
-                </Text>
+                {caption}
               </LinearGradient>
             ) : (
-              <View style={styles.segmentFill}>
-                <Text
-                  style={styles.label}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.8}
-                >
-                  {t(option.key)}
-                </Text>
-              </View>
+              <View style={fillStyle}>{caption}</View>
             )}
           </TouchableOpacity>
         );
@@ -116,6 +130,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingHorizontal: 6,
   },
+  kanaFill: { paddingHorizontal: JAPANESE_INSET },
   divider: {
     position: "absolute",
     start: -1,
@@ -125,7 +140,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#D7DBE5",
   },
   label: {
-    fontSize: 14,
     color: "#111318",
   },
   /* 2026.11.30 그라데이션 위 글자는 흰색 굵게(기존 디자인) by yen */

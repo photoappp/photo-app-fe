@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
@@ -185,6 +185,11 @@ export default function PhotoDetailViewer({
     () => {
       const PhotoDetailViewerFooter = () => (
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <LinearGradient
+            pointerEvents="none"
+            colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.35)", "rgba(0,0,0,0.7)"]}
+            style={styles.footerGradient}
+          />
           <TouchableOpacity onPress={onPressShare}>
             <Ionicons name="share-outline" size={24} color="#fff" />
           </TouchableOpacity>
@@ -423,6 +428,13 @@ const styles = StyleSheet.create({
   primarySlotPlaceholder: {
     width: 108,
     height: 52,
+  },
+  footerGradient: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 120,
   },
   footer: {
     width: "100%",

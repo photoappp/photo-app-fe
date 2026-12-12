@@ -1208,9 +1208,10 @@ export default function MapView({
   }, [clearSlideshowTimer]);
 
   return (
-    <View>
+    <View style={{ paddingHorizontal: 3, marginHorizontal: -3 }}>
       <TouchableOpacity
         style={styles.mapButtonBg}
+        hitSlop={3}
         onPress={() => void openMap()}
         activeOpacity={0.8}
         accessibilityRole="button"
@@ -1257,6 +1258,8 @@ export default function MapView({
           <View style={styles.closeButton}>
             <TouchableOpacity
               accessibilityLabel={t("filterClose")}
+              accessibilityRole="button"
+              hitSlop={3}
               onPress={() => {
                 slideshowRunTokenRef.current += 1;
                 clearSlideshowTimer();
@@ -1348,6 +1351,8 @@ const styles = StyleSheet.create({
     height: Dimensions.get("window").height,
   },
   closeButton: {
+    padding: 3,
+    margin: -3,
     backgroundColor: "transparent",
     position: "absolute",
     top: "5%",

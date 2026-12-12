@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   TouchableOpacity,
@@ -102,55 +103,55 @@ export default function LocationSelector(props: Props) {
        앱 언어로 번역해 전달(availablePlaces/photos의 country)하므로 CSV 번역은 표시에 쓰이지 않았음.
        목록 구성이 다운로드 완료(.then) 안에 있어 오프라인/다운로드 실패 시 위치 목록이 비었고,
        장소 목록이 바뀔 때마다 시트를 다시 받았음. 이제 전달받은 장소로 바로 목록 구성 by yen */
+    const indexedPlaces = availablePlaces?.length ? availablePlaces : null;
+    const sourcePhotos = indexedPlaces ? null : photos;
     useEffect(() => {
-      const allCountriesSet = new Set<string>();
       const allCitiesSet = new Set<string>();
-      const nextLocationMap: LocationMap = {};
+      const citiesByCountry = new Map<string, Set<string>>();
+      const nextLocationMap: LocationMap = Object.create(null);
 
       /* 2026.10.19 목록 구성 소스: DB 전체 장소 목록(availablePlaces)이 있으면 그것을 쓰고,
          없으면(인덱스/보강 전) 기존처럼 로드된 사진에서 구성 by Claude */
       const placeEntries: { country: string; city: string | null }[] =
-        availablePlaces && availablePlaces.length > 0
-          ? availablePlaces
-          : photos.map(({ country, city, cityApprox }) => ({
-              country: country ?? "",
-              city: city ?? cityApprox ?? null,
-            }));
+        indexedPlaces ?? (sourcePhotos ?? []).map(({ country, city, cityApprox }) => ({
+          country: country ?? "",
+          city: city ?? cityApprox ?? null,
+        }));
 
       placeEntries.forEach(({ country, city: cityLabel }) => {
         if (!country) return;
 
-        if (!nextLocationMap[country]) {
+        let cities = citiesByCountry.get(country);
+        if (!cities) {
+          cities = new Set<string>();
+          citiesByCountry.set(country, cities);
           nextLocationMap[country] = {
             country: { en: country },
             cities: [],
           };
         }
 
-        allCountriesSet.add(country);
         if (cityLabel) {
-          const exists = nextLocationMap[country].cities.some(
-            (c) => c.en === cityLabel,
-          );
           allCitiesSet.add(cityLabel);
-          if (!exists) {
+          if (!cities.has(cityLabel)) {
+            cities.add(cityLabel);
             nextLocationMap[country].cities.push({ en: cityLabel });
           }
         }
       });
 
-      const nextCountries = Array.from(allCountriesSet).sort();
+      const nextCountries = Array.from(citiesByCountry.keys()).sort();
       const nextCities = Array.from(allCitiesSet).sort();
 
       setLocationMap(nextLocationMap);
       setAllCountries(nextCountries);
       setAllCities(nextCities);
-      setSelectedCountries((prev) => prev.filter((item) => allCountriesSet.has(item)));
+      setSelectedCountries((prev) => prev.filter((item) => citiesByCountry.has(item)));
       setSelectedCities((prev) => {
         const filtered = prev.filter((item) => allCitiesSet.has(item));
         return filtered.length > 0 ? filtered : [];
       });
-    }, [photos, availablePlaces]);
+    }, [sourcePhotos, indexedPlaces]);
 
     const getCitiesForCountry = useCallback(
       (country: string) =>
@@ -429,6 +430,7 @@ export default function LocationSelector(props: Props) {
                 style={{
                   flexDirection: "row",
                   justifyContent: "space-between",
+                  alignItems: "center",
                   paddingLeft: "3%",
                   paddingRight: "3%",
                   paddingBottom: "3%",
@@ -446,7 +448,12 @@ export default function LocationSelector(props: Props) {
                 >
                   {/* 2026.10.19 닫기는 아무것도 적용하지 않는다 — 이전에는 이 X가 선택을 확정하고
                       검색까지 시작했다. 적용은 하단 Search 버튼에서만 (PicQly-T와 동일) by Claude */}
-                  <TouchableOpacity onPress={onClose}>
+                  <TouchableOpacity
+                    style={styles.closeButton}
+                    accessibilityRole="button"
+                    accessibilityLabel={t("filterClose")}
+                    onPress={onClose}
+                  >
                     {/* 2026-03-04 change to close icon by yen */}
                     <ICON_CLOSE width={20} height={20} />
                   </TouchableOpacity>
@@ -632,9 +639,18 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(0, 0, 0, 0.4)", // 반투명 검은 배경
   },
   selectorTitle: {
+    flexShrink: 1,
     fontSize: 15,
   },
+  closeButton: {
+    width: 48,
+    height: 48,
+    justifyContent: "center",
+    alignItems: "center",
+  },
   listItem: {
+    minHeight: Platform.OS === "android" ? 48 : 44,
+    textAlignVertical: "center",
     fontSize: 15,
     paddingTop: 8,
     paddingLeft: 8,

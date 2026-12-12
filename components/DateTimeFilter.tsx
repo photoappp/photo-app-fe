@@ -197,8 +197,9 @@ function FilterSheet({ visible, title, closeLabel, onClose, children, footer }: 
   const footerDrag = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponderCapture: (_, { dx, dy }) => {
       const { contentHeight, viewportHeight } = scrollMetrics.current;
+      // Tolerate small finger movements while still capturing intentional swipes.
       return viewportHeight > 0 && contentHeight > viewportHeight &&
-        Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx);
+        Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx);
     },
     onPanResponderGrant: () => {
       scrollMetrics.current.dragStart = scrollMetrics.current.offset;
@@ -307,6 +308,7 @@ function FilterRow({ icon, label, value, onPress, disabled = false }: {
   return (
     <Pressable
       style={styles.filterRow}
+      hitSlop={{ top: 5, bottom: 5, left: 0, right: 0 }}
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
@@ -672,8 +674,7 @@ export default function DateTimeFilter({
           ? await resolveOldestPhotoDate()
           : null;
         /* 2026.04.22 resolver 미응답 시 현재 로드된 사진으로 보정해 사용자가 즉시 체감 가능한 범위를 제공하기 위해 fallback 적용 by June */
-        const fallbackOldestDate = getOldestDateFromLoadedPhotos();
-        const oldestDate = resolvedOldestDate ?? fallbackOldestDate;
+        const oldestDate = resolvedOldestDate ?? getOldestDateFromLoadedPhotos();
         if (oldestDate && Number.isFinite(oldestDate.getTime())) {
           /* 2026.04.22 필터 시작 시각 변동으로 인한 일자 경계 흔들림을 막기 위해 시작일을 해당 날짜의 자정으로 정규화 by June */
           start = new Date(

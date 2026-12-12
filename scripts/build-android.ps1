@@ -157,8 +157,6 @@ try {
         -AdAppId $adAppId -AndroidBuildTools $tools -ApkAnalyzer $analyzer -BundletoolJar $BundletoolJar
     if ($aab) {
         if ($record.artifactVerification -ne 'passed' -or -not $record.artifacts.aab) { throw 'Missing verified AAB record.' }
-        & node (Join-Path $PSScriptRoot 'advance-release-version.cjs') android picqly $androidVersionName $VersionCode (Join-Path $run 'next-version.json') $record.artifacts.aab.sha256
-        if ($LASTEXITCODE -ne 0) { throw 'AAB is retained and verified, but the next version was not advanced.' }
     }
 } finally {
     Pop-Location

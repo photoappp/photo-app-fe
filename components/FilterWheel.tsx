@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { memo, useCallback, useLayoutEffect, useRef } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Text } from "@/components/FixedText";
 
@@ -15,6 +15,24 @@ type Props = {
   resetKey: number;
   format?: (value: number) => string;
 };
+
+const WheelRow = memo(function WheelRow({ index, label, selected, onSelect }: {
+  index: number;
+  label: string;
+  selected: boolean;
+  onSelect: (index: number) => void;
+}) {
+  return (
+    <Pressable
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
+      onPress={() => onSelect(index)}
+      style={styles.item}
+    >
+      <Text style={[styles.value, selected && styles.selectedValue]}>{label}</Text>
+    </Pressable>
+  );
+});
 
 /** Drags over a wheel adjust that value. Adjacent space scrolls the sheet. */
 export default function FilterWheel({
@@ -53,6 +71,13 @@ export default function FilterWheel({
     const selected = values[clamped];
     if (selected !== undefined && selected !== value) onChange(selected);
   };
+
+  // Keep rows stable while taps use the latest committed date/time draft.
+  const selectRef = useRef(select);
+  useLayoutEffect(() => {
+    selectRef.current = select;
+  });
+  const selectRow = useCallback((row: number) => selectRef.current(row), []);
 
   const settle = (offset: number) => {
     if (scrolling.current) select(Math.round(offset / ROW_HEIGHT));
@@ -104,17 +129,13 @@ export default function FilterWheel({
           onMomentumScrollEnd={({ nativeEvent }) => settle(nativeEvent.contentOffset.y)}
         >
           {values.map((item, itemIndex) => (
-            <Pressable
+            <WheelRow
               key={item}
-              accessible={false}
-              importantForAccessibility="no-hide-descendants"
-              onPress={() => select(itemIndex)}
-              style={styles.item}
-            >
-              <Text style={[styles.value, item === value && styles.selectedValue]}>
-                {format(item)}
-              </Text>
-            </Pressable>
+              index={itemIndex}
+              label={format(item)}
+              selected={item === value}
+              onSelect={selectRow}
+            />
           ))}
         </ScrollView>
       </View>

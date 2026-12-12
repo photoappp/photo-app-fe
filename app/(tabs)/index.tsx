@@ -7,9 +7,9 @@ import { useSlideshowWarmup, WARMUP_WAIT_UNTIL_READY_MS } from "@/components/Sli
 import ShowOnMap from "@/components/ShowOnMap";
 import { getOvernightDateBounds } from "@/lib/photoDateTime";
 import { Photo } from "@/types/Photo";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useFocusEffect } from "@react-navigation/native";
-import { differenceInCalendarDays } from "date-fns";
+import { differenceInCalendarDays } from "date-fns/differenceInCalendarDays";
 // import { useNavigation } from '@react-navigation/native';
 /* 2026.10.12 그리드 썸네일을 expo-image로 교체 — 메모리/디스크 캐시, 리스트 리사이클링, 재렌더 시 재요청 방지 by Claude */
 import { Image as ExpoImage } from "expo-image";
@@ -272,7 +272,7 @@ const mediaKindsKey = (kinds: readonly MediaKind[]) =>
     ? "all"
     : ALL_MEDIA_KINDS.filter((kind) => kinds.includes(kind)).join("+");
 /* 2026.11.04 현재 세그먼트 썸네일이 먼저 그려지도록 다른 세그먼트 미리 읽기는 잠시 뒤에 시작 by yen */
-const PHOTO_GRID_IDLE_DELAY_MS = 800;
+const HOME_IDLE_DELAY_MS = 800;
 /* 2026.11.08 인덱싱 중 Photos/Screenshots가 비어 있을 때 DB를 다시 확인하는 간격 by yen */
 const MEDIA_KIND_INDEX_POLL_MS = 2000;
 
@@ -328,7 +328,6 @@ const getAssetIdFromPhUri = (uri: string): string | null => {
 type PhotoGridCellProps = {
   item: Photo;
   index: number;
-  isReady: boolean;
   skeletonTranslateX: Animated.AnimatedInterpolation<string | number>;
   onPress: (item: Photo, index: number) => void;
   onReady: (uri: string) => void;
@@ -337,7 +336,6 @@ type PhotoGridCellProps = {
 const PhotoGridCell = React.memo(function PhotoGridCell({
   item,
   index,
-  isReady,
   skeletonTranslateX,
   onPress,
   onReady,
@@ -346,7 +344,13 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
      getAssetInfoAsync로 localUri를 미리 해상하던 단계를 제거. 그 경로는 사진당 네이티브 왕복이고
      iCloud 최적화 보관 시 원본 다운로드까지 유발해 첫 화면이 수십 초 걸리던 원인.
      OS가 뷰 크기에 맞춘 썸네일을 돌려주므로 원본 풀해상도 디코딩도 사라짐 by Claude */
-  const shouldShowThumbnailPlaceholder = !isReady;
+  // Keep image completion local so a page of thumbnails doesn't rerender Home.
+  const [readyUri, setReadyUri] = useState<string | null>(null);
+  const isReady = readyUri === item.uri;
+  const handleImageEnd = useCallback(() => {
+    setReadyUri(item.uri);
+    onReady(item.uri);
+  }, [item.uri, onReady]);
 
   return (
     <TouchableOpacity
@@ -373,11 +377,11 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
             recyclingKey={item.uri}
             cachePolicy="memory-disk"
             transition={0}
-            onLoad={() => onReady(item.uri)}
-            onError={() => onReady(item.uri)}
+            onLoad={handleImageEnd}
+            onError={handleImageEnd}
           />
         }
-        {shouldShowThumbnailPlaceholder ? (
+        {!isReady ? (
           /* 2026.04.28 빈 URI 전달 경고를 없애기 위해 미해결 ph:// 썸네일은 임시 플레이스홀더로 렌더링 by June */
           <View
             style={[
@@ -422,7 +426,8 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
 
 /* 2026.10.12 고정 크기 그리드이므로 getItemLayout으로 측정 비용을 제거 by Claude */
 const GRID_ROW_HEIGHT = imageWidth + imageMargin * 2;
-const GRID_END_THRESHOLD = 0.4;
+// Start the next page while there's still a viewport of photos to scroll.
+const GRID_END_THRESHOLD = 1;
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -485,11 +490,9 @@ export default function HomeScreen() {
   const [displayUriMap, setDisplayUriMap] = useState<Record<string, string>>(
     {},
   );
-  /* 2026.06.02 실제 썸네일 이미지가 화면에 그려질 때까지 로딩 딤처리를 유지하기 위해 초기 배치 ready 상태를 추적 by June */
-  const [thumbnailReadyByUri, setThumbnailReadyByUri] = useState<
-    Record<string, true>
-  >({});
-  const thumbnailReadyByUriRef = useRef<Record<string, true>>({});
+  const thumbnailReadyUrisRef = useRef(new Set<string>());
+  const pendingPaintUrisRef = useRef(new Set<string>());
+  const [hasPendingVisibleThumbnailPaint, setHasPendingVisibleThumbnailPaint] = useState(false);
   const thumbnailSkeletonAnim = useRef(new Animated.Value(0)).current;
 
   /** 2026.03.26 By June - 사진 목록/페이지네이션 관련 */
@@ -509,9 +512,12 @@ export default function HomeScreen() {
   const lastAutoAppendPageRef = useRef<string | null>(null);
   const photoGridListRef = useRef<FlatList<Photo> | null>(null);
   const photoGridScrollOffsetRef = useRef(0);
-  const lastPhotoGridScrollAtRef = useRef(0);
-  const recentlyScrolledPhotoGrid = useCallback(
-    () => Date.now() - lastPhotoGridScrollAtRef.current < PHOTO_GRID_IDLE_DELAY_MS,
+  const lastHomeInteractionAtRef = useRef(0);
+  const markHomeInteraction = useCallback(() => {
+    lastHomeInteractionAtRef.current = Date.now();
+  }, []);
+  const recentHomeInteraction = useCallback(
+    () => Date.now() - lastHomeInteractionAtRef.current < HOME_IDLE_DELAY_MS,
     [],
   );
   /* 2026.04.22 날짜/시간 DB 경로에서도 스크롤 append를 지원하기 위해 현재 DB 페이지네이션 오프셋/활성 상태를 ref로 관리하도록 추가 by June */
@@ -2912,22 +2918,6 @@ export default function HomeScreen() {
     }
   }
 
-  useEffect(() => {
-    thumbnailReadyByUriRef.current = thumbnailReadyByUri;
-  }, [thumbnailReadyByUri]);
-
-  /* 2026.11.04 전체 초기화 대신 목록에 남아 있는 사진의 ready는 유지 — 셀 키가 uri라 같은 사진은 셀/이미지가
-     그대로 재사용되어 onLoad가 다시 오지 않으므로, 비우면 세그먼트/필터 전환 시 플레이스홀더가 영구히 남았다 by yen */
-  useEffect(() => {
-    const currentUris = new Set(photosRef.current.map((photo) => photo.uri));
-    const kept: Record<string, true> = {};
-    for (const uri of Object.keys(thumbnailReadyByUriRef.current)) {
-      if (currentUris.has(uri)) kept[uri] = true;
-    }
-    thumbnailReadyByUriRef.current = kept;
-    setThumbnailReadyByUri(kept);
-  }, [thumbnailBlockingSignature]);
-
   /* 2026.10.12 '사진 세트 확정 → 첫 화면 썸네일 20장 페인트 완료'까지의 실제 시간을 계측 —
      남은 지연이 데이터 경로인지 디코드/렌더인지 분리하기 위한 지표 by Claude */
   const thumbnailPaintStartRef = useRef<number | null>(null);
@@ -2945,7 +2935,16 @@ export default function HomeScreen() {
     }
   }, []);
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
+    // Retain reused cells across filter changes. Appending leaves this group intact.
+    const ready = thumbnailReadyUrisRef.current;
+    const currentUris = new Set(photos.map((photo) => photo.uri));
+    for (const uri of ready) {
+      if (!currentUris.has(uri)) ready.delete(uri);
+    }
+    const pending = new Set(thumbnailBlockingUris.filter((uri) => !ready.has(uri)));
+    pendingPaintUrisRef.current = pending;
+    setHasPendingVisibleThumbnailPaint(pending.size > 0);
     thumbnailPaintStartRef.current =
       thumbnailBlockingUris.length > 0 ? Date.now() : null;
     /* 새 사진 세트가 그려지는 동안에는 다시 전경 우선 모드로 전환 by Claude */
@@ -2969,10 +2968,7 @@ export default function HomeScreen() {
     const startedAt = thumbnailPaintStartRef.current;
     if (startedAt === null) return;
     if (thumbnailBlockingUris.length === 0) return;
-    const allReady = thumbnailBlockingUris.every(
-      (uri) => thumbnailReadyByUri[uri],
-    );
-    if (!allReady) return;
+    if (pendingPaintUrisRef.current.size > 0) return;
     thumbnailPaintStartRef.current = null;
     clearForegroundBusy();
     const elapsedMs = Date.now() - startedAt;
@@ -2984,7 +2980,7 @@ export default function HomeScreen() {
       context: { count: thumbnailBlockingUris.length },
       logEvery: 1,
     });
-  }, [thumbnailBlockingUris, thumbnailReadyByUri, clearForegroundBusy]);
+  }, [thumbnailBlockingUris, hasPendingVisibleThumbnailPaint, clearForegroundBusy]);
 
   useEffect(() => {
     /* 언마운트 시 워치독 타이머 정리 by Claude */
@@ -2998,14 +2994,11 @@ export default function HomeScreen() {
 
   const markThumbnailReady = useCallback((uri: string) => {
     if (!uri) return;
-    if (thumbnailReadyByUriRef.current[uri]) return;
-
-    setThumbnailReadyByUri((prev) => {
-      if (prev[uri]) return prev;
-      const next: Record<string, true> = { ...prev, [uri]: true };
-      thumbnailReadyByUriRef.current = next;
-      return next;
-    });
+    thumbnailReadyUrisRef.current.add(uri);
+    const pending = pendingPaintUrisRef.current;
+    if (pending.delete(uri) && pending.size === 0) {
+      setHasPendingVisibleThumbnailPaint(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -3013,6 +3006,7 @@ export default function HomeScreen() {
       Animated.timing(thumbnailSkeletonAnim, {
         toValue: 1,
         duration: 1550,
+        isInteraction: false,
         easing: Easing.inOut(Easing.ease),
         useNativeDriver: true,
       }),
@@ -4715,7 +4709,7 @@ export default function HomeScreen() {
         let batchCount = 0;
         try {
           while (!backgroundMetadataSyncCancelledRef.current) {
-            if (requestInFlightRef.current || recentlyScrolledPhotoGrid()) {
+            if (requestInFlightRef.current || recentHomeInteraction()) {
               await sleep(COORD_BACKFILL_BUSY_RETRY_MS);
               continue;
             }
@@ -4854,7 +4848,7 @@ export default function HomeScreen() {
       })();
     },
     /* 2026.11.15 캐시 무효화 추가 by yen */
-    [invalidateMediaKindCache, recentlyScrolledPhotoGrid, refreshSearchWorkEstimate],
+    [invalidateMediaKindCache, recentHomeInteraction, refreshSearchWorkEstimate],
   );
 
   /* 2026.10.18 장소(국가코드/도시) 보강 루프 — 전부 로컬 연산(폴리곤 레이캐스트 + 도시 그리드 +
@@ -4873,7 +4867,7 @@ export default function HomeScreen() {
       let errorStreak = 0;
       try {
         while (!backgroundMetadataSyncCancelledRef.current) {
-          if (requestInFlightRef.current || recentlyScrolledPhotoGrid()) {
+          if (requestInFlightRef.current || recentHomeInteraction()) {
             await sleep(PLACE_BACKFILL_BUSY_RETRY_MS);
             continue;
           }
@@ -4924,7 +4918,7 @@ export default function HomeScreen() {
         if (!backgroundMetadataSyncCancelledRef.current) onDone();
       }
     })();
-  }, [recentlyScrolledPhotoGrid]);
+  }, [recentHomeInteraction]);
 
   /* 2026.09.02 첫 페인트 이후 사진 메타데이터 인덱스를 백그라운드에서 완성하는 폴라이트 드레인 루프.
      a42ee9a에서 제거된 상시 동기화의 스케줄링 재설계: 초기 로드 완료 후 시작, 사용자 요청 진행 중에는 양보,
@@ -4957,7 +4951,7 @@ export default function HomeScreen() {
         while (!backgroundMetadataSyncCancelledRef.current) {
           /* 2026.09.02 사용자 요청이 진행 중이면 동기화를 양보해 6월 장애(초기 로드 경합) 재발을 방지 by Claude */
           /* 2026.10.18 썸네일이 그려지는 중에도 양보 — 사진 API 경합으로 첫 화면이 밀리는 것을 방지 by Claude */
-          if (requestInFlightRef.current || foregroundBusyRef.current || recentlyScrolledPhotoGrid()) {
+          if (requestInFlightRef.current || foregroundBusyRef.current || recentHomeInteraction()) {
             await sleep(BACKGROUND_SYNC_BUSY_RETRY_MS);
             continue;
           }
@@ -5021,7 +5015,7 @@ export default function HomeScreen() {
   }, [
     /* 2026.11.15 캐시 무효화 추가 by yen */
     invalidateMediaKindCache,
-    recentlyScrolledPhotoGrid,
+    recentHomeInteraction,
     startCoordBackfill,
     startPlaceBackfill,
     followUpVisibleLocations,
@@ -5261,7 +5255,6 @@ export default function HomeScreen() {
       <PhotoGridCell
         item={item}
         index={index}
-        isReady={Boolean(thumbnailReadyByUri[item.uri])}
         skeletonTranslateX={thumbnailSkeletonTranslateX}
         onPress={handlePhotoCellPress}
         onReady={markThumbnailReady}
@@ -5270,7 +5263,6 @@ export default function HomeScreen() {
     [
       handlePhotoCellPress,
       markThumbnailReady,
-      thumbnailReadyByUri,
       thumbnailSkeletonTranslateX,
     ],
   );
@@ -5488,7 +5480,7 @@ export default function HomeScreen() {
 
   /* 2026.11.04 캐시/조회 결과를 화면에 반영 — 전체 재조회 없이 목록과 페이징 상태만 교체 by yen */
   const applyMediaKindEntry = useCallback(
-    (currentFilter: FilterState, entry: MediaKindCacheEntry) => {
+    (currentFilter: FilterState, entry: MediaKindCacheEntry, preserveScroll = false) => {
       if (matchingFilterKey(filterRef.current) !== matchingFilterKey(currentFilter)) return;
       /* 2026.11.15 표시 목록의 데이터 버전 기록 by yen */
       visibleListVersionRef.current = entry.version;
@@ -5507,7 +5499,9 @@ export default function HomeScreen() {
       );
       setEmptyMessage(visible.length === 0 ? EMPTY_DEFAULT_MESSAGE : null);
       void hydratePersistedDisplayUriCache(entry.photos, "media-kind-switch");
-      photoGridListRef.current?.scrollToOffset({ offset: 0, animated: false });
+      if (!preserveScroll) {
+        photoGridListRef.current?.scrollToOffset({ offset: 0, animated: false });
+      }
     },
     [
       deriveVisiblePhotos,
@@ -5740,9 +5734,14 @@ export default function HomeScreen() {
     /* 2026.11.15 조회 시작 시점의 데이터 버전 by yen */
     const readVersion = dataVersionRef.current;
     try {
+      // A same-filter refresh must cover the loaded rows or native scrolling
+      // clamps the offset to the end of the first page.
+      const refreshLimit = refreshCountOnly
+        ? FILTER_RESET_TARGET_COUNT
+        : Math.max(FILTER_RESET_TARGET_COUNT, photosRef.current.length);
       const result = await tryLoadPhotosFromDbForDateTime(
         currentFilter,
-        FILTER_RESET_TARGET_COUNT,
+        refreshLimit,
         null,
       );
       if (
@@ -5774,7 +5773,7 @@ export default function HomeScreen() {
       }
       /* 대기 중이었다면 여기서 끝내고 결과(없으면 빈 안내)를 표시 */
       stopMediaKindIndexWait();
-      applyMediaKindEntry(currentFilter, entry);
+      applyMediaKindEntry(currentFilter, entry, true);
       console.log("[MediaKind] refreshed after indexing", {
         kind: mediaKindsKey(currentFilter.mediaKinds),
         count: result.photos.length,
@@ -5916,7 +5915,7 @@ export default function HomeScreen() {
       foregroundBusyRef.current ||
       coordBackfillRunningRef.current ||
       photoLoadRequestIdRef.current !== foregroundRequestId ||
-      recentlyScrolledPhotoGrid() ||
+      recentHomeInteraction() ||
       mediaKindCacheSignature(filterRef.current) !== signature;
 
     const timer = setTimeout(() => {
@@ -5969,7 +5968,7 @@ export default function HomeScreen() {
           }
         }
       })();
-    }, PHOTO_GRID_IDLE_DELAY_MS);
+    }, HOME_IDLE_DELAY_MS);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -5984,7 +5983,7 @@ export default function HomeScreen() {
     getMediaKindCacheEntries,
     initialLoading,
     mediaKindCacheSignature,
-    recentlyScrolledPhotoGrid,
+    recentHomeInteraction,
     refreshing,
     tryLoadPhotosFromDbForDateTime,
   ]));
@@ -6148,9 +6147,6 @@ export default function HomeScreen() {
   const safeAreaEdges: Edges = edges as Edges;
   /* 2026.10.18 ph:// 직접 렌더로 전환되어 사전 해상 대기 상태가 사라짐 by Claude */
   const hasPendingDisplayThumbnails = false;
-  const hasPendingVisibleThumbnailPaint =
-    thumbnailBlockingUris.length > 0 &&
-    thumbnailBlockingUris.some((uri) => !thumbnailReadyByUri[uri]);
   const photoPermissionDenied = hasPhotoAccess === false;
   const isMainInteractionBlocked = photoPermissionDenied || !didInitialLoad || initialLoading;
   const mainInteractionBlockReason = photoPermissionDenied
@@ -6338,7 +6334,7 @@ export default function HomeScreen() {
         <View style={{ flex: 1 }}>
           <View style={styles.topArea}>
             {/* 상단버튼영역 수정 2026.03.18 by June START */}
-            <View style={styles.topButtonsRow}>
+            <View style={styles.topButtonsRow} onTouchStart={markHomeInteraction}>
               <View
                 style={styles.homeTitle}
                 accessible
@@ -6369,11 +6365,12 @@ export default function HomeScreen() {
                 {/* Play 버튼 */}
                 <TouchableOpacity
                   style={[styles.topButtonSlot, !slideshowOn && styles.topButtonNeutral]}
+                  hitSlop={{ right: 3, left: 0, top: 0, bottom: 0 }}
                   disabled={photoPermissionDenied}
                   onPress={() =>
                     slideshowOn ? handleCloseSlideshow() : handleSlideshow()
                   }
-                  activeOpacity={0.9}
+                  activeOpacity={0.7}
                   accessibilityRole="button"
                   accessibilityState={{ selected: slideshowOn }}
                   accessibilityLabel={t(slideshowOn ? "filterClose" : "play")}
@@ -6416,6 +6413,7 @@ export default function HomeScreen() {
                 {/* Settings 버튼 */}
                 <TouchableOpacity
                   onPress={() => router.push("/settings")}
+                  hitSlop={{ left: 3, right: 0, top: 0, bottom: 0 }}
                   activeOpacity={0.7}
                   style={[styles.topButtonSlot, styles.topButtonNeutral]}
                   accessibilityRole="button"
@@ -6450,8 +6448,8 @@ export default function HomeScreen() {
                   offset: GRID_ROW_HEIGHT * index,
                   index,
                 })}
-                initialNumToRender={25}
-                maxToRenderPerBatch={20}
+                initialNumToRender={Math.ceil(INITIAL_TARGET_COUNT / numColumns)}
+                maxToRenderPerBatch={Math.ceil(APPEND_TARGET_COUNT / numColumns)}
                 windowSize={7}
                 removeClippedSubviews
                 refreshing={refreshing} // 2026.03.03 June 추가
@@ -6543,14 +6541,14 @@ export default function HomeScreen() {
                   ) : null
                 }
                 onScrollBeginDrag={() => {
-                  lastPhotoGridScrollAtRef.current = Date.now();
+                  markHomeInteraction();
                   if (!requestInFlightRef.current) lastAutoAppendPageRef.current = null;
                 }}
                 onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
                   const previousY = photoGridScrollOffsetRef.current;
                   const y = Math.max(0, contentOffset.y);
                   photoGridScrollOffsetRef.current = y;
-                  if (y !== previousY) lastPhotoGridScrollAtRef.current = Date.now();
+                  if (y !== previousY) markHomeInteraction();
                   const distanceFromEnd = contentSize.height - layoutMeasurement.height - y;
                   if (y > previousY && distanceFromEnd <= layoutMeasurement.height * GRID_END_THRESHOLD) {
                     handleAutoLoadMoreOnScroll();
@@ -6561,6 +6559,7 @@ export default function HomeScreen() {
               {!photoPermissionDenied && !initialLoading && !filterLoading && hasNextPage ? (
                 <TouchableOpacity
                   style={styles.scrollDownHintButton}
+                  hitSlop={4}
                   activeOpacity={0.9}
                   onPress={handleScrollDownHintPress}
                 >
@@ -6578,7 +6577,7 @@ export default function HomeScreen() {
               {/** Progress bar END */}
             </View>
           </View>
-          <View style={styles.bottomArea}>
+          <View style={styles.bottomArea} onTouchStart={markHomeInteraction}>
             {/* 2026.11.04 사진 영역과 날짜 필터 사이 All | Photos | Screenshots 세그먼트 by yen */}
             <MediaKindSegment
               value={filter.mediaKinds}

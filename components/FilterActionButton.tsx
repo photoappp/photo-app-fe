@@ -23,6 +23,7 @@ export function FilterActionButton({ label, onPress, selected, lighter = false, 
       accessibilityRole="button"
       accessibilityState={{ selected, disabled: disabled || temporarilyBlocked }}
       disabled={disabled || temporarilyBlocked}
+      hitSlop={{ top: 4, bottom: 4, left: 0, right: 0 }}
       onPress={onPress}
     >
       {({ pressed }) => (
