@@ -1,5 +1,9 @@
 import { AppState, Platform } from "react-native";
-import { getAdNetwork, subscribeAdNetwork } from "./adNetwork";
+import {
+  getAdNetwork,
+  refreshAdNetwork,
+  subscribeAdNetwork,
+} from "./adNetwork";
 import {
   getAdsConsentState,
   retryAdsInitialization,
@@ -92,6 +96,8 @@ class SettingsBanner {
   layout(owner: symbol, focused: boolean, width: number) {
     if (owner !== this.owner) return;
     if (this.width !== width) this.log("layout", { hostWidth: width });
+    // Android can report the previous network while Wi-Fi is disconnecting.
+    if (focused && !this.focused) refreshAdNetwork();
     this.focused = focused;
     this.width = width;
     this.resume();
@@ -182,7 +188,14 @@ class SettingsBanner {
     const notice = visible && time < this.noticeUntil;
     if (notice) wake = Math.min(wake, this.noticeUntil);
     if (Number.isFinite(wake))
-      this.timer = setTimeout(this.resume, Math.max(0, wake - time));
+      this.timer = setTimeout(
+        () => {
+          if (this.due && this.due <= now() && !this.request)
+            refreshAdNetwork();
+          this.resume();
+        },
+        Math.max(0, wake - time),
+      );
 
     const previous = this.snapshot;
     if (previous.visible !== visible) this.log(visible ? "visible" : "hidden");

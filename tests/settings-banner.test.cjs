@@ -15,7 +15,7 @@ const { outputText } = ts.transpileModule(source, {
   },
 });
 
-function harness() {
+function harness(onRefresh = (state) => state) {
   let time = 0;
   let network = "online";
   let notify;
@@ -26,6 +26,10 @@ function harness() {
     "react-native": { AppState: app, Platform: { OS: "android" } },
     "./adNetwork": {
       getAdNetwork: () => network,
+      refreshAdNetwork() {
+        network = onRefresh(network);
+        notify();
+      },
       subscribeAdNetwork(fn) {
         notify = fn;
         return () => {};
@@ -90,6 +94,23 @@ function harness() {
     },
   };
 }
+
+test("Settings rechecks stale connectivity on focus and before a due retry", () => {
+  const h = harness(() => "checking");
+  const read = h.banner.read;
+  assert.equal(read().request, null);
+  h.update("offline");
+  assert.equal(read().request, null);
+  h.update("online");
+  h.fail(h.issue());
+  h.advance(6000);
+  assert.equal(read().request, null);
+  h.update("offline");
+  h.advance(30000);
+  assert.equal(read().request, null);
+  h.update("online");
+  assert.equal(h.issue(), 2);
+});
 
 test("Settings allows three initial loads and one extra cycle across remounts", () => {
   const h = harness();

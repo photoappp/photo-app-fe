@@ -9,6 +9,10 @@ let stop: (() => void) | undefined;
 
 export const getAdNetwork = () => connectivity;
 
+export function refreshAdNetwork() {
+  if (connectivity !== "checking") refresh();
+}
+
 function publish(value: Connectivity) {
   connectivity = value;
   listeners.forEach((notify) => notify());

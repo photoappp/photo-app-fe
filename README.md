@@ -18,7 +18,7 @@ Android Studio Device Streaming generates a local device-list cache. Keep it out
 
    For an already installed development build, use `npm start -- --dev-client`. The native photo-sync module and Google Mobile Ads require a native development build. The iOS project is checked in under `ios/`. Expo generates the Android project from `app.json` and `plugins/`, with the app-owned native photo-sync code under `modules/photo-sync/`. Rebuild the development client after native dependencies or config plugins change. Preserve the checked-in iOS project when updating native dependencies.
 
-   `npm run web` starts Expo's browser server. The photo detail viewer requires the Android or iOS implementation of `ImageItem`, so use a native development build for a functional app preview. Verify photo permissions, native sync, and ads on a device.
+   `npm run web` starts Expo's browser server. The full app cannot currently bundle for web because the photo viewer requires a platform-specific `ImageItem` and Google Mobile Ads imports native components. Use a native development build for the full app. Verify photo permissions, native sync, and ads on a device.
 
 ## Configuration
 
@@ -55,6 +55,8 @@ Android Studio Device Streaming generates a local device-list cache. Keep it out
 - In Japanese, **スクリーンショット** uses the measured segment width and 1 dp of padding per side to fit on one line, up to the standard size of 14. Selected and unselected states use the same size.
 - The photo viewer and slideshow place a 120 dp black gradient behind the footer, from transparent to 70% opacity. The gradient ignores touches and does not modify the photo.
 - In **Settings → Open Source Info**, long package names end in an ellipsis, with a 12 dp gap before the right-aligned version number.
+- Settings titles fit on one line. The Sunny logo shifts 8 dp left without moving the white **Terms** and **Privacy** links. Each link has a minimum 44 × 44 dp touch target.
+- The Japanese location reward prompt keeps **使い放題** together on the second line of the title. Its description uses size 15 and the other languages use 16. The description fit two lines at a 360 dp web preview width and three at 350 dp. Native line breaks depend on the device font and available width.
 - If photo access is denied, the home grid shows the localized permission notice and **Open Settings** below **No photos found**. In English, the notice spans two lines and emphasizes **photo access**. The visible settings button is 43.2 layout units high for a single-line label, with a minimum touch height of 48. The app checks access again on return to the foreground and reloads the grid when access is granted. The first system permission prompt is handled by Android or iOS.
 - **Photos**, **Screenshots**, and **Others** support multiple selections. At least one category stays selected, and selected categories have a rounded highlight. Each enabled date, time, or location row opens its selector. The rows show centered values, and each selector provides an option to clear its filter.
 - Home Play starts at the first photo in the grid. Play in the photo viewer starts at the current photo. The slideshow prepares its first image before switching from the viewer and preloads the next image during playback. Closing the map slideshow returns to the map.
@@ -127,15 +129,19 @@ The December 12, 2026 APK and AAB from `b93cb45` passed local checks for signing
 
 EAS auto-increment is disabled. Before the first local-version iOS build, use an authorized `APP_STORE_CONNECT_API_TOKEN` and run `node scripts/confirm-testflight-registration.cjs --initialize <version> <build> <receipt.json>` for the latest valid TestFlight registration. This one-time migration initializes iOS without replaying an Android increase. Run the same script with `--preflight` before a build. For subsequent registrations, omit `--initialize` to advance both platform version pairs once. Android APK and AAB builds retain the configured version and code.
 
-For the local development web preview, set `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and open the app on a loopback address. The preview simulates a completed rewarded ad in the visible tab and keeps the unlock in memory until expiry or reload.
+The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loopback address. In a compatible development preview it simulates ad completion in the visible tab and keeps the unlock in memory until expiry or reload. This flag does not resolve the native imports described under Local development.
 
 ## Checks
+
+On December 12, 2026, Galaxy Jump2 (Android 16) QA used the installed 1.0.4 (40) APK from `1111822`. The seven-language pass covered Home, Settings and its internal pages, the date and time sheets, and both reward prompts. English checks also covered grid scrolling, media toggles, filter presets, search, photo detail and slideshow navigation. No background jump or blank frame was observed in the sampled popup transitions. Live ad interactions, reward-gated features, external destinations, sharing and deletion were excluded.
+
+The installed build attempted banner loads after Wi-Fi disconnected. The source now rechecks connectivity on Settings focus and before a scheduled banner retry. It also improves footer contrast and touch targets, fits long Settings titles, corrects French and Spanish labels and keeps the Japanese location offer from wrapping onto a single trailing character. All 12 Node tests passed, including a simulated stale-network regression. These changes still need device verification in a new build.
 
 The December 12 cleanup removed 17 unused translation keys in each of seven languages, including the obsolete 12-hour offer. Each language now has the same 127 keys. Location search still shows the estimate before starting, then the percentage and current phase. Spacing between the two progress labels now uses a margin in place of an empty text row.
 
 The December 12 maintenance pass after the Settings banner changes covered 11 passing Node tests, zero Expo lint errors and 21 warnings. TypeScript passed with `--noEmit --noUnusedLocals --noUnusedParameters`. The three banner tests simulate retry limits across remounts, recovery after connectivity and consent changes, and view reuse after refresh failures or width changes. They do not exercise the native SDK.
 
-Prettier 3.6.2 with `--end-of-line auto` flagged 58 of 73 inspected files. The three new files were formatted. No repository-wide rewrite was applied.
+The earlier banner maintenance pass flagged 58 of 73 files in Prettier. After the subsequent Settings and reward prompt edits, Prettier 3.6.2 with `--end-of-line auto --check` flagged 62 of 73 files (tracked TS, TSX, JS and CJS files plus `app.json`, `eas.json`, `firebase.json`, `package.json` and `tsconfig.json`). The banner controller was formatted without a repository-wide rewrite. The follow-up check passed all 12 Node tests and the TypeScript unused-symbol check. Expo lint reported 19 React Hook dependency warnings and two array-style warnings, with no errors.
 
 For every UI QA pass, open and close the tested screens and popups while watching the background for jumps and flashes. Check button icons, text contrast, wrapping and tap results, including edges and gaps between adjacent controls. Try photo controls over both light and dark images.
 
@@ -158,7 +164,7 @@ On December 10, the installed first-review APK 1.0.2 (37), built from `ccef7be`,
 - `npm run lint` runs Expo ESLint.
 - After the photo-permission cleanup, Expo ESLint reported zero errors and 21 warnings, and all eight automated tests passed. TypeScript passed with `--noEmit --noUnusedLocals --noUnusedParameters`. The project excludes `dist/` so archived release sources are outside the current app's type check.
 - On the SUAAT S3, the inspected camera JPEG and transferred iPhone image copies lacked embedded GPS coordinates. They appeared in the photo grid and could not provide map markers. To verify marker rendering on that device, use a transferred file whose coordinates are confirmed on the tablet.
-- `npm test` runs the Node test suite for advertising profiles, reward duration and storage keys, live-ad preflight rejection, and mocked rewarded-ad lifecycle events. Lifecycle cases cover privacy recovery, exhausted loads, and late or duplicate earned callbacks.
+- `npm test` runs the Node tests for ad profiles, reward duration and storage keys, live-ad preflight rejection, and mocked rewarded and banner ad lifecycles. Banner tests cover connectivity checks, retry limits across remounts, consent and foreground changes, refresh failures and width changes.
 - Device checks cover native ad playback and UMP, language startup and manual recovery, and the date, time, and location sheets. Opening and closing the sheets should keep the main screen stable. On Android, Back should close the open location selector without applying its draft. On the map, country shading should follow the filtered results and photo markers should remain tappable.
 - For overnight filtering, use photos before and after midnight to check both ends of the range. Confirm that repeating **Search** keeps the same end date and that the list, total, and map agree.
 - Use a filter that matches more than 30 photos and swipe through successive pages. Verify that the active filter and total stay correct and that the grid maintains newest-first order without duplicate assets. The `[PhotoLoad] db query range` log reports `pageQueryMs` and `countQueryMs` separately. A null `after` value identifies a first-page query.

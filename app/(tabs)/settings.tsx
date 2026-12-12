@@ -491,17 +491,21 @@ export default function SimplifiedSettings() {
         <View style={[styles.header, { backgroundColor: "#fff" }]}>
           {/* 뒤로 가기 버튼 */}
           {showBack ? (
-            <Pressable onPress={() => setScreen("main")} style={styles.backBtn}>
+            <Pressable hitSlop={10} onPress={() => setScreen("main")} style={styles.backBtn}>
               <Text style={{ fontSize: 16, color: "#000" }}>‹ {t.settingsBack}</Text>
             </Pressable>
           ) : (
-            <Pressable onPress={() => router.back()} style={styles.backBtn}>
+            <Pressable hitSlop={10} onPress={() => router.back()} style={styles.backBtn}>
               <Text style={{ fontSize: 16, color: "#000" }}>‹ {t.settingsBack}</Text>
             </Pressable>
           )}
 
           {/* 화면 제목 */}
-          <Text style={[styles.headerTitle, { color: colors.text }]}>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.headerTitle, { color: colors.text }]}
+          >
             {getTitle()}
           </Text>
 
@@ -522,25 +526,29 @@ export default function SimplifiedSettings() {
         />
         <View style={styles.links}>
           <TouchableOpacity
+            accessibilityRole="link"
+            style={styles.footerLink}
             onPress={() =>
               Linking.openURL(
                 "https://marmalade-neptune-dbe.notion.site/Terms-Conditions-c18656ce6c6045e590f652bf8291f28b?pvs=74",
               )
             }
           >
-            <Text style={[styles.linkText, { color: colors.secondary }]}>
+            <Text style={styles.linkText} numberOfLines={1} adjustsFontSizeToFit>
               {t.terms}
             </Text>
           </TouchableOpacity>
-          <Text style={[styles.linkText, { color: colors.secondary }]}>|</Text>
+          <Text style={styles.linkText} accessible={false}>|</Text>
           <TouchableOpacity
+            accessibilityRole="link"
+            style={styles.footerLink}
             onPress={() =>
               Linking.openURL(
                 "https://marmalade-neptune-dbe.notion.site/Privacy-Policy-ced8ead72ced4d8791ca4a71a289dd6b",
               )
             }
           >
-            <Text style={[styles.linkText, { color: colors.secondary }]}>
+            <Text style={styles.linkText} numberOfLines={1} adjustsFontSizeToFit>
               {t.privacy}
             </Text>
           </TouchableOpacity>
@@ -570,6 +578,9 @@ const styles = StyleSheet.create({
 
   // 헤더 제목 스타일
   headerTitle: {
+    flex: 1,
+    textAlign: "center",
+    marginHorizontal: 6,
     fontSize: 18,
     fontWeight: "600",
   },
@@ -668,7 +679,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     flexWrap: "nowrap",
-    padding: 15,
+    paddingHorizontal: 15,
+    paddingVertical: 7.5,
     borderTopWidth: 1,
     borderColor: "#ccc",
     alignItems: "center",
@@ -687,11 +699,24 @@ const styles = StyleSheet.create({
   },
 
   // 로고 스타일
-  logo: { width: 120, height: 24, marginBottom: 5 },
+  logo: {
+    width: 120,
+    height: 24,
+    marginBottom: 5,
+    transform: [{ translateX: -8 }],
+  },
 
   // 링크 영역 스타일
-  links: { flexDirection: "row", alignItems: "center" },
+  links: { flexDirection: "row", alignItems: "center", flexShrink: 1 },
+  footerLink: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 8,
+    flexShrink: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
 
   // 링크 텍스트 스타일
-  linkText: { marginHorizontal: 2 },
+  linkText: { color: "#fff" },
 });

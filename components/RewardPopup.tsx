@@ -117,7 +117,14 @@ export default function RewardPopup({
             </LinearGradient>
             <View style={styles.body}>
               {isLocation ? (
-                <Text style={styles.locationDescription}>{t("locationRewardDescription")}</Text>
+                <Text
+                  style={[
+                    styles.locationDescription,
+                    language === "ja" && styles.locationDescriptionJa,
+                  ]}
+                >
+                  {t("locationRewardDescription")}
+                </Text>
               ) : BENEFITS.map((benefit) => (
                 <View key={benefit.labelKey} style={styles.benefitRow}>
                   <View style={[styles.benefitIcon, { backgroundColor: benefit.color }]}>
@@ -206,6 +213,9 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: 23,
     textAlign: "center",
+  },
+  locationDescriptionJa: {
+    fontSize: 15,
   },
   adStatus: {
     minHeight: 66,

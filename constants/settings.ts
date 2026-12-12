@@ -49,7 +49,7 @@ export const LANGUAGES = [
   { label: "繁體中文", value: "zh-Hant" },
   { label: "简体中文", value: "zh-Hans" },
   { label: "Français", value: "fr" },
-  { label: "Spanish", value: "es" },
+  { label: "Español", value: "es" },
 ];
 
 export const USER_DATA_ITEMS = [
