@@ -1,7 +1,8 @@
 import { useIsFocused } from "@react-navigation/native";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
-import { Platform, Text, View } from "react-native";
+import { Text } from '../FixedText';
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AdUnitIds } from "@/lib/ads/adUnitIds";
 import { useAdsAllowed } from "@/lib/ads/adsConsent";
