@@ -149,6 +149,10 @@ The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loop
 
 ## Checks
 
+The resource review at `5cf082a` found references to all 29 tracked images and icons. The Settings and Not Found screens are default exports loaded by Expo Router. No additional unused files, resources or APIs were identified.
+
+At `5cf082a`, all 13 Node tests and the Prettier check passed. Expo lint reported no errors and 21 warnings (19 Hook dependency warnings and two array-style warnings). The TestFlight regression test checks the live iOS banner and rewarded IDs, the two-hour grant, and rejection of test mode or a mismatched placement. These checks cover source configuration only. Confirm the packaged IDs in the actual IPA and verify ad behavior on a registered test device.
+
 On December 12, 2026, Galaxy Jump2 (Android 16) QA used the installed 1.0.4 (40) APK from `1111822`. The seven-language pass covered Home, Settings and its internal pages, the date and time sheets, and both reward prompts. English checks also covered grid scrolling, media toggles, filter presets, search, photo detail and slideshow navigation. No background jump or blank frame was observed in the sampled popup transitions. Live ad interactions, reward-gated features, external destinations, sharing and deletion were excluded.
 
 The installed build attempted banner loads after Wi-Fi disconnected. The source now rechecks connectivity on Settings focus and before a scheduled banner retry. It also improves footer contrast and touch targets, fits long Settings titles, corrects French and Spanish labels and keeps the Japanese location offer from wrapping onto a single trailing character. All 12 Node tests passed, including a simulated stale-network regression. These changes still need device verification in a new build.
