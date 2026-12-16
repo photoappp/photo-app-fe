@@ -1,6 +1,7 @@
 import DateTimeFilter from "@/components/DateTimeFilter";
 /* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 import MediaKindSegment from "@/components/MediaKindSegment";
+import { usePhotoSelection } from "@/components/usePhotoSelection";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
 /* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩 by yen */
 import {
@@ -69,6 +70,8 @@ import { recordAnalyticsEvent } from "@/lib/analytics";
 /* 2026.04.15 SQLite 메타데이터 DB/동기화 모듈을 홈 화면 로딩 파이프라인에 연결하기 위해 import 추가 by June */
 import {
   countPhotoMetadataByDateTime,
+  markPhotoMetadataDeletedByAssetIds,
+  queryMatchingPhotoIds,
   countPhotosMissingCoordsByDateTime,
   getDistinctPlaces,
   hasPhotosWithoutLocation,
@@ -344,6 +347,8 @@ type PhotoGridCellProps = {
   index: number;
   skeletonTranslateX: Animated.AnimatedInterpolation<string | number>;
   onPress: (item: Photo, index: number) => void;
+  checked?: boolean;
+  onSelect?: (id: string) => void;
   onReady: (uri: string) => void;
 };
 
@@ -353,6 +358,8 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
   skeletonTranslateX,
   onPress,
   onReady,
+  checked,
+  onSelect,
 }: PhotoGridCellProps) {
   /* 2026.10.18 iOS ph:// URI를 expo-image가 PhotoLibraryAssetLoader(PHImageManager)로 직접 로드 —
      getAssetInfoAsync로 localUri를 미리 해상하던 단계를 제거. 그 경로는 사진당 네이티브 왕복이고
@@ -370,7 +377,15 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
     <TouchableOpacity
       style={styles.imageContainer}
       activeOpacity={0.9}
-      onPress={() => onPress(item, index)}
+      accessibilityRole={checked === undefined ? "button" : "checkbox"}
+      accessibilityState={{ checked }}
+      onLongPress={
+        item.assetId && onSelect ? () => onSelect(item.assetId!) : undefined
+      }
+      onPress={() => {
+        if (checked === undefined) onPress(item, index);
+        else if (item.assetId) onSelect?.(item.assetId);
+      }}
     >
       <View style={styles.imageFrame}>
         {
@@ -439,6 +454,14 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
             />
           </View>
         ) : null}
+        {checked !== undefined && (
+          <View
+            pointerEvents="none"
+            style={[styles.selectionCheck, checked && styles.selectionChecked]}
+          >
+            {checked && <Ionicons name="checkmark" size={15} color="#fff" />}
+          </View>
+        )}
       </View>
     </TouchableOpacity>
   );
@@ -5414,19 +5437,6 @@ export default function HomeScreen() {
     [debugPhotoLocationMeta, prioritizePhotoLocation, resolveViewerDetailUri],
   );
 
-  const renderItem: ListRenderItem<Photo> = useCallback(
-    ({ item, index }) => (
-      <PhotoGridCell
-        item={item}
-        index={index}
-        skeletonTranslateX={thumbnailSkeletonTranslateX}
-        onPress={handlePhotoCellPress}
-        onReady={markThumbnailReady}
-      />
-    ),
-    [handlePhotoCellPress, markThumbnailReady, thumbnailSkeletonTranslateX],
-  );
-
   // 하루 안의 시각 범위를 분 단위로 비교한다.
   const inTimeWindow = (
     tsMs: string | number | Date,
@@ -5493,22 +5503,6 @@ export default function HomeScreen() {
     t,
     viewerLocationText,
   ]);
-
-  const handleViewerDelete = useCallback(() => {
-    Alert.alert(t("deletePhotoTitle"), t("deletePhotoConfirm"), [
-      { text: t("cancel"), style: "cancel" },
-      {
-        text: t("delete"),
-        style: "destructive",
-        onPress: () => {
-          setPhotos((prev) =>
-            prev.filter((_, idx) => idx !== viewerIndexRef.current),
-          );
-          closeViewer();
-        },
-      },
-    ]);
-  }, [closeViewer, t]);
 
   const normalizeDateOnly = useCallback((value: Date) => {
     return new Date(value.getFullYear(), value.getMonth(), value.getDate());
@@ -6542,6 +6536,89 @@ export default function HomeScreen() {
         ? t("countingPhotos")
         : null;
 
+  const selection = usePhotoSelection({
+    filterKey: JSON.stringify([activeMatchingFilterKey, photoPermissionDenied]),
+    disabled:
+      isMainInteractionBlocked || filterLoading || refreshing || slideshowOn,
+    total: matchingTotal,
+    readMatches: async (selectedIds) => {
+      if (activeMatchingFilterKey !== matchingFilterKey(filterRef.current)) {
+        return null;
+      }
+      // Explicit selections can be verified from the current grid during indexing.
+      if (selectedIds && !dbDateTimePagingRef.current.enabled) {
+        const loaded = new Set(photosRef.current.map((photo) => photo.assetId));
+        if (selectedIds.every((id) => loaded.has(id))) {
+          return new Set(selectedIds);
+        }
+      }
+      const f = withLocationIgnoredForScreenshots(filterRef.current);
+      const place = buildDbPlaceFilter(f);
+      if (!place || (await getPhotoSyncState()).hasNextPage) {
+        return null;
+      }
+      const ids = await queryMatchingPhotoIds({
+        dateStartMs: dayStartMs(f.dateStart),
+        dateEndNextMs: dayEndNextMs(f.dateEnd),
+        timeStart: f.timeStart,
+        timeEnd: f.timeEnd,
+        mediaKinds: f.mediaKinds,
+        place,
+      });
+      if (
+        activeMatchingFilterKey !== matchingFilterKey(filterRef.current) ||
+        photosRef.current.some(
+          (photo) => !photo.assetId || !ids.has(photo.assetId),
+        )
+      ) {
+        return null;
+      }
+      return ids;
+    },
+    onDeleted: async (ids) => {
+      const removed = new Set(ids);
+      const keep = (photo: Photo) =>
+        !photo.assetId || !removed.has(photo.assetId);
+      setMapPhotos((items) => items.filter(keep));
+      photosAllRef.current = photosAllRef.current.filter(keep);
+      photosRef.current = photosRef.current.filter(keep);
+      setPhotosAll(photosAllRef.current);
+      setPhotos(photosRef.current);
+      oldestGalleryDateResolvedRef.current = false;
+      lastLoadedBaseFilterRef.current = null;
+      invalidateMediaKindCache();
+      publishMatchingCount(filterRef.current, null);
+      try {
+        await markPhotoMetadataDeletedByAssetIds(ids);
+      } finally {
+        invalidateMediaKindCache();
+      }
+      void refreshDbPlaceOptions();
+      await reloadPhotosForFilterRef.current();
+    },
+  });
+  const { selected, toggle } = selection;
+  const renderItem: ListRenderItem<Photo> = useCallback(
+    ({ item, index }) => (
+      <PhotoGridCell
+        item={item}
+        index={index}
+        checked={selected?.has(item.assetId ?? "")}
+        onSelect={toggle}
+        skeletonTranslateX={thumbnailSkeletonTranslateX}
+        onPress={handlePhotoCellPress}
+        onReady={markThumbnailReady}
+      />
+    ),
+    [
+      selected,
+      toggle,
+      handlePhotoCellPress,
+      markThumbnailReady,
+      thumbnailSkeletonTranslateX,
+    ],
+  );
+
   return (
     <LinearGradient
       /* 2026.11.30 홈 배경 그라데이션 복원 — 연한 하늘색 + 약간 보라 느낌 by yen */
@@ -6593,7 +6670,13 @@ export default function HomeScreen() {
                 </Svg>
               </View>
               {/* 오른쪽 버튼 그룹 */}
-              <View style={styles.topButtonsGroup}>
+              {selection.header}
+              <View
+                style={[
+                  styles.topButtonsGroup,
+                  selection.active && { display: "none" },
+                ]}
+              >
                 {/* Play 버튼 */}
                 <TouchableOpacity
                   style={[
@@ -6628,6 +6711,7 @@ export default function HomeScreen() {
                 <ShowOnMap
                   /* 2026.11.11 그리드에 로드된 사진 대신 DB에서 조회한 현재 필터의 좌표 보유 사진 전체 by yen */
                   images={mapPhotos}
+                  onDeletePhoto={selection.deleteOne}
                   /* 2026.06.23 [포인트2] 지도를 열기 전에 리워드 팝업(메인 화면 위)을 먼저 표시.
                      광고를 보면 지도 열기 진행, 닫으면 지도 미오픈(앱은 계속 정상 이용) — Modal 중첩 프리즈 방지 by yen */
                   onOpenRequest={async () => {
@@ -6696,7 +6780,11 @@ export default function HomeScreen() {
                 windowSize={7}
                 removeClippedSubviews
                 refreshing={refreshing} // 2026.03.03 June 추가
-                onRefresh={photoPermissionDenied ? undefined : onRefresh}
+                onRefresh={
+                  photoPermissionDenied || selection.active
+                    ? undefined
+                    : onRefresh
+                }
                 contentContainerStyle={{
                   paddingHorizontal: horizontalPadding,
                   padding: 8,
@@ -6773,7 +6861,12 @@ export default function HomeScreen() {
                 ListFooterComponent={
                   isLoadingMorePhotos || matchingSummary !== null ? (
                     <View
+                      accessibilityElementsHidden={selection.active}
+                      importantForAccessibility={
+                        selection.active ? "no-hide-descendants" : "auto"
+                      }
                       style={{
+                        opacity: selection.active ? 0 : 1,
                         paddingTop: 12,
                         paddingBottom: 7,
                         alignItems: "center",
@@ -6855,54 +6948,67 @@ export default function HomeScreen() {
           </View>
           <View style={styles.bottomArea} onTouchStart={markHomeInteraction}>
             {/* 2026.11.04 사진 영역과 날짜 필터 사이 All | Photos | Screenshots 세그먼트 by yen */}
-            <MediaKindSegment
-              value={filter.mediaKinds}
-              onChange={handleMediaKindChange}
-              disabled={isMainInteractionBlocked}
-            />
-            <DateTimeFilter
-              /* 2026.06.09 상위 필터 상태가 강제 보정돼도 바텀 필터 UI가 즉시 같은 값을 표시하도록 controlled value를 연결 by June */
-              value={{
-                dateStart: filter.dateStart,
-                dateEnd: filter.dateEnd,
-                timeStart: filter.timeStart,
-                timeEnd: filter.timeEnd,
-              }}
-              onChange={handleDateTimeChange}
-              photos={photosAll}
-              /* 2026.04.22 DateTimeFilter의 All Dates 프리셋이 DB 최소 날짜를 사용하도록 resolver prop을 연결하기 위해 추가 by June */
-              resolveOldestPhotoDate={resolveOldestPhotoDate}
-              onLocationChange={handleLocationChange}
-              /* Keep an open location sheet from applying changes after expiry. */
-              onLocationGate={async () =>
-                earnedLocationUnlockedUntil > Date.now()
+            {selection.deleteButton ?? (
+              <MediaKindSegment
+                value={filter.mediaKinds}
+                onChange={handleMediaKindChange}
+                disabled={isMainInteractionBlocked}
+              />
+            )}
+            <View
+              pointerEvents={selection.active ? "none" : "auto"}
+              accessibilityElementsHidden={selection.active}
+              importantForAccessibility={
+                selection.active ? "no-hide-descendants" : "auto"
               }
-              locationPreparing={isLocationListPreparing}
-              locationPreparingMessage={locationPreparingMessage}
-              geocodePendingCount={geocodeQueuePending}
-              availablePlaces={dbPlaceOptions}
-              onOpenLocationRequest={async () => {
-                if (photoPermissionDenied) return false;
-                const signal = rewardRoute.current?.signal;
-                return (
-                  !!signal &&
-                  (await requestRewardAccess("location", signal)) &&
-                  !signal.aborted &&
-                  requestLocationFeatureOpen("location-filter")
-                );
-              }}
-              locationUnlockedUntil={earnedLocationUnlockedUntil}
-              locationOpenToken={locationFilterOpenToken}
-              interactionBlocked={isMainInteractionBlocked}
-              interactionBlockedReason={mainInteractionBlockReason}
-              /* 2026.10.19 검색 진행 중에는 시트의 Search 버튼을 비활성화 by Claude */
-              searching={filterLoading || initialLoading}
-              /* 2026.11.04 Screenshots 선택 중에는 Location 행 비활성 by yen */
-              /* 2026.11.15 Photos가 선택되지 않으면(Screenshots/Others만) Location 비활성 by yen */
-              locationDisabled={
-                !isLocationApplicableForMediaKinds(filter.mediaKinds)
-              }
-            />
+              style={selection.active && { opacity: 0.55 }}
+            >
+              <DateTimeFilter
+                /* 2026.06.09 상위 필터 상태가 강제 보정돼도 바텀 필터 UI가 즉시 같은 값을 표시하도록 controlled value를 연결 by June */
+                value={{
+                  dateStart: filter.dateStart,
+                  dateEnd: filter.dateEnd,
+                  timeStart: filter.timeStart,
+                  timeEnd: filter.timeEnd,
+                }}
+                onChange={handleDateTimeChange}
+                photos={photosAll}
+                /* 2026.04.22 DateTimeFilter의 All Dates 프리셋이 DB 최소 날짜를 사용하도록 resolver prop을 연결하기 위해 추가 by June */
+                resolveOldestPhotoDate={resolveOldestPhotoDate}
+                onLocationChange={handleLocationChange}
+                /* Keep an open location sheet from applying changes after expiry. */
+                onLocationGate={async () =>
+                  earnedLocationUnlockedUntil > Date.now()
+                }
+                locationPreparing={isLocationListPreparing}
+                locationPreparingMessage={locationPreparingMessage}
+                geocodePendingCount={geocodeQueuePending}
+                availablePlaces={dbPlaceOptions}
+                onOpenLocationRequest={async () => {
+                  if (photoPermissionDenied) return false;
+                  const signal = rewardRoute.current?.signal;
+                  return (
+                    !!signal &&
+                    (await requestRewardAccess("location", signal)) &&
+                    !signal.aborted &&
+                    requestLocationFeatureOpen("location-filter")
+                  );
+                }}
+                locationUnlockedUntil={earnedLocationUnlockedUntil}
+                locationOpenToken={locationFilterOpenToken}
+                interactionBlocked={
+                  isMainInteractionBlocked || selection.active
+                }
+                interactionBlockedReason={mainInteractionBlockReason}
+                /* 2026.10.19 검색 진행 중에는 시트의 Search 버튼을 비활성화 by Claude */
+                searching={filterLoading || initialLoading}
+                /* 2026.11.04 Screenshots 선택 중에는 Location 행 비활성 by yen */
+                /* 2026.11.15 Photos가 선택되지 않으면(Screenshots/Others만) Location 비활성 by yen */
+                locationDisabled={
+                  !isLocationApplicableForMediaKinds(filter.mediaKinds)
+                }
+              />
+            </View>
           </View>
         </View>
 
@@ -7095,7 +7201,12 @@ export default function HomeScreen() {
           }
           locationText={viewerLocationText}
           onPressShare={handleViewerShare}
-          onPressDelete={handleViewerDelete}
+          onPressDelete={
+            currentViewerPhoto?.assetId && Platform.OS !== "web"
+              ? () =>
+                  selection.deleteOne(currentViewerPhoto.assetId!, closeViewer)
+              : undefined
+          }
         />
 
         {/* 2026.11.30 슬라이드쇼 준비 카드를 Modal 대신 화면 위 오버레이로 표시 — iOS는 한 Modal이 닫히는 중에
@@ -7156,6 +7267,20 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
+  selectionCheck: {
+    position: "absolute",
+    top: 3,
+    right: 3,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: "#fff",
+    backgroundColor: "rgba(0,0,0,0.28)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selectionChecked: { backgroundColor: "#165DF5" },
   imageContainer: {
     width: imageWidth,
     margin: imageMargin,

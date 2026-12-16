@@ -44,6 +44,7 @@ if (!CARTO_API_KEY) {
 type Props = {
   //images: Image[];
   images: Photo[];
+  onDeletePhoto: (id: string, close: () => void) => void;
   onOpenRequest?: () => boolean | Promise<boolean>;
   openToken?: number;
   preparingLocations?: boolean;
@@ -86,6 +87,7 @@ type ViewportBounds = {
 
 export default function MapView({
   images,
+  onDeletePhoto,
   onOpenRequest,
   openToken = 0,
   preparingLocations = false,
@@ -1220,23 +1222,12 @@ export default function MapView({
     }
   };
 
-  const onPressDelete = () => {
-    const currentSourceUri = detailItems[detailIndex]?.sourceUri ?? "";
-    if (!currentSourceUri) return;
-    Alert.alert(t("deletePhotoTitle"), t("deletePhotoConfirm"), [
-      { text: t("cancel"), style: "cancel" },
-      {
-        text: t("delete"),
-        style: "destructive",
-        onPress: () => {
-          setCoordinates((prev) =>
-            prev.filter((c) => c.sourceUri !== currentSourceUri),
-          );
-          setDetailVisible(false);
-        },
-      },
-    ]);
-  };
+  const detailAssetId = imageByUri.get(
+    detailItems[detailIndex]?.sourceUri ?? "",
+  )?.assetId;
+  const onPressDelete = detailAssetId
+    ? () => onDeletePhoto(detailAssetId, () => setDetailVisible(false))
+    : undefined;
 
   const resetMapViewportState = () => {
     setViewportBounds(null);

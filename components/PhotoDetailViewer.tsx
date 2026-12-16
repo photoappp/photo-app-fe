@@ -215,9 +215,13 @@ export default function PhotoDetailViewer({
             <Text style={styles.locationTxt}>{locationText}</Text>
           ) : null}
         </View>
-        <TouchableOpacity onPress={onPressDelete}>
-          <Ionicons name="trash-outline" size={24} color="#fff" />
-        </TouchableOpacity>
+        {onPressDelete && Platform.OS !== "web" ? (
+          <TouchableOpacity onPress={onPressDelete} hitSlop={8}>
+            <Ionicons name="trash-outline" size={24} color="#fff" />
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 24 }} />
+        )}
       </View>
     );
     PhotoDetailViewerFooter.displayName = "PhotoDetailViewerFooter";

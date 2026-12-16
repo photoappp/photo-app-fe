@@ -1149,7 +1149,7 @@ export const updatePhotoCoordinatesByAssetIds = async (
 };
 
 /* 2026.04.22 날짜/시간 필터 범위의 전체 대상 건수를 즉시 계산해 로딩 프로그레스(표출/전체)를 정확히 표시하기 위해 COUNT 쿼리 함수를 추가 by June */
-export const countPhotoMetadataByDateTime = async (params: {
+type PhotoMatchParams = {
   dateStartMs: number;
   dateEndNextMs: number;
   timeStart: number;
@@ -1159,10 +1159,9 @@ export const countPhotoMetadataByDateTime = async (params: {
   /* 2026.11.04 사진/스크린샷 조건 by yen */
   /* 2026.11.15 다중 선택 배열로 변경 by yen */
   mediaKinds?: MediaKind[];
-}) => {
-  /* 2026.04.22 카운트 조회도 스키마 초기화 이후에 실행되도록 보장해 구버전 DB에서 컬럼 누락 오류를 방지하기 위해 초기화 선행 by June */
-  await initPhotoMetadataDb();
-  const db = await getDb();
+};
+
+function photoMatchQuery(params: PhotoMatchParams) {
   const placeFilter = buildPlaceClause(params.place);
   const timeFilter = buildTimeClause(params);
   const mediaKindHint = buildMediaKindIndexHint(params.mediaKinds);
@@ -1173,23 +1172,7 @@ export const countPhotoMetadataByDateTime = async (params: {
     ...timeFilter.args,
     ...placeFilter.args,
   ];
-  const cacheKey = JSON.stringify([
-    timeFilter.sql,
-    placeFilter.sql,
-    mediaKindHint,
-    mediaKindClause,
-    args,
-  ]);
-
-  // A read during queued photo metadata writes cannot seed the stable cache.
-  const cache = queuedCountWrites === 0 ? countCache : null;
-  const cached = cache?.get(cacheKey);
-  if (cached) return cached;
-
-  const count = db
-    .getFirstAsync<{ count: number }>(
-      `
-    SELECT COUNT(*) as count
+  const from = `
     FROM photo_metadata
     /* 2026.11.16 Others/Screenshots 단독 선택 시 전용 인덱스 by yen */
     ${mediaKindHint}
@@ -1200,6 +1183,39 @@ export const countPhotoMetadataByDateTime = async (params: {
       AND ${timeFilter.sql}
       ${placeFilter.sql}
       ${mediaKindClause}
+    `;
+  return { from, args };
+}
+
+// Freeze the exact matching IDs without decoding photos or loading full rows.
+export const queryMatchingPhotoIds = async (params: PhotoMatchParams) => {
+  await initPhotoMetadataDb();
+  const db = await getDb();
+  const { from, args } = photoMatchQuery(params);
+  const rows = await db.getAllAsync<{ id: string }>(
+    `SELECT asset_id AS id ${from}`,
+    ...args,
+  );
+  return new Set(rows.map(({ id }) => id));
+};
+
+export const countPhotoMetadataByDateTime = async (
+  params: PhotoMatchParams,
+) => {
+  await initPhotoMetadataDb();
+  const db = await getDb();
+  const { from, args } = photoMatchQuery(params);
+  const cacheKey = JSON.stringify([from, args]);
+
+  // A read during queued photo metadata writes cannot seed the stable cache.
+  const cache = queuedCountWrites === 0 ? countCache : null;
+  const cached = cache?.get(cacheKey);
+  if (cached) return cached;
+
+  const count = db
+    .getFirstAsync<{ count: number }>(
+      `
+    SELECT COUNT(*) as count ${from}
     `,
       ...args,
     )
