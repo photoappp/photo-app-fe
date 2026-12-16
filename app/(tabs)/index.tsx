@@ -42,6 +42,8 @@ import {
   Modal,
   PermissionsAndroid,
   Platform,
+  Pressable,
+  RefreshControl,
   StyleSheet,
   TouchableOpacity,
   View,
@@ -101,6 +103,7 @@ import {
   dedupePhotosByUri,
   mergeDbPhotoPage,
   sortPhotosForDisplay,
+  visibleGridRange,
 } from "@/lib/photoList";
 import { recordPerfMetric } from "@/lib/services/perfMetrics";
 import {
@@ -352,6 +355,98 @@ type PhotoGridCellProps = {
   onReady: (uri: string) => void;
 };
 
+const PhotoThumbnail = React.memo(function PhotoThumbnail({
+  uri,
+  assetId,
+  takenAt,
+  onReady,
+  skeletonTranslateX,
+}: Pick<Photo, "uri" | "assetId" | "takenAt"> &
+  Pick<PhotoGridCellProps, "onReady" | "skeletonTranslateX">) {
+  /* 2026.10.18 iOS ph:// URI를 expo-image가 PhotoLibraryAssetLoader(PHImageManager)로 직접 로드 —
+     getAssetInfoAsync로 localUri를 미리 해상하던 단계를 제거. 그 경로는 사진당 네이티브 왕복이고
+     iCloud 최적화 보관 시 원본 다운로드까지 유발해 첫 화면이 수십 초 걸리던 원인.
+     OS가 뷰 크기에 맞춘 썸네일을 돌려주므로 원본 풀해상도 디코딩도 사라짐 by Claude */
+  // Keep image completion local so a page of thumbnails doesn't rerender Home.
+  const [readyUri, setReadyUri] = useState<string | null>(null);
+  const isReady = readyUri === uri;
+  const handleImageEnd = useCallback(() => {
+    setReadyUri(uri);
+    onReady(uri);
+  }, [uri, onReady]);
+
+  return (
+    <>
+      {
+        /* 2026.06.03 일반 URI도 실제 onLoad 전까지는 placeholder를 남겨 흰 박스처럼 보이지 않도록 조정 by June */
+        <ExpoImage
+          source={{
+            uri,
+            /* 사진이 편집되면 캐시가 무효화되도록 식별자+시각을 캐시 키로 사용 by Claude */
+            cacheKey: `${assetId ?? uri}:${takenAt ?? 0}`,
+          }}
+          style={[
+            styles.image,
+            styles.imageLayer,
+            !isReady && styles.imageHidden,
+          ]}
+          contentFit="cover"
+          /* 리스트 재활용 시 이전 이미지가 잠깐 보이는 것을 방지 */
+          recyclingKey={uri}
+          cachePolicy="memory-disk"
+          transition={0}
+          onLoad={handleImageEnd}
+          onError={handleImageEnd}
+        />
+      }
+      {!isReady ? (
+        /* 2026.04.28 빈 URI 전달 경고를 없애기 위해 미해결 ph:// 썸네일은 임시 플레이스홀더로 렌더링 by June */
+        <View
+          style={[
+            styles.image,
+            styles.imagePlaceholder,
+            styles.imagePlaceholderLayer,
+          ]}
+        >
+          <LinearGradient
+            colors={["#F4F7FB", "#EAEFF6", "#F7FAFC"]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={StyleSheet.absoluteFillObject}
+          />
+          <View style={styles.imagePlaceholderTint} />
+          <View style={styles.imagePlaceholderBars}>
+            <View
+              style={[
+                styles.imagePlaceholderBar,
+                styles.imagePlaceholderBarWide,
+              ]}
+            />
+            <View
+              style={[
+                styles.imagePlaceholderBar,
+                styles.imagePlaceholderBarMedium,
+              ]}
+            />
+          </View>
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.imagePlaceholderSheen,
+              {
+                transform: [
+                  { translateX: skeletonTranslateX },
+                  { skewX: "-12deg" },
+                ],
+              },
+            ]}
+          />
+        </View>
+      ) : null}
+    </>
+  );
+});
+
 const PhotoGridCell = React.memo(function PhotoGridCell({
   item,
   index,
@@ -361,22 +456,9 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
   checked,
   onSelect,
 }: PhotoGridCellProps) {
-  /* 2026.10.18 iOS ph:// URI를 expo-image가 PhotoLibraryAssetLoader(PHImageManager)로 직접 로드 —
-     getAssetInfoAsync로 localUri를 미리 해상하던 단계를 제거. 그 경로는 사진당 네이티브 왕복이고
-     iCloud 최적화 보관 시 원본 다운로드까지 유발해 첫 화면이 수십 초 걸리던 원인.
-     OS가 뷰 크기에 맞춘 썸네일을 돌려주므로 원본 풀해상도 디코딩도 사라짐 by Claude */
-  // Keep image completion local so a page of thumbnails doesn't rerender Home.
-  const [readyUri, setReadyUri] = useState<string | null>(null);
-  const isReady = readyUri === item.uri;
-  const handleImageEnd = useCallback(() => {
-    setReadyUri(item.uri);
-    onReady(item.uri);
-  }, [item.uri, onReady]);
-
   return (
-    <TouchableOpacity
+    <Pressable
       style={styles.imageContainer}
-      activeOpacity={0.9}
       accessibilityRole={checked === undefined ? "button" : "checkbox"}
       accessibilityState={{ checked }}
       onLongPress={
@@ -388,72 +470,13 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
       }}
     >
       <View style={styles.imageFrame}>
-        {
-          /* 2026.06.03 일반 URI도 실제 onLoad 전까지는 placeholder를 남겨 흰 박스처럼 보이지 않도록 조정 by June */
-          <ExpoImage
-            source={{
-              uri: item.uri,
-              /* 사진이 편집되면 캐시가 무효화되도록 식별자+시각을 캐시 키로 사용 by Claude */
-              cacheKey: `${item.assetId ?? item.uri}:${item.takenAt ?? 0}`,
-            }}
-            style={[
-              styles.image,
-              styles.imageLayer,
-              !isReady && styles.imageHidden,
-            ]}
-            contentFit="cover"
-            /* 리스트 재활용 시 이전 이미지가 잠깐 보이는 것을 방지 */
-            recyclingKey={item.uri}
-            cachePolicy="memory-disk"
-            transition={0}
-            onLoad={handleImageEnd}
-            onError={handleImageEnd}
-          />
-        }
-        {!isReady ? (
-          /* 2026.04.28 빈 URI 전달 경고를 없애기 위해 미해결 ph:// 썸네일은 임시 플레이스홀더로 렌더링 by June */
-          <View
-            style={[
-              styles.image,
-              styles.imagePlaceholder,
-              styles.imagePlaceholderLayer,
-            ]}
-          >
-            <LinearGradient
-              colors={["#F4F7FB", "#EAEFF6", "#F7FAFC"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={StyleSheet.absoluteFillObject}
-            />
-            <View style={styles.imagePlaceholderTint} />
-            <View style={styles.imagePlaceholderBars}>
-              <View
-                style={[
-                  styles.imagePlaceholderBar,
-                  styles.imagePlaceholderBarWide,
-                ]}
-              />
-              <View
-                style={[
-                  styles.imagePlaceholderBar,
-                  styles.imagePlaceholderBarMedium,
-                ]}
-              />
-            </View>
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                styles.imagePlaceholderSheen,
-                {
-                  transform: [
-                    { translateX: skeletonTranslateX },
-                    { skewX: "-12deg" },
-                  ],
-                },
-              ]}
-            />
-          </View>
-        ) : null}
+        <PhotoThumbnail
+          uri={item.uri}
+          assetId={item.assetId}
+          takenAt={item.takenAt}
+          onReady={onReady}
+          skeletonTranslateX={skeletonTranslateX}
+        />
         {checked !== undefined && (
           <View
             pointerEvents="none"
@@ -463,12 +486,20 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
           </View>
         )}
       </View>
-    </TouchableOpacity>
+    </Pressable>
   );
 });
 
 /* 2026.10.12 고정 크기 그리드이므로 getItemLayout으로 측정 비용을 제거 by Claude */
 const GRID_ROW_HEIGHT = imageWidth + imageMargin * 2;
+const GRID_PADDING = 8;
+
+const GRID_LAYOUT = {
+  padding: GRID_PADDING,
+  margin: imageMargin,
+  rowHeight: GRID_ROW_HEIGHT,
+  columns: numColumns,
+};
 // Start the next page while there's still a viewport of photos to scroll.
 const GRID_END_THRESHOLD = 1;
 
@@ -5891,11 +5922,12 @@ export default function HomeScreen() {
      (인덱싱 중에는 판별 안 된 사진이 빠져 있거나 순서가 덜 채워져 있음) All은 판별과 무관하므로 그대로 둠 by yen */
   /* 2026.11.15 force: Others 판별(좌표/EXIF 백그라운드)이 끝났을 때도 현재 선택을 한 번 새로 고침 by yen */
   const refreshMediaKindAfterIndex = useCallback(
-    async (force = false) => {
+    async (force = false, { afterDeletion = false } = {}) => {
       if (!force && !listLoadedWhileIndexingRef.current) return;
       const currentFilter = filterRef.current;
       if (locationSearchWorkflowStatus !== "idle") return;
-      const refreshCountOnly = isAllMediaKinds(currentFilter.mediaKinds);
+      const refreshCountOnly =
+        !afterDeletion && isAllMediaKinds(currentFilter.mediaKinds);
       if (
         refreshCountOnly &&
         matchingPhotoCountRef.current?.filterKey !==
@@ -5921,6 +5953,9 @@ export default function HomeScreen() {
           currentFilter,
           refreshLimit,
           null,
+          afterDeletion
+            ? () => requestId !== photoLoadRequestIdRef.current
+            : undefined,
         );
         if (
           filterRef.current !== currentFilter ||
@@ -5956,8 +5991,10 @@ export default function HomeScreen() {
           kind: mediaKindsKey(currentFilter.mediaKinds),
           count: result.photos.length,
         });
+        return true;
       } catch (error) {
         console.log("[MediaKind] refresh after indexing failed", error);
+        if (afterDeletion) throw error;
       }
     },
     [
@@ -6536,27 +6573,38 @@ export default function HomeScreen() {
         ? t("countingPhotos")
         : null;
 
+  const gridHeight = useRef(0);
+  const [range, setRange] = useState({ start: 0, end: 0 });
+  const updateRange = useCallback((y: number, height: number) => {
+    const next = visibleGridRange(y, height, GRID_LAYOUT);
+    setRange((prev) =>
+      prev.start === next.start && prev.end === next.end ? prev : next,
+    );
+  }, []);
+  const visibleIds = useMemo(
+    () =>
+      photos
+        .slice(range.start, range.end)
+        .flatMap((photo) => (photo.assetId ? [photo.assetId] : [])),
+    [photos, range],
+  );
   const selection = usePhotoSelection({
     filterKey: JSON.stringify([activeMatchingFilterKey, photoPermissionDenied]),
     disabled:
       isMainInteractionBlocked || filterLoading || refreshing || slideshowOn,
-    total: matchingTotal,
+    visibleIds,
     readMatches: async (selectedIds) => {
       if (activeMatchingFilterKey !== matchingFilterKey(filterRef.current)) {
         return null;
       }
-      // Explicit selections can be verified from the current grid during indexing.
-      if (selectedIds && !dbDateTimePagingRef.current.enabled) {
-        const loaded = new Set(photosRef.current.map((photo) => photo.assetId));
-        if (selectedIds.every((id) => loaded.has(id))) {
-          return new Set(selectedIds);
-        }
+      const loaded = new Set(photosRef.current.map((photo) => photo.assetId));
+      if (selectedIds.some((id) => !loaded.has(id))) return null;
+      if (!dbDateTimePagingRef.current.enabled) {
+        return new Set(selectedIds);
       }
       const f = withLocationIgnoredForScreenshots(filterRef.current);
       const place = buildDbPlaceFilter(f);
-      if (!place || (await getPhotoSyncState()).hasNextPage) {
-        return null;
-      }
+      if (!place) return null;
       const ids = await queryMatchingPhotoIds({
         dateStartMs: dayStartMs(f.dateStart),
         dateEndNextMs: dayEndNextMs(f.dateEnd),
@@ -6564,13 +6612,9 @@ export default function HomeScreen() {
         timeEnd: f.timeEnd,
         mediaKinds: f.mediaKinds,
         place,
+        selectedIds,
       });
-      if (
-        activeMatchingFilterKey !== matchingFilterKey(filterRef.current) ||
-        photosRef.current.some(
-          (photo) => !photo.assetId || !ids.has(photo.assetId),
-        )
-      ) {
+      if (activeMatchingFilterKey !== matchingFilterKey(filterRef.current)) {
         return null;
       }
       return ids;
@@ -6580,31 +6624,49 @@ export default function HomeScreen() {
       const keep = (photo: Photo) =>
         !photo.assetId || !removed.has(photo.assetId);
       setMapPhotos((items) => items.filter(keep));
-      photosAllRef.current = photosAllRef.current.filter(keep);
-      photosRef.current = photosRef.current.filter(keep);
-      setPhotosAll(photosAllRef.current);
-      setPhotos(photosRef.current);
       oldestGalleryDateResolvedRef.current = false;
       lastLoadedBaseFilterRef.current = null;
       invalidateMediaKindCache();
-      publishMatchingCount(filterRef.current, null);
+      // Replace the loaded range once, without briefly collapsing the grid.
+      let replaced = false;
       try {
         await markPhotoMetadataDeletedByAssetIds(ids);
-      } finally {
         invalidateMediaKindCache();
+        void refreshDbPlaceOptions();
+        if (dbDateTimePagingRef.current.enabled) {
+          replaced =
+            (await refreshMediaKindAfterIndex(true, {
+              afterDeletion: true,
+            })) === true;
+        }
+      } finally {
+        if (!replaced) {
+          invalidateMediaKindCache();
+          photosAllRef.current = photosAllRef.current.filter(keep);
+          photosRef.current = photosRef.current.filter(keep);
+          setPhotosAll(photosAllRef.current);
+          setPhotos(photosRef.current);
+          publishMatchingCount(filterRef.current, null);
+        }
       }
-      void refreshDbPlaceOptions();
-      await reloadPhotosForFilterRef.current();
+      if (!replaced) await reloadPhotosForFilterRef.current();
     },
   });
   const { selected, toggle } = selection;
+  const selectPhoto = useCallback(
+    (id: string) => {
+      updateRange(photoGridScrollOffsetRef.current, gridHeight.current);
+      toggle?.(id);
+    },
+    [toggle, updateRange],
+  );
   const renderItem: ListRenderItem<Photo> = useCallback(
     ({ item, index }) => (
       <PhotoGridCell
         item={item}
         index={index}
         checked={selected?.has(item.assetId ?? "")}
-        onSelect={toggle}
+        onSelect={toggle && selectPhoto}
         skeletonTranslateX={thumbnailSkeletonTranslateX}
         onPress={handlePhotoCellPress}
         onReady={markThumbnailReady}
@@ -6612,6 +6674,7 @@ export default function HomeScreen() {
     ),
     [
       selected,
+      selectPhoto,
       toggle,
       handlePhotoCellPress,
       markThumbnailReady,
@@ -6754,11 +6817,13 @@ export default function HomeScreen() {
             {/* 썸네일 그리드 START */}
             <View style={styles.gridWrap}>
               <FlatList<Photo>
-                ref={(ref) => {
-                  photoGridListRef.current = ref;
-                }}
+                ref={photoGridListRef}
                 style={{ flex: 1 }} // 리스트가 남은 세로 공간을 다 차지
                 data={photoPermissionDenied ? [] : photos}
+                onLayout={({ nativeEvent: { layout } }) => {
+                  gridHeight.current = layout.height;
+                  updateRange(photoGridScrollOffsetRef.current, layout.height);
+                }}
                 numColumns={numColumns}
                 /* 2026.04.22 index key 사용 시 append/재정렬 구간에서 셀 재생성이 과도해져 스크롤 안정성이 저하될 수 있어 URI 우선 key로 변경 by June */
                 /* 2026.10.12 index를 키에서 제외 — 정렬/삽입 시 전체 셀이 remount되던 문제 방지 by Claude */
@@ -6779,15 +6844,21 @@ export default function HomeScreen() {
                 )}
                 windowSize={7}
                 removeClippedSubviews
-                refreshing={refreshing} // 2026.03.03 June 추가
-                onRefresh={
-                  photoPermissionDenied || selection.active
-                    ? undefined
-                    : onRefresh
+                /* Keep the Android scroll wrapper mounted across selection changes. */
+                refreshControl={
+                  <RefreshControl
+                    refreshing={refreshing}
+                    enabled={!photoPermissionDenied && !selection.active}
+                    onRefresh={
+                      photoPermissionDenied || selection.active
+                        ? undefined
+                        : onRefresh
+                    }
+                  />
                 }
                 contentContainerStyle={{
                   paddingHorizontal: horizontalPadding,
-                  padding: 8,
+                  padding: GRID_PADDING,
                   flexGrow: 1, // 아이템 0개여도 높이 채우기
                   backgroundColor: "#FFF",
                   borderRadius: 10,
@@ -6909,6 +6980,10 @@ export default function HomeScreen() {
                   const previousY = photoGridScrollOffsetRef.current;
                   const y = Math.max(0, contentOffset.y);
                   photoGridScrollOffsetRef.current = y;
+                  gridHeight.current = layoutMeasurement.height;
+                  if (selection.active) {
+                    updateRange(y, layoutMeasurement.height);
+                  }
                   if (y !== previousY) markHomeInteraction();
                   const distanceFromEnd =
                     contentSize.height - layoutMeasurement.height - y;

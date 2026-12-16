@@ -1187,14 +1187,18 @@ function photoMatchQuery(params: PhotoMatchParams) {
   return { from, args };
 }
 
-// Freeze the exact matching IDs without decoding photos or loading full rows.
-export const queryMatchingPhotoIds = async (params: PhotoMatchParams) => {
+// Recheck only confirmed IDs, independent of other pages and indexing progress.
+export const queryMatchingPhotoIds = async (
+  params: PhotoMatchParams & { selectedIds: string[] },
+) => {
   await initPhotoMetadataDb();
   const db = await getDb();
   const { from, args } = photoMatchQuery(params);
   const rows = await db.getAllAsync<{ id: string }>(
-    `SELECT asset_id AS id ${from}`,
+    `SELECT asset_id AS id ${from}
+     AND asset_id IN (SELECT value FROM json_each(?))`,
     ...args,
+    JSON.stringify(params.selectedIds),
   );
   return new Set(rows.map(({ id }) => id));
 };

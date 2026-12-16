@@ -1,5 +1,20 @@
 import type { Photo } from "@/types/Photo";
 
+// Include partially visible thumbnails, but never a row showing only its margin.
+export function visibleGridRange(
+  y: number,
+  height: number,
+  grid: { padding: number; margin: number; rowHeight: number; columns: number },
+) {
+  if (height <= 0) return { start: 0, end: 0 };
+  const { padding, margin, rowHeight, columns } = grid;
+  const top = y - padding - margin;
+  const imageHeight = rowHeight - 2 * margin;
+  const first = Math.max(0, Math.floor((top - imageHeight) / rowHeight) + 1);
+  const end = Math.max(first, Math.ceil((top + height) / rowHeight));
+  return { start: first * columns, end: end * columns };
+}
+
 // Android can expose one asset through both content:// and file:// URIs.
 const photoIdentityKey = (photo: Photo) => photo.assetId || photo.uri;
 

@@ -18,8 +18,8 @@ import { useI18n } from "./context/useI18n";
 type Options = {
   filterKey: string;
   disabled: boolean;
-  total: number | null;
-  readMatches: (ids?: string[]) => Promise<Set<string> | null>;
+  visibleIds: string[];
+  readMatches: (ids: string[]) => Promise<Set<string> | null>;
   onDeleted: (ids: string[]) => Promise<void>;
 };
 
@@ -45,7 +45,7 @@ function confirmDeletion(
 export function usePhotoSelection({
   filterKey,
   disabled,
-  total,
+  visibleIds,
   readMatches,
   onDeleted,
 }: Options) {
@@ -56,7 +56,10 @@ export function usePhotoSelection({
   const generation = useRef(0);
   const active = selected !== null;
   const count = selected?.size ?? 0;
-  const all = count > 0 && count === total;
+  const all =
+    count > 0 &&
+    count === visibleIds.length &&
+    visibleIds.every((id) => selected?.has(id));
   const cancel = useCallback(() => {
     if (!locked.current) setSelected(null);
   }, []);
@@ -106,21 +109,9 @@ export function usePhotoSelection({
   };
 
   const toggleAll = () => {
-    if (locked.current) return;
-    if (all) {
-      setSelected(new Set());
-      return;
-    }
-    if (!total) return;
-    void run(async (current) => {
-      const matches = await readMatches().catch(() => null);
-      if (!current()) return;
-      if (!matches || matches.size !== total) {
-        Alert.alert(t("errorTitle"), t("deleteTargetsError"));
-        return;
-      }
-      setSelected(matches);
-    });
+    if (locked.current || disabled || !visibleIds.length) return;
+    // Replace any off-screen selection. Scrolling never expands this snapshot.
+    setSelected(new Set(all ? [] : visibleIds));
   };
 
   const remove = (ids: string[], close?: () => void) => {
@@ -171,16 +162,16 @@ export function usePhotoSelection({
           !/PHPhotosErrorDomain.*3072|user cancel/i.test(message);
       }
       if (completed) {
-        if (completed === ids.length) {
-          close?.();
-          setSelected(null);
-        } else {
-          setSelected(new Set(ids.slice(completed)));
-        }
+        if (completed === ids.length) close?.();
         try {
           await onDeleted(ids.slice(0, completed));
         } catch {
           failed = true;
+        }
+        if (current()) {
+          setSelected(
+            completed === ids.length ? null : new Set(ids.slice(completed)),
+          );
         }
       }
       if (failed) Alert.alert(t("errorTitle"), t("deletePhotosError"));
@@ -210,13 +201,13 @@ export function usePhotoSelection({
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          disabled={busy || disabled || !total}
+          disabled={busy || disabled || !visibleIds.length}
           onPress={toggleAll}
           style={({ pressed }) => [
             styles.action,
             styles.selectAll,
             pressed && styles.selectAllPressed,
-            (busy || disabled || !total) && styles.dim,
+            (busy || disabled || !visibleIds.length) && styles.dim,
           ]}
         >
           <Text
