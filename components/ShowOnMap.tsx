@@ -2,6 +2,15 @@ import { useI18n } from "@/components/context/useI18n";
 import { useSlideshowTime } from "@/components/context/SlideshowTimeContext";
 /* 2026.10.25 CARTO 베이스맵 키 — 키가 없으면 타일이 'API KEY REQUIRED' 이미지로 온다 by Claude */
 import { CARTO_API_KEY } from "@/constants/env";
+import { createMapSource } from "@/lib/geo/mapWebView";
+import {
+  FALLBACK_MARKER_URI,
+  type ViewportBounds,
+  getMapBounds,
+  buildMapMarkers,
+  pickMapThumbnails,
+  diffMapMarkers,
+} from "@/lib/geo/photoMarkers";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
 /* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩 by yen */
 import {
@@ -51,14 +60,6 @@ type Props = {
   preparingMessage?: string;
 };
 
-/* 2026.05.12 이미지 로드 실패 시에도 좌표 마커는 유지하기 위해 공통 placeholder 이미지를 정의 by June
-   2026.05.26 컴포넌트 외부로 이동해 useEffect 의존성 경고를 제거 by yen */
-const FALLBACK_MARKER_URI =
-  "data:image/svg+xml;utf8," +
-  encodeURIComponent(
-    "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='100%' height='100%' rx='16' ry='16' fill='#EEF2FF'/><circle cx='40' cy='40' r='14' fill='#6366F1'/></svg>",
-  );
-
 /* 2026.05.27 ph:// URI 변형(/L0/001, query)을 안전하게 정규화해 마커/상세 로딩에서 동일 assetId를 쓰도록 보강 by June */
 const getAssetIdFromPhUri = (uri: string): string | null => {
   if (!uri?.startsWith("ph://")) return null;
@@ -70,38 +71,8 @@ const getAssetIdFromPhUri = (uri: string): string | null => {
 
 const MAP_MARKER_THUMBNAIL_BATCH_SIZE = 8;
 const MAP_MARKER_THUMBNAIL_WIDTH = 96;
-const MAP_MARKER_VISIBLE_THUMBNAIL_MAX = 24;
-const MAP_MARKER_DETAIL_ZOOM = 15.0;
-const MAP_MARKER_THUMBNAIL_LOW_BUDGET = 8;
-const MAP_MARKER_THUMBNAIL_MID_BUDGET = 12;
-const MAP_MARKER_THUMBNAIL_HIGH_BUDGET = 16;
 // Keep each WebView script evaluation bounded even when photos span the globe.
 const COUNTRY_OUTLINE_CHUNK_SIZE = 100_000;
-
-type ViewportBounds = {
-  north: number;
-  south: number;
-  east: number;
-  west: number;
-} | null;
-
-const getTakenAtValue = (coord: { takenAt?: number | null }) => {
-  const value = Number(coord.takenAt);
-  return Number.isFinite(value) ? value : Number.NEGATIVE_INFINITY;
-};
-
-const isBetterRepresentative = (candidate: any, current: any | null) => {
-  if (!current) return true;
-  const candidateTaken = getTakenAtValue(candidate);
-  const currentTaken = getTakenAtValue(current);
-  if (candidateTaken !== currentTaken) return candidateTaken > currentTaken;
-  const candidateHasThumb =
-    candidate.thumbnailUri && candidate.thumbnailUri !== FALLBACK_MARKER_URI;
-  const currentHasThumb =
-    current.thumbnailUri && current.thumbnailUri !== FALLBACK_MARKER_URI;
-  if (candidateHasThumb !== currentHasThumb) return !!candidateHasThumb;
-  return String(candidate.sourceUri ?? "") > String(current.sourceUri ?? "");
-};
 
 const isFallbackMarker = (markerUri: string | undefined) =>
   !markerUri || markerUri === FALLBACK_MARKER_URI;
@@ -228,14 +199,6 @@ export default function MapView({
     warmUpSlideshow,
   ]);
 
-  const normalizeLongitudeForBounds = (
-    longitude: number,
-    bounds: ViewportBounds,
-  ) => {
-    if (!bounds || bounds.west <= bounds.east) return longitude;
-    return longitude < bounds.west ? longitude + 360 : longitude;
-  };
-
   const resolveDetailUri = async (sourceUri: string) => {
     if (!sourceUri) return sourceUri;
     try {
@@ -251,240 +214,30 @@ export default function MapView({
     }
   };
 
-  const effectiveBounds = useMemo(() => {
-    if (viewportBounds) return viewportBounds;
-    let north = -Infinity;
-    let south = Infinity;
-    let east = -Infinity;
-    let west = Infinity;
-    for (const coord of coordinates) {
-      const lat = Number(coord.latitude);
-      const lng = Number(coord.longitude);
-      if (Number.isFinite(lat)) {
-        north = Math.max(north, lat);
-        south = Math.min(south, lat);
-      }
-      if (Number.isFinite(lng)) {
-        east = Math.max(east, lng);
-        west = Math.min(west, lng);
-      }
-    }
-    return north === -Infinity || east === -Infinity
-      ? null
-      : { north, south, east, west };
-  }, [coordinates, viewportBounds]);
-
-  const displayMarkers = useMemo(() => {
-    if (!effectiveBounds || coordinates.length === 0) return [];
-    if ((mapZoom || 2) >= MAP_MARKER_DETAIL_ZOOM) {
-      return coordinates.map((coord) => ({
-        sourceUri: coord.sourceUri,
-        sourcePhotos: [
-          {
-            sourceUri: coord.sourceUri,
-            city: coord.city,
-            country: coord.country,
-            takenAt: coord.takenAt,
-          },
-        ],
-        latitude: coord.latitude,
-        longitude: coord.longitude,
-        markerUri:
-          coord.thumbnailUri && coord.thumbnailUri !== FALLBACK_MARKER_URI
-            ? coord.thumbnailUri
-            : FALLBACK_MARKER_URI,
-        city: coord.city,
-        country: coord.country,
-        takenAt: coord.takenAt,
-        count: 1,
-        isCluster: false,
-        renderMode: "photo" as const,
-      }));
-    }
-
-    const latSpan = Math.max(
-      0.000001,
-      effectiveBounds.north - effectiveBounds.south,
-    );
-    const lngSpan = Math.max(
-      0.000001,
-      effectiveBounds.west <= effectiveBounds.east
-        ? effectiveBounds.east - effectiveBounds.west
-        : 180 - effectiveBounds.west + (effectiveBounds.east + 180),
-    );
-
-    const zoom = mapZoom || 2;
-    const densityBias = Math.max(0, 13 - zoom);
-    const budget = Math.min(
-      MAP_MARKER_VISIBLE_THUMBNAIL_MAX,
-      Math.max(6, Math.round(8 + Math.max(0, zoom - 6) * 2)),
-    );
-    const cols = Math.max(1, Math.round(Math.sqrt(budget + densityBias * 1.5)));
-    const rows = Math.max(1, Math.ceil((budget + densityBias) / cols));
-
-    const clusters = new Map<
-      string,
-      { items: any[]; latest: any | null; representativeInView: boolean }
-    >();
-    coordinates.forEach((coord) => {
-      const latitude = Number(coord.latitude);
-      const latNorm = Math.min(
-        0.999999,
-        Math.max(0, (latitude - effectiveBounds.south) / latSpan),
-      );
-      const lngAdjusted = normalizeLongitudeForBounds(
-        Number(coord.longitude),
-        effectiveBounds,
-      );
-      const lngBase = effectiveBounds.west;
-      const east =
-        effectiveBounds.east < lngBase
-          ? effectiveBounds.east + 360
-          : effectiveBounds.east;
-      const inView =
-        latitude >= effectiveBounds.south &&
-        latitude <= effectiveBounds.north &&
-        lngAdjusted >= lngBase &&
-        lngAdjusted <= east;
-      const lngNorm = Math.min(
-        0.999999,
-        Math.max(0, (lngAdjusted - lngBase) / lngSpan),
-      );
-      const row = Math.min(rows - 1, Math.floor(latNorm * rows));
-      const col = Math.min(cols - 1, Math.floor(lngNorm * cols));
-      const key = `${row}:${col}`;
-      const bucket = clusters.get(key) ?? {
-        items: [],
-        latest: null,
-        representativeInView: false,
-      };
-      bucket.items.push(coord);
-      // An off-screen photo can share an edge cell with a visible photo.
-      if (
-        inView !== bucket.representativeInView
-          ? inView
-          : isBetterRepresentative(coord, bucket.latest)
-      ) {
-        bucket.latest = coord;
-        bucket.representativeInView = inView;
-      }
-      clusters.set(key, bucket);
-    });
-
-    return Array.from(clusters.values()).map(({ items, latest }) => {
-      const representative = latest ?? items[0];
-      const count = items.length;
-
-      return {
-        sourceUri: representative.sourceUri,
-        sourcePhotos: [...items]
-          .sort((left, right) => {
-            const leftTaken = getTakenAtValue(left);
-            const rightTaken = getTakenAtValue(right);
-            if (leftTaken !== rightTaken) return rightTaken - leftTaken;
-            return String(left.sourceUri ?? "").localeCompare(
-              String(right.sourceUri ?? ""),
-            );
-          })
-          .map((item) => ({
-            sourceUri: item.sourceUri,
-            city: item.city,
-            country: item.country,
-            takenAt: item.takenAt ?? null,
-          })),
-        latitude: representative.latitude,
-        longitude: representative.longitude,
-        markerUri:
-          representative.thumbnailUri &&
-          representative.thumbnailUri !== FALLBACK_MARKER_URI
-            ? representative.thumbnailUri
-            : FALLBACK_MARKER_URI,
-        city: representative.city,
-        country: representative.country,
-        takenAt: representative.takenAt,
-        count,
-        isCluster: count > 1,
-        renderMode: "representative" as const,
-      };
-    });
-  }, [coordinates, mapZoom, effectiveBounds]);
+  const effectiveBounds = useMemo(
+    () => getMapBounds(coordinates, viewportBounds),
+    [coordinates, viewportBounds],
+  );
+  const displayMarkers = useMemo(
+    () => buildMapMarkers(coordinates, mapZoom, effectiveBounds),
+    [coordinates, mapZoom, effectiveBounds],
+  );
 
   const imageByUri = useMemo(
     () => new Map(images.map((img) => [String(img.uri ?? ""), img])),
     [images],
   );
 
-  const thumbnailCandidates = useMemo(() => {
-    if (!coordinatesReady || !effectiveBounds || displayMarkers.length === 0)
-      return [];
-
-    const zoom = mapZoom || 2;
-    const budget =
-      zoom >= 16
-        ? MAP_MARKER_THUMBNAIL_HIGH_BUDGET
-        : zoom >= 15
-          ? MAP_MARKER_THUMBNAIL_MID_BUDGET
-          : MAP_MARKER_THUMBNAIL_LOW_BUDGET;
-    const takenValues = displayMarkers
-      .map((marker) => Number(marker.takenAt))
-      .filter((value) => Number.isFinite(value));
-    const minTaken =
-      takenValues.length > 0 ? Math.min(...takenValues) : Number.NaN;
-    const maxTaken =
-      takenValues.length > 0 ? Math.max(...takenValues) : Number.NaN;
-    const latSpan = Math.max(
-      0.000001,
-      effectiveBounds.north - effectiveBounds.south,
-    );
-    const lngSpan = Math.max(
-      0.000001,
-      effectiveBounds.west <= effectiveBounds.east
-        ? effectiveBounds.east - effectiveBounds.west
-        : 180 - effectiveBounds.west + (effectiveBounds.east + 180),
-    );
-
-    const scoreMarker = (marker: (typeof displayMarkers)[number]) => {
-      const latNorm = Math.min(
-        1,
-        Math.max(
-          0,
-          (Number(marker.latitude) - effectiveBounds.south) / latSpan,
-        ),
-      );
-      const lngAdjusted = normalizeLongitudeForBounds(
-        Number(marker.longitude),
+  const thumbnailCandidates = useMemo(
+    () =>
+      pickMapThumbnails(
+        displayMarkers,
+        mapZoom,
         effectiveBounds,
-      );
-      const lngBase = effectiveBounds.west;
-      const lngNorm = Math.min(
-        1,
-        Math.max(0, (lngAdjusted - lngBase) / lngSpan),
-      );
-      const dx = latNorm - 0.5;
-      const dy = lngNorm - 0.5;
-      const centerScore = 1 - Math.min(1, Math.sqrt(dx * dx + dy * dy) * 1.35);
-      const takenAt = Number(marker.takenAt);
-      const recencyScore = Number.isFinite(takenAt)
-        ? Math.max(
-            0,
-            Math.min(
-              1,
-              (takenAt - minTaken) / Math.max(1, maxTaken - minTaken),
-            ),
-          )
-        : 0.5;
-      const clusterPenalty =
-        marker.count > 1 ? Math.min(0.45, (marker.count - 1) * 0.12) : 0;
-      return centerScore * 2.2 + recencyScore - clusterPenalty;
-    };
-
-    return displayMarkers
-      .filter((marker) => marker.markerUri === FALLBACK_MARKER_URI)
-      .map((marker) => ({ marker, score: scoreMarker(marker) }))
-      .sort((left, right) => right.score - left.score)
-      .slice(0, budget)
-      .map(({ marker }) => marker);
-  }, [effectiveBounds, coordinatesReady, displayMarkers, mapZoom]);
+        coordinatesReady,
+      ),
+    [effectiveBounds, coordinatesReady, displayMarkers, mapZoom],
+  );
 
   const updateCoordinatesIfChanged = useCallback((next: any[]) => {
     setCoordinates((prev) => {
@@ -799,30 +552,7 @@ export default function MapView({
       return;
     }
     const previous = sentMarkers.current;
-    const removed: string[] = [];
-    previous?.forEach((_, key) => {
-      if (!markersByUri.has(key)) removed.push(key);
-    });
-    const changed: {
-      sourceUri: string;
-      latitude: number;
-      longitude: number;
-      markerUri: string;
-      count: number;
-    }[] = [];
-    for (const [sourceUri, marker] of markersByUri) {
-      const old = previous?.get(sourceUri);
-      const { latitude, longitude, markerUri, count } = marker;
-      if (
-        old &&
-        old.latitude === latitude &&
-        old.longitude === longitude &&
-        old.markerUri === markerUri &&
-        old.count === count
-      )
-        continue;
-      changed.push({ sourceUri, latitude, longitude, markerUri, count });
-    }
+    const { changed, removed } = diffMapMarkers(previous, markersByUri);
     if (previous && !changed.length && !removed.length) return;
     const fit = !hasAutoFitMapRef.current && markersByUri.size > 0;
     const payload = JSON.stringify({ changed, removed, reset: !previous, fit });
@@ -870,288 +600,7 @@ export default function MapView({
     }
   }, [coordinatesReady, highlightedCountryCodes, visible, webViewLoaded]);
 
-  const mapSource = useMemo(
-    () => ({
-      html: `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-        <style>
-          html, body { margin:0; height:100%; }
-          #map { height:100%; width:100%; }
-          .leaflet-top.leaflet-left {
-            top: 4%;
-            left: 2%;
-        }
-            // 2026-03-18 custom marker style by yen
-            .custom-marker {
-              display: flex !important;
-                  flex-direction: column !important;
-                  align-items: center !important;
-                  width: 80px !important;
-                  height: 140px !important;
-                  background: transparent !important;
-              }
-              .custom-marker .photo-frame {
-              width: 80px !important;
-                  height: 80px !important;
-                  background: linear-gradient(135deg, #4facfe, #a855f7) !important;
-                  padding: 6px !important;
-                  border-radius: 20px !important;
-                  box-sizing: border-box !important;
-                  overflow: hidden !important;
-                  position: relative !important;
-              }
-              .custom-marker .photo-frame img {
-              width: 100% !important;
-                  height: 100% !important;
-                  object-fit: cover !important;
-                  border-radius: 15px !important;
-                  display: block !important;
-              }
-              .custom-marker .photo-frame .count-badge {
-                position: absolute;
-                right: 4px;
-                bottom: 4px;
-                min-width: 24px;
-                height: 24px;
-                padding: 0 7px;
-                border-radius: 999px;
-                background: rgba(91, 33, 182, 0.92);
-                color: #fff;
-                font-size: 12px;
-                font-weight: 800;
-                line-height: 24px;
-                text-align: center;
-                box-shadow: 0 4px 10px rgba(0,0,0,0.18);
-              }
-              .connector-line {
-                width: 1px;
-                height: 30px;
-                background: #a855f7;
-                margin: 0 auto !important;
-              }
-              .target-container {
-                position: relative; /* CRITICAL: Creates positioning context */
-                width: 40px;        /* Total width including white ring */
-                height: 40px;       /* Total height */
-                margin: 0 auto;    /* Centers it horizontally if needed */
-                display: flex;
-                align-items: center;
-                justify-content: center;
-
-                /* Slight drop shadow to pop from the background */
-                box-shadow: 0 4px 10px rgba(0,0,0,0.1);
-                border-radius: 50%;
-              }
-              /* 2. The crosshair lines (transparent purple, overlapping) */
-              .line {
-                position: absolute;
-                background-color: #8a2be2;
-                opacity: 0.5; /* Transparent purple */
-                z-index: 10;
-              }
-              .horizontal {
-                width: 100%; /* Spans the container */
-                height: 1px;  /* Thin lines */
-              }
-              .vertical {
-                width: 1px;
-                height: 100%; /* Spans the container */
-              }
-              /* 3. The nested circles (The Target) */
-              .circle {
-                border-radius: 50%;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-              }
-              .outer {
-                width: 32px; /* Inner circle size (white) */
-                height: 32px;
-                background-color: white;
-                z-index: 1; /* Puts target above the lines */
-              }
-              .middle-gradient {
-                width: 22px; /* Middle ring (main purple) */
-                height: 22px;
-                background: linear-gradient(135deg, #4facfe 0%, #8a2be2 100%);
-              }
-              .middle-white {
-                width: 16px; /* Middle ring (white) */
-                height: 16px;
-                background-color: white;
-              }
-              .inner {
-                width: 8px; /* Inner point (white) */
-                height: 8px;
-                background: linear-gradient(135deg, #4facfe 0%, #8a2be2 100%);
-              }
-
-        </style>
-      </head>
-      <body>
-        <div id="map"></div>
-        <script>
-          // Initialize map centered at first photo or world
-          const map = L.map('map').setView([0,0], 2);
-          let markerLayer = L.layerGroup().addTo(map);
-          const countryPane = map.createPane('photoCountries');
-          countryPane.style.zIndex = 350;
-          countryPane.style.pointerEvents = 'none';
-          const countryRenderer = L.canvas({ pane: 'photoCountries' });
-          const countryLayer = L.layerGroup().addTo(map);
-          let countryOutlineChunks = [];
-
-          function decodeOutline(encoded) {
-            const points = [];
-            let index = 0;
-            let latitude = 0;
-            let longitude = 0;
-            function readDelta() {
-              let value = 0;
-              let shift = 0;
-              let byte;
-              do {
-                byte = encoded.charCodeAt(index++) - 63;
-                value |= (byte & 31) << shift;
-                shift += 5;
-              } while (byte >= 32);
-              return value & 1 ? ~(value >> 1) : value >> 1;
-            }
-            while (index < encoded.length) {
-              latitude += readDelta();
-              longitude += readDelta();
-              points.push([latitude / 10000, longitude / 10000]);
-            }
-            return points;
-          }
-
-          window.setPhotoCountryOutlines = (chunk, first, last) => {
-            if (first) countryOutlineChunks = [];
-            countryOutlineChunks.push(chunk);
-            if (!last) return;
-            const countries = JSON.parse(countryOutlineChunks.join(''));
-            countryOutlineChunks = [];
-            countryLayer.clearLayers();
-            for (const polygons of countries) {
-              L.polygon(polygons.map((rings) => rings.map(decodeOutline)), {
-                renderer: countryRenderer,
-                pane: 'photoCountries',
-                interactive: false,
-                color: '#064AD9',
-                weight: 1,
-                opacity: 0.55,
-                fillOpacity: 0.19,
-              }).addTo(countryLayer);
-            }
-          };
-
-          // 2026-03-18 CartoDB Voyager tiles (more colorful, works on both iOS and Android)
-          /* 2026.10.25 CARTO가 2025년부터 키를 요구한다. 키 없이 요청하면 'API KEY REQUIRED'가
-             적힌 플레이스홀더 PNG를 HTTP 200으로 돌려줘서 지도 전체가 그 이미지로 덮였다.
-             - 파라미터 이름은 api_key가 아니라 key
-             - 키를 쓸 때는 서브도메인(a~d) 없이 basemaps.cartocdn.com 단일 호스트
-             - 래스터 타일은 zoom 18까지만 허용(19 이상은 403) → maxZoom 19에서 18로 낮춤 by Claude */
-          L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${CARTO_API_KEY ?? ""}', {
-            maxZoom: 18,
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-          }).addTo(map);
-
-          const postViewportBounds = () => {
-            const bounds = map.getBounds();
-            window.ReactNativeWebView.postMessage(JSON.stringify({
-              type: 'viewport_change',
-              north: bounds.getNorth(),
-              south: bounds.getSouth(),
-              east: bounds.getEast(),
-              west: bounds.getWest(),
-              zoom: map.getZoom()
-            }));
-          };
-
-          const markers = new Map();
-          window.setCoordinates = ({ changed, removed, reset, fit }) => {
-            if (reset) {
-              markerLayer.clearLayers();
-              markers.clear();
-            }
-            removed.forEach(key => {
-              const marker = markers.get(key);
-              if (marker) markerLayer.removeLayer(marker);
-              markers.delete(key);
-            });
-            changed.forEach(c => {
-              const additionalCount = Math.max(0, Number(c.count ?? 1) - 1);
-              const badgeHtml =
-                additionalCount > 0
-                  ? '<div class="count-badge">+' + additionalCount + '</div>'
-                  : "";
-              const iconHtml = '<div class="custom-marker">' +
-                '<div class="photo-frame">' +
-                  '<img src="' + c.markerUri + '">' +
-                  badgeHtml +
-                '</div>' +
-                '<div class="connector-line"></div>' +
-                '<div class="target-container">' +
-                  '<div class="line horizontal"></div>' +
-                  '<div class="line vertical"></div>' +
-                  '<div class="circle outer">' +
-                    '<div class="circle middle-gradient">' +
-                      '<div class="circle middle-white">' +
-                      '<div class="circle inner"></div>' +
-                    '</div>'+
-                    '</div>'+
-                  '</div>'+
-                '</div>'+
-              '</div>';
-              const customIcon = L.divIcon({
-                html: iconHtml,
-                className: 'custom-marker',
-                iconSize: [80, 120],
-                iconAnchor: [40, 120]
-              });
-              const existing = markers.get(c.sourceUri);
-              if (existing) {
-                existing.setLatLng([c.latitude, c.longitude]).setIcon(customIcon);
-                return;
-              }
-              const key = c.sourceUri;
-              const marker = L.marker([c.latitude, c.longitude], { icon: customIcon })
-                .addTo(markerLayer)
-                .on('click', () => {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({
-                    type: 'marker_click', sourceUri: key,
-                  }));
-                });
-              markers.set(key, marker);
-            });
-
-            if (markers.size && fit) {
-              const bounds = L.latLngBounds(Array.from(markers.values(), m => m.getLatLng()));
-              map.fitBounds(bounds.pad(0.2), {
-                maxZoom: 12.4,
-              });
-            }
-
-            postViewportBounds();
-          };
-          map.whenReady(() => {
-            postViewportBounds();
-          });
-          map.on('moveend zoomend', () => {
-            postViewportBounds();
-          });
-        </script>
-      </body>
-      </html>
-    `,
-    }),
-    [],
-  );
+  const mapSource = useMemo(() => createMapSource(CARTO_API_KEY), []);
 
   // 웹뷰에서 메시지 받기
   const handleMessage = (event: WebViewMessageEvent) => {

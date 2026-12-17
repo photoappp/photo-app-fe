@@ -157,7 +157,7 @@ The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loop
 
 On December 16, 2026, all 15 Node tests passed, including two checks for visible selection boundaries. Prettier and TypeScript with unused-local and unused-parameter checks passed. Expo lint reported zero errors and 21 warnings (19 Hook dependency warnings and two array-style warnings). All 29 files under `assets/` have references.
 
-Automated checks cover visible row ranges, merging replacement rows and WebView marker updates with a simulated map. They do not exercise native photo deletion or a live map. On Android and iOS, check partial rows after scrolling, selection changes during loading, and flicker when entering or leaving selection mode. Use disposable photos to verify cancellation, deletion, and scroll position after deleting from a later page.
+Automated checks cover page requests and cursors, overnight and location filters, visible row ranges, and when to reuse or refill rows after deletion. They also exercise slideshow cancellation with simulated timers, marker clustering at the zoom threshold and the WebView script with a simulated map. They do not exercise native photo deletion or a live map. On Android and iOS, check partial rows after scrolling, selection changes during loading, and flicker when entering or leaving selection mode. Use disposable photos to verify cancellation, deletion, and scroll position after deleting from a later page.
 
 The resource review at `5cf082a` found references to all 29 tracked images and icons. The Settings and Not Found screens are default exports loaded by Expo Router. No additional unused files, resources or APIs were identified.
 
@@ -207,7 +207,11 @@ The local Android QA APK from November 30, 2026 (`1.0.0 (32)`) was installed on 
 
 ## Project layout
 
-- `app/` contains Expo Router screens and layouts.
+- `app/` contains Expo Router screens and layouts. Home (`app/(tabs)/index.tsx`) owns request cancellation, filter state, loaded pages, viewer state and cache invalidation.
+- Home uses `lib/services/photoAssetPages.ts` for photo library page requests, asset and database row conversion, and cursor selection. `lib/photoFilters.ts` evaluates local date, time, media and location conditions.
+- `components/usePhotoSelection.tsx` handles selection, confirmation and device deletion. `lib/photoDeletion.ts` checks loaded IDs and determines whether Home can refill the grid after deletion.
+- Home calls `components/useHomeSlideshow.ts` once to coordinate warmup, playback, pause and close. Home still clears the timer on unmount and renders the detail viewer.
+- `components/ShowOnMap.tsx` owns the WebView, thumbnail requests and photo details. `lib/geo/photoMarkers.ts` computes bounds, clusters, thumbnail priorities and marker changes. `lib/geo/mapWebView.ts` generates the Leaflet document.
 - `components/` contains shared UI and app providers.
 - `lib/db/`, `lib/services/`, and `lib/geo/` contain the photo index, sync, and offline location lookup. `lib/photoList.ts` contains the photo ordering, deduplication, and page merge functions.
 - `modules/photo-sync/` contains the Android and iOS native photo-sync implementation.
