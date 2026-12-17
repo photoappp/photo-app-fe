@@ -24,7 +24,8 @@ import { Photo } from "@/types/Photo";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useFocusEffect } from "@react-navigation/native";
 import { differenceInCalendarDays } from "date-fns/differenceInCalendarDays";
-// import { useNavigation } from '@react-navigation/native';
+import { requireNativeView } from "expo";
+import { librarySync } from "@/lib/services/librarySync";
 /* 2026.10.12 그리드 썸네일을 expo-image로 교체 — 메모리/디스크 캐시, 리스트 리사이클링, 재렌더 시 재요청 방지 by Claude */
 import { Image as ExpoImage } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -58,6 +59,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   View,
+  type ViewStyle,
 } from "react-native";
 import Svg, {
   Defs,
@@ -205,11 +207,21 @@ const horizontalPadding = 4;
 const imageMargin = 2;
 const numColumns = 5;
 
-// Multi-column FlatList keys each row by all its URIs. A deletion can
-// replace every row below it before the cached images paint. Fade outgoing
-// views only, keeping the new cells keyed to the correct photos.
-function fadeDeletedRows() {
+const GridCommit =
+  Platform.OS === "android" && librarySync
+    ? requireNativeView<{ revision: number; style: ViewStyle }>(
+        "PicQlyPhotoSync",
+      )
+    : null;
+
+function prepareDeletedRows(
+  advance: React.Dispatch<React.SetStateAction<number>>,
+) {
   if (Platform.OS === "web" || AppState.currentState !== "active") return;
+  if (GridCommit) {
+    advance((value) => value + 1);
+    return;
+  }
   LayoutAnimation.configureNext({
     duration: 100,
     delete: {
@@ -453,7 +465,6 @@ export default function HomeScreen() {
   const navigation = useNavigation();
   /* 2026.04.22 홈 화면의 하드코딩 문구를 다국어로 전환하기 위해 공용 i18n 훅을 사용하도록 변경 by June */
   const { t, language } = useI18n();
-  //	const { userData, updateUserData } = useUserData();
 
   const { incrementDateFilter, incrementTimeFilter, incrementLocationFilter } =
     useUserData();
@@ -491,6 +502,7 @@ export default function HomeScreen() {
 
   // ---- 사진 목록/페이지네이션 ----
   const [photos, setPhotos] = useState<Photo[]>([]); // 화면에 뿌릴 가공된 데이터 (위치 필터 적용 후)
+  const [gridRevision, setGridRevision] = useState(0);
   const [photosAll, setPhotosAll] = useState<Photo[]>([]); // 날짜/시간 기준 원본 사진
   const [endCursor, setEndCursor] = useState<string | null>(null); // MediaLibrary가 돌려주는 다음 페이지 커서 문자열
   const [hasNextPage, setHasNextPage] = useState<boolean>(true); // 다음 페이지 있는지 여부
@@ -5438,7 +5450,8 @@ export default function HomeScreen() {
         }
         /* 대기 중이었다면 여기서 끝내고 결과(없으면 빈 안내)를 표시 */
         stopMediaKindIndexWait();
-        if (afterDeletion && refreshed.length > 0) fadeDeletedRows();
+        if (afterDeletion && refreshed.length > 0)
+          prepareDeletedRows(setGridRevision);
         applyMediaKindEntry(currentFilter, entry, {
           preserveScroll: true,
           sortedAndUnique: true,
@@ -6104,7 +6117,7 @@ export default function HomeScreen() {
           invalidateMediaKindCache();
           photosAllRef.current = photosAllRef.current.filter(keep);
           photosRef.current = photosRef.current.filter(keep);
-          if (photosRef.current.length > 0) fadeDeletedRows();
+          if (photosRef.current.length > 0) prepareDeletedRows(setGridRevision);
           setPhotosAll(photosAllRef.current);
           setPhotos(photosRef.current);
           publishMatchingCount(filterRef.current, null);
@@ -6283,6 +6296,12 @@ export default function HomeScreen() {
 
             {/* 썸네일 그리드 START */}
             <View style={styles.gridWrap}>
+              {GridCommit && (
+                <GridCommit
+                  revision={gridRevision}
+                  style={{ position: "absolute", width: 0, height: 0 }}
+                />
+              )}
               <FlatList<Photo>
                 ref={photoGridListRef}
                 style={{ flex: 1 }} // 리스트가 남은 세로 공간을 다 차지

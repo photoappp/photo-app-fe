@@ -84,7 +84,7 @@ npm test
 - The location selector lists indexed countries and cities in separate columns, with 15-point text for the title, column headings, and list items. When photos without location data are present, **Others (No Location)** appears last in the country column in every language. Selected or pressed list items use the same light-blue highlight as the date and time wheels. **All Locations** selects all countries and cities in the draft. Tapping a selected country removes it and any cities unique to it. Tapping a selected city removes only that city. **Search** applies the selection. Android Back dismisses the open selector and discards the draft. Normal Back navigation resumes after the dismissal transition.
 - The date and time sheets share the same header spacing, 21-point wheel values, and 15-point preset labels. A selected paired preset uses a pale blue background with blue text and border. Unselected paired presets use a neutral background. Each sheet keeps its All and Search actions together below the controls. Both use a 44-point minimum height and a regular white 15-point label. All Dates uses a slightly lighter blue-to-purple gradient than Search. The All label turns yellow when selected and returns to white when the draft leaves that selection. Pressing either action darkens its gradient and makes the label bold. A selected All label stays yellow during the press. Disabled Search uses gray. While **All Dates** resolves the oldest photo date, **Search** keeps its current appearance and waits before accepting a tap.
 
-After a confirmed deletion, Home requests a 100 ms fade for outgoing views when photos remain and the native app is active. A multi-column list can replace several rows when a single photo disappears. The fade is intended to soften the gap while replacement thumbnails paint. It does not delay deletion or change the photo IDs used for selection.
+Deleting one photo can replace several rows in the five-column grid. When photos remain after a confirmed deletion, the active Android app updates a revision alongside the rows. If the grid is visible and the window has focus, `PhotoGridCommitView` defers drawing for one frame so cached thumbnails can appear together. It does not wait for storage or network access. iOS retains the 100 ms fade for outgoing views. The Android change requires a native rebuild.
 
 ## Settings and accessibility
 
@@ -126,7 +126,7 @@ The wrapper does not expose a native disposal API for individual rewarded instan
 
 ### Settings banner
 
-On Android the banner keeps its layout space but stays transparent and non-interactive until the first successful load for the current request and two animation frame callbacks. A late callback from a previous request cannot reveal its replacement. SDK refreshes keep the loaded view visible. The frame callbacks allow time for native layout but do not confirm that the creative has painted.
+On Android, the first successful load for each banner request starts a 180 ms native fade-in. The footer keeps its reserved height. The banner accepts touches and becomes accessible once the fade completes for the current request. Returning from the Shop can create a new request. SDK refreshes keep the existing banner visible without repeating the fade.
 
 For free users outside the Shop, the native Settings footer reserves 90 layout units plus the bottom safe area. The adaptive banner uses the measured inner width. A compatible loaded view stays mounted while temporarily hidden. A banner that no longer fits is removed before a narrower one is requested. The web preview has no banner.
 
@@ -178,13 +178,29 @@ The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loop
 
 ## Checks
 
+### Galaxy Jump2 regression check, December 17, 2026
+
+Both Android QA APKs reported 1.0.4 (40) and used test ads. The installed SHA-256 hashes distinguished the builds. The comparison covered the same deletion and Settings transitions on a Galaxy Jump2 (SM-M336K).
+
+| Recorded behavior | Commit `877fb67` (hash prefix `86761ACC`) | Working tree based on `877fb67` (hash prefix `F7475780`) |
+| --- | --- | --- |
+| Two test photos deleted from the grid | One blank grid frame | No blank grid frame observed |
+| One test photo deleted from the viewer | One blank grid frame | No blank grid frame observed |
+| Settings banner | One or two black frames | No black frames across three Settings entries and two returns from the Shop |
+
+On the updated build, **Total Photos** matched Android MediaStore at 1,135 after adding three test images, 1,133 after batch deletion and 1,132 after individual deletion. Narrowing the search to 23 matches left the library count at 1,132. Only the test images were deleted. These observations cover the sampled Android transitions with test ads. iOS and live ad rendering were outside this check.
+
+After the device check, cleanup removed a commented-out import and hook call from Home. The post-cleanup checks passed Expo lint, Prettier, TypeScript (including unused locals and parameters) and all 34 Node tests. Each of the seven locales contained 133 translation keys.
+
+### Earlier checks
+
 On December 17, 2026, Galaxy Jump2 testing covered the release APK and a later QA APK with test ads. The checks included seven-language Shop layouts, the language picker, restore with no purchases, scrolling, selection, batch and individual deletion of three QA images, a test banner and a rewarded ad. The map showed the test marker, roads and place names. The reward prompt returned when checked about 73 seconds after closing the ad on the one-minute QA build. The exact expiry time and the full UMP form flow were not verified.
 
-Recordings showed a brief grid placeholder after batch deletion and a dark frame in the banner area. The photo-count correction, deletion fade and Android banner visibility changes came after this device run. Recheck those changes on a new QA build with test ads. Compare **Total Photos** before and after narrowing a search, inspect the grid frame by frame after deleting test images, and check the banner when returning from the Shop.
+The first recordings showed a brief grid placeholder after batch deletion and a dark frame in the banner area. The initial deletion fade and two-frame banner delay still showed both issues on `877fb67`. The regression check above covers the subsequent Android changes.
 
 The follow-up cleanup replaced the Home page-loading hook with `fetchAssetsPage`. The paging test distinguishes the library count from the filtered count. The banner tests check first load, refresh failure and stale callbacks. All 34 Node tests, Expo lint, Prettier and TypeScript with unused-local and unused-parameter checks passed.
 
-After QA, the Galaxy Jump2 was restored to the original 1.0.4 (40) release APK and its SHA-256 matched the original file. The December 16 QA APKs from `bad70de` and `4478953` were removed locally. Their build records and the December 17 two-minute and one-minute QA APKs were retained.
+After the first QA run, the Galaxy Jump2 was restored to the original 1.0.4 (40) release APK and its SHA-256 matched the original file. Local cleanup removed the December 16 QA APKs from `bad70de` and `4478953` and later the December 17 QA APK based on `ebaf705`. The build records, the two-minute QA APK from `8fae461` and both one-minute comparison APKs listed above were retained.
 
 On December 17, 2026, the Shop cleanup removed the unused public export of the internal price quote type and the redundant Settings translation key for the Pro row. The row reads its label from the seven Shop translations. All 33 Node tests passed, including eight Pro tests. Expo lint, Prettier and TypeScript with unused-local and unused-parameter checks passed. This cleanup did not include a native build or device QA.
 
@@ -257,5 +273,5 @@ The local Android QA APK from November 30, 2026 (`1.0.0 (32)`) was installed on 
 - `components/ShowOnMap.tsx` owns the WebView, thumbnail requests and photo details. `lib/geo/photoMarkers.ts` computes bounds, clusters, thumbnail priorities and marker changes. `lib/geo/mapWebView.ts` generates the Leaflet document.
 - `components/` contains shared UI and app providers.
 - `lib/db/`, `lib/services/`, and `lib/geo/` contain the photo index, sync, and offline location lookup. `lib/photoList.ts` contains the photo ordering, deduplication, and page merge functions.
-- `modules/photo-sync/` contains the Android and iOS native photo-sync implementation.
+- `modules/photo-sync/` contains the Android and iOS native photo-sync implementation. Its Android module also registers `PhotoGridCommitView` for the Home grid.
 - `components/ProShop.tsx` renders the Shop with translations from `constants/pro.ts`. `components/usePro.ts` connects the app lifecycle and UI to `lib/proStore.ts`. The Android and iOS purchase bridges live in `modules/pro/`.

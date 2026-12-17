@@ -2,7 +2,7 @@ import { useIsFocused } from "@react-navigation/native";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
 import { Text } from "../FixedText";
-import { Platform, View } from "react-native";
+import { Animated, Easing, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AdUnitIds } from "@/lib/ads/adUnitIds";
 import { useAdsAllowed } from "@/lib/ads/adsConsent";
@@ -39,15 +39,31 @@ export default function BottomBannerAd({
   const request = ownsView ? state.request : null;
   const loadedId = request?.loaded ? request.id : null;
   const [paintId, setPaintId] = useState<number | null>(null);
+  const [opacity] = useState(() => new Animated.Value(0));
   useLayoutEffect(() => {
     if (Platform.OS !== "android" || loadedId === null) return;
-    // onAdLoaded also triggers native sizing. Allow a frame for that layout
-    // before revealing the WebView. Stale callbacks cannot reveal a new ad.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setPaintId(loadedId));
+    // The ad WebView can defer painting while fully transparent. Ramp up
+    // from the first native frame instead of cutting directly to full opacity.
+    opacity.setValue(0);
+    const reveal = Animated.timing(opacity, {
+      toValue: 1,
+      duration: 180,
+      easing: Easing.in(Easing.quad),
+      useNativeDriver: true,
+      isInteraction: false,
     });
-    return () => cancelAnimationFrame(frame);
-  }, [loadedId]);
+    let current = true;
+    reveal.start(() => {
+      if (current) {
+        opacity.setValue(1);
+        setPaintId(loadedId);
+      }
+    });
+    return () => {
+      current = false;
+      reveal.stop();
+    };
+  }, [loadedId, opacity]);
 
   if (Platform.OS === "web") return null;
   const visible = focused && state.visible && ownsView;
@@ -71,8 +87,12 @@ export default function BottomBannerAd({
         style={{ height: 90, alignItems: "center", justifyContent: "center" }}
       >
         {request && (
-          <View
-            style={{ display: fits ? "flex" : "none", opacity: ready ? 1 : 0 }}
+          <Animated.View
+            style={{
+              display: fits ? "flex" : "none",
+              opacity:
+                Platform.OS !== "android" ? 1 : request.loaded ? opacity : 0,
+            }}
             pointerEvents={ready ? "auto" : "none"}
             accessibilityElementsHidden={!ready}
             importantForAccessibility={ready ? "auto" : "no-hide-descendants"}
@@ -89,7 +109,7 @@ export default function BottomBannerAd({
               onAdFailedToLoad={(error) => placement.failed(request.id, error)}
               onAdImpression={() => placement.impression(request.id)}
             />
-          </View>
+          </Animated.View>
         )}
         {visible && state.notice && (
           <Text
