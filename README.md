@@ -96,9 +96,11 @@ Deleting one photo can replace several rows in the five-column grid. When photos
 
 **Settings → Upgrade to Pro**, directly below **User Data**, opens the Shop in all seven app languages. A single purchase removes the Settings banner and grants permanent map and location search access. The row reads **PicQly Pro** when owned. Free users keep the existing rewarded access. The Shop does not show a banner.
 
-- Configure `picqly_pro_lifetime` in both stores with a US base price of **US$4.99**. Use a Google Play one-time product with a backward-compatible buy option and an App Store Connect non-consumable. There is no subscription, consumption or cross-store account sync. Store registration is separate from the code change.
-- On December 17, 2026, Google Play Console showed no one-time products for `com.photoapp.fe` and required a build with `com.android.vending.BILLING` before product creation. The local merged Android manifest includes the permission. The next step is to manually upload a new billing-enabled AAB with an unused version code to internal testing, then check **Monetize with Play → One-time products** after processing. Earlier builds without the Shop cannot purchase Pro.
-- The initial Kotlin and manifest checks used Play Billing 9.2.1. A subsequent local build from `ebaf705` produced the signed Android 1.0.4 (40) APK and AAB with Pro, live ads, UMP and a two-hour reward. These artifacts predate the UI and photo-count fixes below. Store registration, successful purchases and iOS compilation remain unverified.
+- Both stores use `picqly_pro_lifetime` at **US$4.99** in the United States. There is no subscription, consumption or cross-store account sync.
+- On December 17, 2026, Google Play showed the backward-compatible `lifetime` Buy option as active in 174 countries and regions. The Galaxy Jump2 could not retrieve the product price during the [internal test](#google-play-internal-testing-december-17-2026).
+- On the same date, [App Store Connect](https://appstoreconnect.apple.com/apps/6747699314/distribution/iaps/6848736958) showed PicQly Pro as a non-consumable in **Prepare for Submission**. The US price and automatic pricing for 174 other storefronts were saved. All 175 current territories were selected, with automatic inclusion of future territories off. The display name and description were verified in English (US), Korean, Japanese, Simplified Chinese, Traditional Chinese, French (France) and Spanish (Spain).
+- The Paid Apps Agreement was active. The first Pro purchase still needs a review screenshot and submission with a new iOS app version. Verify the price, purchase and restore in TestFlight before submission.
+- Play initially required an uploaded build with `com.android.vending.BILLING` before product creation. The local Android 1.0.4 (40) artifacts from `ebaf705` predate the UI and photo-count fixes. The internal release uses the later build from `3be6b42` with Play Billing 9.2.1, live AdMob units, UMP and a two-hour reward.
 - Closing the Shop clears its quote and status message. The purchase button keeps its localized accessibility label when disabled. Android balances line breaks in the caption and benefits, and French keeps short phrases together.
 - The Shop displays the store's localized price, labels bare US and Canadian dollars, and disables checkout without a price or confirmed ownership status. A confirmed price change requires a new tap. **Restore Purchases** checks the current store account, even when the price is unavailable.
 - `lib/proStore.ts` serializes purchase, restore and foreground checks. Returning to the app refreshes ownership and visible Shop prices without initiating checkout. Query errors preserve the last confirmed entitlement. Pending purchases do not grant access. An empty Apple entitlement query alone cannot resolve a deferred approval.
@@ -166,17 +168,29 @@ The December 9, 2026 first-review build from `6e50741` produced `PicQlyV100.apk`
 
 Build 36 (1.0.1) from `49df593` passed signing, test-ad and packaged UMP checks. Its APK and AAB omit the CARTO key and are unsuitable for submission. The Android source version following build 36 is 1.0.2 (37). The configured local key returned distinct PNG tiles for two coordinates. Verify roads and place labels on a device with the rebuilt APK before submission.
 
-The local Android build defaults to 1.0.4 (code 40) from `app.json`. Code 39 was used for package verification on the internal track.
+The local Android build defaults to 1.0.4 (code 40) from `app.json`. Code 39 was used for package verification and code 40 for internal testing. Choose an unused code above 40 before uploading a new bundle.
 
 The December 12, 2026 APK and AAB from `b93cb45` passed local checks for signing, target SDK 36, native alignment, live Android AdMob IDs and packaged UMP. The embedded AAB mapping matched the saved R8 mapping. These files predate the generated font cleanup. Android's first review was still pending and AdMob showed limited serving while the store listing was unlinked. Verify live delivery and the consent flow separately.
 
 EAS uses the remote version source in `eas.json`. The production profile enables automatic increments, inherited by TestFlight and store builds. The preview and Android QA profiles disable automatic increments. Local Android builds continue to use the version and code from `app.json`.
 
-The EAS pre-install hook runs `scripts/check-store-ads.cjs`. The local version migration script `scripts/confirm-testflight-registration.cjs` is outside this workflow. Running it manually can change both platforms’ local versions.
+On December 17, 2026, TestFlight listed 1.0.4 (42). The checked-in Xcode project and `ios/PicQly/Info.plist` still specify the released marketing version 1.0.4. Update both for the next release and verify the remote build number. EAS build number increments do not advance the marketing version.
+
+The EAS pre-install hook runs `scripts/check-store-ads.cjs`. The unused local version migration script and its pending flag were removed. Registering a TestFlight build does not change the Android version in `app.json`.
 
 The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loopback address. In a compatible development preview it simulates ad completion in the visible tab and keeps the unlock in memory until expiry or reload. This flag does not resolve the native imports described under Local development.
 
 ## Checks
+
+### Version management cleanup, December 17, 2026
+
+After removing `scripts/confirm-testflight-registration.cjs` and `scripts/ios-version-migration.json`, Expo lint, Prettier, TypeScript with unused-local and unused-parameter checks, and all 34 Node tests passed. These checks did not include a native build or a store transaction.
+
+### Google Play internal testing, December 17, 2026
+
+Only version 40 was distributed internally. Verification bundle 39 remained in the library. A Galaxy Jump2 installed version 1.0.4 (40) through Google Play with a license tester account. Android reported installer `com.android.vending` and granted billing permission. Total Photos matched MediaStore at 1,132. Select 35 selected 35 photos, and the all-dates search opened without an ad. No photos were deleted.
+
+Before purchase, Restore Purchases reported no purchases at 11:17 EST. Play Billing connected successfully but returned `PRODUCT_NOT_FOUND` (3) for `picqly_pro_lifetime` (type `inapp`) despite the active console entry. The response persisted at 11:09:55 EST after clearing only the Play Store cache and reopening the app through Play. Retrying after returning to the foreground and again at 11:20:19 EST after a cold launch from Play produced the same result. Checkout stayed disabled without a price. No purchase reset was needed. A successful test-card purchase, Pro access and restoration after purchase remain unverified.
 
 ### Galaxy Jump2 regression check, December 17, 2026
 
