@@ -47,10 +47,7 @@ export const countExhaustedMediaLibraryMatches = (
     ? visibleCount
     : null;
 };
-export const shouldUseGeocoding = (
-  currentFilter: FilterState,
-  _mode: "initial" | "background" | "append" | "filter-reset",
-) => {
+export const shouldUseGeocoding = (currentFilter: FilterState) => {
   /* 2026.11.04 Screenshots 선택 중에는 위치 조건 무시 by yen */
   const effectiveFilter = withLocationIgnoredForScreenshots(currentFilter);
   const hasLocationFilter =

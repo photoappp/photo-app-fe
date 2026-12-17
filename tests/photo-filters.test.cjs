@@ -57,3 +57,15 @@ test("location filtering keeps aliases and missing locations, and ignores screen
   f.mediaKinds = ["screenshots"];
   assert.equal(apply(), photos);
 });
+
+test("location enrichment depends on active photo filters", () => {
+  const filter = { mediaKinds: ["photos"], countries: [], cities: [] };
+  assert.equal(filters.shouldUseGeocoding(filter), false);
+  filter.countries = ["Canada"];
+  assert.equal(filters.shouldUseGeocoding(filter), true);
+  filter.countries = [];
+  filter.cities = ["Toronto"];
+  assert.equal(filters.shouldUseGeocoding(filter), true);
+  filter.mediaKinds = ["screenshots", "others"];
+  assert.equal(filters.shouldUseGeocoding(filter), false);
+});

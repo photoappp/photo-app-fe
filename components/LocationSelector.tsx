@@ -42,8 +42,6 @@ type Props = {
   /* 2026.05.28 위치 후보 목록이 아직 준비 중이면 선택 UI 위에 안내 오버레이를 띄워 중복 입력을 막기 위해 추가 by June */
   isPreparing?: boolean;
   preparingMessage?: string;
-  /* 2026.10.11 백그라운드 도시 해소 잔여 수 — >0이면 목록이 아직 자라는 중임을 비차단으로 안내 by Claude */
-  pendingCityCount?: number;
   /* 2026.10.19 DB 전체(DISTINCT)에서 만든 장소 목록 — 로드된 사진에만 의존하지 않도록 by Claude */
   availablePlaces?: { country: string; city: string | null }[];
   /* 2026.10.19 검색 진행 중이면 Search 버튼을 비활성화하고 'Searching…'으로 표시 by Claude */
@@ -64,7 +62,6 @@ export default function LocationSelector(props: Props) {
     onClose,
     isPreparing = false,
     preparingMessage,
-    pendingCityCount,
     availablePlaces,
     searching = false,
     onSelectionChange,
@@ -424,18 +421,6 @@ export default function LocationSelector(props: Props) {
             </View>
           ) : null}
           <View style={styles.selectionContainer}>
-            {typeof pendingCityCount === "number" && pendingCityCount > 0 ? (
-              <Text
-                style={{
-                  textAlign: "center",
-                  color: "#6366F1",
-                  fontSize: 12,
-                  paddingVertical: 4,
-                }}
-              >
-                {t("locationListFilling")} ({pendingCityCount})
-              </Text>
-            ) : null}
             <View
               style={{
                 flexDirection: "row",

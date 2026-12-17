@@ -1238,12 +1238,10 @@ export default function HomeScreen() {
     [],
   );
 
-  const locationSearchPhaseShownAtRef = useRef(0);
   const showLocationSearchPhaseText = useCallback(
     async (nextPhase: TranslationKey) => {
       /* 2026.10.11 단계 문구당 최소 140ms 노출 대기가 검색당 ~1초의 인위적 지연을 만들어 제거 —
          문구가 빨리 지나가는 것은 검색이 빠르다는 뜻이므로 허용. 렌더 양보용 yield만 유지 by Claude */
-      locationSearchPhaseShownAtRef.current = Date.now();
       setLocationSearchPhaseText(nextPhase);
       await new Promise((resolve) => setTimeout(resolve, 0));
     },
@@ -1253,7 +1251,6 @@ export default function HomeScreen() {
   const resetLocationSearchProgress = useCallback(() => {
     clearLocationSearchProgressTimer();
     clearLocationSearchCompletionTimer();
-    locationSearchPhaseShownAtRef.current = Date.now();
     setLocationSearchProgressPercent(0);
     setLocationSearchProgressTotal(0);
     setLocationSearchEstimatedSeconds(0);
@@ -1591,12 +1588,9 @@ export default function HomeScreen() {
      좌표 복구는 제한 병렬, 캐시는 1회 배치 조회, 지오코딩은 고유 키에만 수행. 시그니처/반환 형태는 기존과 동일 by Claude */
   const imagesWithLocation = useCallback(async function imagesWithLocation(
     images: any[],
-    /* 2026.10.19 maxLookups/delayMs는 온라인 역지오코딩 시절의 레이트리밋 옵션 — 지금은
-       국가/도시가 전부 오프라인 계산이라 무시된다(호출부 호환을 위해 타입만 유지) by Claude */
-    opts?: { maxLookups?: number; precision?: number; delayMs?: number },
   ) {
     const geocodeStartedAt = Date.now();
-    const precision = opts?.precision ?? 2; // 좌표 라운딩 자릿수(2 ≈ ~1km)
+    const precision = 2; // 좌표 라운딩 자릿수(2 ≈ ~1km)
 
     type Place = { country: string | null; city: string | null };
     type Coord = { latitude: number; longitude: number };
@@ -1851,14 +1845,7 @@ export default function HomeScreen() {
 
         if (!needsWork) return;
 
-        const withPlaces = await imagesWithLocation(currentPhotos, {
-          /* 2026.10.11 lazy city: 도시 필터가 있을 때만 라이브 지오코딩을 기다림 — 국가는 폴리곤으로 즉시,
-             도시 라벨은 백그라운드 큐가 점진 보강 (콜드 런 수 분 대기 제거) by Claude */
-          maxLookups:
-            filterRef.current.cities.length > 0 ? currentPhotos.length : 0,
-          precision: 2,
-          delayMs: 80,
-        });
+        const withPlaces = await imagesWithLocation(currentPhotos);
 
         const nextByUri = new Map(
           withPlaces.map((photo) => [photo.uri, photo]),
@@ -2293,100 +2280,88 @@ export default function HomeScreen() {
 
   /* 2026.05.06 초기 썸네일 선노출 후 위치(좌표→도시/국가)를 백그라운드에서 보강해 위치 누락 체감을 줄이기 위해 팔로업 함수를 추가 by June */
   /* 2026.05.06 초기 썸네일 노출 후 화면 상단 가시 범위 후보를 점진 보강해 썸네일 속도는 유지하면서 위치 누락을 줄이기 위해 추가 by June */
-  const followUpVisibleLocations = useCallback(
-    async (opts?: { maxLookups?: number }) => {
-      if (locationFollowUpInFlightRef.current) return;
-      if (photosRef.current.length === 0) return;
+  const followUpVisibleLocations = useCallback(async () => {
+    if (locationFollowUpInFlightRef.current) return;
+    if (photosRef.current.length === 0) return;
 
-      const candidates = photosRef.current
-        .slice(0, 40)
-        /* 2026.10.04 폴리곤으로 국가만 채워진 사진도 도시 후속 보강 대상이 되도록 OR 조건으로 변경 by Claude */
-        .filter((p) => !p.city || !p.country);
+    const candidates = photosRef.current
+      .slice(0, 40)
+      /* 2026.10.04 폴리곤으로 국가만 채워진 사진도 도시 후속 보강 대상이 되도록 OR 조건으로 변경 by Claude */
+      .filter((p) => !p.city || !p.country);
 
-      if (candidates.length === 0) return;
+    if (candidates.length === 0) return;
 
-      const signature = candidates.map((p) => p.uri).join("|");
-      if (locationFollowUpSignatureRef.current === signature) return;
+    const signature = candidates.map((p) => p.uri).join("|");
+    if (locationFollowUpSignatureRef.current === signature) return;
 
-      locationFollowUpInFlightRef.current = true;
-      locationFollowUpSignatureRef.current = signature;
+    locationFollowUpInFlightRef.current = true;
+    locationFollowUpSignatureRef.current = signature;
 
-      try {
-        const withCoordinates: Photo[] = await Promise.all(
-          candidates.map(async (photo) => {
-            if (photo.location) return photo;
+    try {
+      const withCoordinates: Photo[] = await Promise.all(
+        candidates.map(async (photo) => {
+          if (photo.location) return photo;
 
-            try {
-              const targetAssetId =
-                photo.assetId ?? getAssetIdFromPhUri(photo.uri);
-              /* 2026.10.04 위치 메타만 필요하므로 iCloud 원본 다운로드 방지 by Claude */
-              const info = targetAssetId
-                ? await MediaLibrary.getAssetInfoAsync(targetAssetId, {
-                    shouldDownloadFromNetwork: false,
-                  })
-                : await MediaLibrary.getAssetInfoAsync(photo.uri as any, {
-                    shouldDownloadFromNetwork: false,
-                  });
-              if (!info?.location) return photo;
+          try {
+            const targetAssetId =
+              photo.assetId ?? getAssetIdFromPhUri(photo.uri);
+            /* 2026.10.04 위치 메타만 필요하므로 iCloud 원본 다운로드 방지 by Claude */
+            const info = targetAssetId
+              ? await MediaLibrary.getAssetInfoAsync(targetAssetId, {
+                  shouldDownloadFromNetwork: false,
+                })
+              : await MediaLibrary.getAssetInfoAsync(photo.uri as any, {
+                  shouldDownloadFromNetwork: false,
+                });
+            if (!info?.location) return photo;
 
-              const latitude = Number(info.location.latitude);
-              const longitude = Number(info.location.longitude);
+            const latitude = Number(info.location.latitude);
+            const longitude = Number(info.location.longitude);
 
-              if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-                return photo;
-              }
-
-              /* 2026.10.04 복구 좌표 영속화 — 다음 검색부터 이 사진의 복구 비용 제거 by Claude */
-              if (typeof targetAssetId === "string" && targetAssetId) {
-                void updatePhotoCoordinatesByAssetIds([
-                  { assetId: targetAssetId, latitude, longitude },
-                ]).catch(() => {});
-              }
-
-              return {
-                ...photo,
-                location: { latitude, longitude },
-              };
-            } catch {
+            if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
               return photo;
             }
-          }),
-        );
 
-        const withPlaces = await imagesWithLocation(withCoordinates, {
-          /* 2026.09.02 드레인 루프의 진행형 라벨 갱신은 maxLookups 0으로 캐시만 읽도록 옵션화 by Claude */
-          maxLookups: opts?.maxLookups ?? 20,
-          precision: 2,
-          delayMs: 80,
+            /* 2026.10.04 복구 좌표 영속화 — 다음 검색부터 이 사진의 복구 비용 제거 by Claude */
+            if (typeof targetAssetId === "string" && targetAssetId) {
+              void updatePhotoCoordinatesByAssetIds([
+                { assetId: targetAssetId, latitude, longitude },
+              ]).catch(() => {});
+            }
+
+            return {
+              ...photo,
+              location: { latitude, longitude },
+            };
+          } catch {
+            return photo;
+          }
+        }),
+      );
+
+      const withPlaces = await imagesWithLocation(withCoordinates);
+
+      const byUri = new Map(withPlaces.map((p: Photo) => [p.uri, p]));
+      setPhotosAll((prev) => {
+        const nextBase = prev.map((photo) => {
+          const next = byUri.get(photo.uri);
+          return next
+            ? {
+                ...photo,
+                location: next.location ?? photo.location ?? null,
+                city: next.city ?? photo.city,
+                cityApprox: next.cityApprox ?? photo.cityApprox,
+                country: next.country ?? photo.country,
+              }
+            : photo;
         });
-
-        const byUri = new Map(withPlaces.map((p: Photo) => [p.uri, p]));
-        setPhotosAll((prev) => {
-          const nextBase = prev.map((photo) => {
-            const next = byUri.get(photo.uri);
-            return next
-              ? {
-                  ...photo,
-                  location: next.location ?? photo.location ?? null,
-                  city: next.city ?? photo.city,
-                  cityApprox: next.cityApprox ?? photo.cityApprox,
-                  country: next.country ?? photo.country,
-                }
-              : photo;
-          });
-          setPhotos(deriveVisiblePhotos(nextBase, filterRef.current));
-          return nextBase;
-        });
-      } finally {
-        locationFollowUpInFlightRef.current = false;
-      }
-    },
-    [deriveVisiblePhotos, imagesWithLocation],
-  );
-
-  /* 2026.10.11 백그라운드 도시 해소 잔여 수 — 위치 선택기에 '정리 중 (n)' 표시용 by Claude
-     (2026.10.19 도시는 오프라인 테이블로 즉시 결정되어 대기열이 없으므로 항상 0 by Claude) */
-  const geocodeQueuePending = 0;
+        setPhotos(deriveVisiblePhotos(nextBase, filterRef.current));
+        return nextBase;
+      });
+    } finally {
+      locationFollowUpInFlightRef.current = false;
+    }
+  }, [deriveVisiblePhotos, imagesWithLocation]);
 
   /* 2026.10.19 위치 선택기 목록을 '현재 로드된 사진'이 아니라 DB 전체에서 구성한다.
      기존에는 화면에 올라온 사진에만 있는 국가/도시가 보여서, 보유 중인데도 목록에
@@ -2458,11 +2433,7 @@ export default function HomeScreen() {
     firstPageCityRanRef.current = true;
     const startedAt = Date.now();
     try {
-      const withPlaces = await imagesWithLocation(targets, {
-        maxLookups: targets.length,
-        precision: 2,
-        delayMs: 80,
-      });
+      const withPlaces = await imagesWithLocation(targets);
       const byUri = new Map(withPlaces.map((p: Photo) => [p.uri, p]));
       setPhotosAll((prev) => {
         const nextBase = prev.map((photo) => {
@@ -3079,10 +3050,7 @@ export default function HomeScreen() {
   );
 
   const collectAllPhotosForDateTimeRange = useCallback(
-    async (
-      currentFilter: FilterState,
-      mode: "initial" | "filter-reset" | "append",
-    ) => {
+    async (currentFilter: FilterState) => {
       await showLocationSearchPhaseText(locationSearchPhaseLabels.target);
       const collected: Photo[] = [];
       let cursor: string | null = null;
@@ -3110,19 +3078,13 @@ export default function HomeScreen() {
           matchesDateTimeFilter(asset, currentFilter),
         );
         await showLocationSearchPhaseText(locationSearchPhaseLabels.enrich);
-        const needsLocation = shouldUseGeocoding(currentFilter, mode);
+        const needsLocation = shouldUseGeocoding(currentFilter);
         let photosChunk = await hydrateAssetsToPhotos(assets, {
           enrichLocationOnAndroid: needsLocation,
         });
 
         if (needsLocation) {
-          photosChunk = await imagesWithLocation(photosChunk, {
-            /* 2026.10.11 lazy city: 도시 필터가 있을 때만 라이브 지오코딩 대기 by Claude */
-            maxLookups:
-              currentFilter.cities.length > 0 ? photosChunk.length : 0,
-            precision: 2,
-            delayMs: 80,
-          });
+          photosChunk = await imagesWithLocation(photosChunk);
         }
 
         collected.push(...photosChunk);
@@ -3148,10 +3110,7 @@ export default function HomeScreen() {
   );
 
   const loadPhotosForDateTimeSegment = useCallback(
-    async (
-      currentFilter: FilterState,
-      mode: "initial" | "filter-reset" | "append",
-    ) => {
+    async (currentFilter: FilterState) => {
       /* 2026.11.04 Screenshots 선택 중에는 위치 조건 무시 by yen */
       currentFilter = withLocationIgnoredForScreenshots(currentFilter);
       const hasLocationFilter =
@@ -3172,10 +3131,7 @@ export default function HomeScreen() {
       }
 
       await showLocationSearchPhaseText(locationSearchPhaseLabels.target);
-      const mediaLoaded = await collectAllPhotosForDateTimeRange(
-        currentFilter,
-        mode,
-      );
+      const mediaLoaded = await collectAllPhotosForDateTimeRange(currentFilter);
       return {
         photos: mediaLoaded.photos,
         totalCount: mediaLoaded.totalCount,
@@ -3266,10 +3222,7 @@ export default function HomeScreen() {
           dateStart: new Date(gap.startMs),
           dateEnd: new Date(gap.endMs - 1),
         };
-        const gapResult = await loadPhotosForDateTimeSegment(
-          gapFilter,
-          "filter-reset",
-        );
+        const gapResult = await loadPhotosForDateTimeSegment(gapFilter);
 
         /* 2026.09.02 stale 스캔이 중단된 경우 부분 결과를 완전 로드로 오기록하지 않도록 적용을 건너뜀 (대기 중 재검색이 최신 필터로 다시 실행됨) by Claude */
         if (gapResult.aborted) {
@@ -3423,7 +3376,7 @@ export default function HomeScreen() {
 
       const additionalSegments = await Promise.all(
         additionalFilters.map((segmentFilter) =>
-          loadPhotosForDateTimeSegment(segmentFilter, "filter-reset"),
+          loadPhotosForDateTimeSegment(segmentFilter),
         ),
       );
 
@@ -3563,19 +3516,14 @@ export default function HomeScreen() {
 
       /* 2026.05.26 위치 필터가 활성일 때만 Android에서 per-asset location 보강을 활성화 — 그래야
        Android에서 country/city 필터링이 실제로 동작 by yen */
-      const needsLocation = shouldUseGeocoding(currentFilter, mode);
+      const needsLocation = shouldUseGeocoding(currentFilter);
       await showLocationSearchPhaseText(locationSearchPhaseLabels.enrich);
       let photosChunk = await hydrateAssetsToPhotos(dateTimeMatched, {
         enrichLocationOnAndroid: needsLocation,
       });
 
       if (needsLocation) {
-        photosChunk = await imagesWithLocation(photosChunk, {
-          /* 2026.10.11 lazy city: 도시 필터가 있을 때만 라이브 지오코딩 대기 by Claude */
-          maxLookups: currentFilter.cities.length > 0 ? photosChunk.length : 0,
-          precision: 2,
-          delayMs: 80,
-        });
+        photosChunk = await imagesWithLocation(photosChunk);
       }
 
       /* 2026.04.22 페이지 처리 시간을 모드/누적건수와 함께 기록해 append/background 튜닝 근거를 확보하기 위해 계측을 추가 by June */
@@ -4720,7 +4668,7 @@ export default function HomeScreen() {
           if (backgroundMetadataSyncCancelledRef.current) return;
           /* 2026.10.19 지오코드 큐/워커는 사용하지 않는다(도시는 오프라인 테이블).
              장소 보강이 끝나면 화면 라벨과 위치 목록만 갱신하고 백그라운드 작업 종료 by Claude */
-          void followUpVisibleLocations({ maxLookups: 0 });
+          void followUpVisibleLocations();
           void refreshDbPlaceOptions();
           const effective = withLocationIgnoredForScreenshots(
             filterRef.current,
@@ -6587,7 +6535,6 @@ export default function HomeScreen() {
                 }
                 locationPreparing={isLocationListPreparing}
                 locationPreparingMessage={locationPreparingMessage}
-                geocodePendingCount={geocodeQueuePending}
                 availablePlaces={dbPlaceOptions}
                 onOpenLocationRequest={async () => {
                   if (photoPermissionDenied) return false;

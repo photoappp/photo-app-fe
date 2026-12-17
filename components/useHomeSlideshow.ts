@@ -44,7 +44,6 @@ export function useHomeSlideshow({
   const slideshowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const slideshowRunTokenRef = useRef(0);
   const slideshowPhotoUrisRef = useRef<string[]>([]);
-  const slideshowStartIndexRef = useRef(0);
   /* 2026.11.30 슬라이드쇼 화면을 열기 전 첫 장을 같은 크기로 미리 디코딩(시작 시 검은 화면 제거) by yen */
   const { warmUp: warmUpSlideshow, warmupElement: slideshowWarmupElement } =
     useSlideshowWarmup();
@@ -135,7 +134,6 @@ export function useHomeSlideshow({
 
       clearSlideshowTimer();
       slideshowPhotoUrisRef.current = uris;
-      slideshowStartIndexRef.current = safeIndex;
       setSlideshowPhotoUris(uris);
       setViewerIndex(safeIndex);
       viewerIndexRef.current = safeIndex;
