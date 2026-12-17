@@ -315,28 +315,7 @@ const PhotoThumbnail = React.memo(function PhotoThumbnail({
 
   return (
     <>
-      {
-        /* 2026.06.03 일반 URI도 실제 onLoad 전까지는 placeholder를 남겨 흰 박스처럼 보이지 않도록 조정 by June */
-        <ExpoImage
-          source={{
-            uri,
-            /* 사진이 편집되면 캐시가 무효화되도록 식별자+시각을 캐시 키로 사용 by Claude */
-            cacheKey: `${assetId ?? uri}:${takenAt ?? 0}`,
-          }}
-          style={[
-            styles.image,
-            styles.imageLayer,
-            !isReady && styles.imageHidden,
-          ]}
-          contentFit="cover"
-          /* 리스트 재활용 시 이전 이미지가 잠깐 보이는 것을 방지 */
-          recyclingKey={uri}
-          cachePolicy="memory-disk"
-          transition={0}
-          onLoad={handleImageEnd}
-          onError={handleImageEnd}
-        />
-      }
+      {/* Paint behind the native image so a busy JS thread cannot hide a decoded thumbnail. */}
       {!isReady ? (
         /* 2026.04.28 빈 URI 전달 경고를 없애기 위해 미해결 ph:// 썸네일은 임시 플레이스홀더로 렌더링 by June */
         <View
@@ -381,6 +360,19 @@ const PhotoThumbnail = React.memo(function PhotoThumbnail({
           />
         </View>
       ) : null}
+      <ExpoImage
+        source={{
+          uri,
+          cacheKey: `${assetId ?? uri}:${takenAt ?? 0}`,
+        }}
+        style={[styles.image, styles.imageLayer]}
+        contentFit="cover"
+        recyclingKey={uri}
+        cachePolicy="memory-disk"
+        transition={0}
+        onLoad={handleImageEnd}
+        onError={handleImageEnd}
+      />
     </>
   );
 });
@@ -438,8 +430,8 @@ const GRID_LAYOUT = {
   rowHeight: GRID_ROW_HEIGHT,
   columns: numColumns,
 };
-// Start the next page while there's still a viewport of photos to scroll.
-const GRID_END_THRESHOLD = 1;
+// Leave two viewports for the page query, cell mounting and native decoding.
+const GRID_END_THRESHOLD = 2;
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -6311,9 +6303,9 @@ export default function HomeScreen() {
                 initialNumToRender={Math.ceil(
                   INITIAL_TARGET_COUNT / numColumns,
                 )}
-                maxToRenderPerBatch={Math.ceil(
-                  APPEND_TARGET_COUNT / numColumns,
-                )}
+                /* FlatList batches rows here. Mount 15 thumbnails at a time. */
+                maxToRenderPerBatch={3}
+                updateCellsBatchingPeriod={16}
                 windowSize={7}
                 removeClippedSubviews
                 /* Keep the Android scroll wrapper mounted across selection changes. */
@@ -6863,9 +6855,6 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 0,
     left: 0,
-  },
-  imageHidden: {
-    opacity: 0,
   },
   /* 2026.04.28 ph:// 미해결 구간의 빈 썸네일을 명시적으로 표시해 로딩 중 화면이 깨진 것처럼 보이지 않도록 추가 by June */
   imagePlaceholder: {

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Expo's prompt history belongs to the installation that requested access. -->
+    <exclude domain="sharedpref" path="expo.modules.permissions.asked.xml" />
+</full-backup-content>
