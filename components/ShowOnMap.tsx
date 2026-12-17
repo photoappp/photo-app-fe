@@ -70,20 +70,16 @@ const getAssetIdFromPhUri = (uri: string): string | null => {
 
 const MAP_MARKER_THUMBNAIL_BATCH_SIZE = 8;
 const MAP_MARKER_THUMBNAIL_WIDTH = 96;
-const MAP_MARKER_VISIBLE_THUMBNAIL_MAX = 24;
-const MAP_MARKER_DETAIL_ZOOM = 15.0;
-const MAP_MARKER_THUMBNAIL_LOW_BUDGET = 8;
-const MAP_MARKER_THUMBNAIL_MID_BUDGET = 12;
-const MAP_MARKER_THUMBNAIL_HIGH_BUDGET = 16;
+/* 2026.12.16 지도 묶음 표시를 화면 기준 격자(이동/확대할 때마다 다시 나뉘어 사진이 사라지거나 다른 나라 사진 밑에
+   숨던 문제)에서 Leaflet.markercluster의 거리 기반 묶음으로 변경 — 축소하면 가까운 사진끼리 하나로 묶이고(묶음 중심에 표시),
+   확대하면 나뉘며, 상세 줌부터는 거의 같은 위치의 사진만 묶여 사진이 계속 보임 by yen */
+const MAP_CLUSTER_RADIUS_PX = 72;
+const MAP_CLUSTER_DETAIL_ZOOM = 15;
+const MAP_CLUSTER_DETAIL_RADIUS_PX = 20;
+/* 2026.12.16 화면에 보이는 묶음 대표 사진 중 썸네일을 한 번에 요청하는 최대 개수(화면 중앙부터) by yen */
+const MAP_MARKER_THUMBNAIL_REQUEST_MAX = 24;
 // Keep each WebView script evaluation bounded even when photos span the globe.
 const COUNTRY_OUTLINE_CHUNK_SIZE = 100_000;
-
-type ViewportBounds = {
-  north: number;
-  south: number;
-  east: number;
-  west: number;
-} | null;
 
 export default function MapView({
   images,
@@ -114,8 +110,8 @@ export default function MapView({
   /* 2026.05.28 지도 좌표 로딩과 마커 썸네일 변환 상태를 분리해 썸네일 준비 중 안내가 누락되지 않도록 추가 by June */
   const [thumbnailLoading, setThumbnailLoading] = useState(false);
   const [coordinatesReady, setCoordinatesReady] = useState(false);
-  const [viewportBounds, setViewportBounds] = useState<ViewportBounds>(null);
-  const [mapZoom, setMapZoom] = useState(0);
+  /* 2026.12.16 지도(WebView)가 보내 준 '화면에 보이는 묶음 대표 사진 중 썸네일이 없는 것' 목록 — 이것만 썸네일 생성 by yen */
+  const [thumbnailRequest, setThumbnailRequest] = useState<string[]>([]);
   const [webViewLoaded, setWebViewLoaded] = useState(false);
   /* 2026.04.15 동일 이미지 입력에서 좌표 재계산/재설정 루프를 막기 위해 마지막 처리 시그니처를 저장 by June */
   const lastImagesSigRef = useRef<string>("");
@@ -124,8 +120,6 @@ export default function MapView({
   const viewportRequestTokenRef = useRef(0);
   const webViewRef = useRef<WebView | null>(null);
   const hasAutoFitMapRef = useRef(false);
-  const lastViewportBoundsRef = useRef<ViewportBounds>(null);
-  const lastViewportZoomRef = useRef<number>(0);
   const slideshowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const slideshowRunTokenRef = useRef(0);
   const slideshowDelayMs = useMemo(() => {
@@ -210,32 +204,6 @@ export default function MapView({
   const isFallbackMarker = (markerUri: string | undefined) =>
     !markerUri || markerUri === FALLBACK_MARKER_URI;
 
-  const normalizeLongitudeForBounds = (
-    longitude: number,
-    bounds: ViewportBounds,
-  ) => {
-    if (!bounds || bounds.west <= bounds.east) return longitude;
-    return longitude < bounds.west ? longitude + 360 : longitude;
-  };
-
-  const getTakenAtValue = (coord: { takenAt?: number | null }) => {
-    const value = Number(coord.takenAt);
-    return Number.isFinite(value) ? value : Number.NEGATIVE_INFINITY;
-  };
-
-  const isBetterRepresentative = (candidate: any, current: any | null) => {
-    if (!current) return true;
-    const candidateTaken = getTakenAtValue(candidate);
-    const currentTaken = getTakenAtValue(current);
-    if (candidateTaken !== currentTaken) return candidateTaken > currentTaken;
-    const candidateHasThumb =
-      candidate.thumbnailUri && candidate.thumbnailUri !== FALLBACK_MARKER_URI;
-    const currentHasThumb =
-      current.thumbnailUri && current.thumbnailUri !== FALLBACK_MARKER_URI;
-    if (candidateHasThumb !== currentHasThumb) return !!candidateHasThumb;
-    return String(candidate.sourceUri ?? "") > String(current.sourceUri ?? "");
-  };
-
   const resolveDetailUri = async (sourceUri: string) => {
     if (!sourceUri) return sourceUri;
     try {
@@ -251,240 +219,13 @@ export default function MapView({
     }
   };
 
-  const effectiveBounds = useMemo(() => {
-    if (viewportBounds) return viewportBounds;
-    let north = -Infinity;
-    let south = Infinity;
-    let east = -Infinity;
-    let west = Infinity;
-    for (const coord of coordinates) {
-      const lat = Number(coord.latitude);
-      const lng = Number(coord.longitude);
-      if (Number.isFinite(lat)) {
-        north = Math.max(north, lat);
-        south = Math.min(south, lat);
-      }
-      if (Number.isFinite(lng)) {
-        east = Math.max(east, lng);
-        west = Math.min(west, lng);
-      }
-    }
-    return north === -Infinity || east === -Infinity
-      ? null
-      : { north, south, east, west };
-  }, [coordinates, viewportBounds]);
-
-  const displayMarkers = useMemo(() => {
-    if (!effectiveBounds || coordinates.length === 0) return [];
-    if ((mapZoom || 2) >= MAP_MARKER_DETAIL_ZOOM) {
-      return coordinates.map((coord) => ({
-        sourceUri: coord.sourceUri,
-        sourcePhotos: [
-          {
-            sourceUri: coord.sourceUri,
-            city: coord.city,
-            country: coord.country,
-            takenAt: coord.takenAt,
-          },
-        ],
-        latitude: coord.latitude,
-        longitude: coord.longitude,
-        markerUri:
-          coord.thumbnailUri && coord.thumbnailUri !== FALLBACK_MARKER_URI
-            ? coord.thumbnailUri
-            : FALLBACK_MARKER_URI,
-        city: coord.city,
-        country: coord.country,
-        takenAt: coord.takenAt,
-        count: 1,
-        isCluster: false,
-        renderMode: "photo" as const,
-      }));
-    }
-
-    const latSpan = Math.max(
-      0.000001,
-      effectiveBounds.north - effectiveBounds.south,
-    );
-    const lngSpan = Math.max(
-      0.000001,
-      effectiveBounds.west <= effectiveBounds.east
-        ? effectiveBounds.east - effectiveBounds.west
-        : 180 - effectiveBounds.west + (effectiveBounds.east + 180),
-    );
-
-    const zoom = mapZoom || 2;
-    const densityBias = Math.max(0, 13 - zoom);
-    const budget = Math.min(
-      MAP_MARKER_VISIBLE_THUMBNAIL_MAX,
-      Math.max(6, Math.round(8 + Math.max(0, zoom - 6) * 2)),
-    );
-    const cols = Math.max(1, Math.round(Math.sqrt(budget + densityBias * 1.5)));
-    const rows = Math.max(1, Math.ceil((budget + densityBias) / cols));
-
-    const clusters = new Map<
-      string,
-      { items: any[]; latest: any | null; representativeInView: boolean }
-    >();
-    coordinates.forEach((coord) => {
-      const latitude = Number(coord.latitude);
-      const latNorm = Math.min(
-        0.999999,
-        Math.max(0, (latitude - effectiveBounds.south) / latSpan),
-      );
-      const lngAdjusted = normalizeLongitudeForBounds(
-        Number(coord.longitude),
-        effectiveBounds,
-      );
-      const lngBase = effectiveBounds.west;
-      const east =
-        effectiveBounds.east < lngBase
-          ? effectiveBounds.east + 360
-          : effectiveBounds.east;
-      const inView =
-        latitude >= effectiveBounds.south &&
-        latitude <= effectiveBounds.north &&
-        lngAdjusted >= lngBase &&
-        lngAdjusted <= east;
-      const lngNorm = Math.min(
-        0.999999,
-        Math.max(0, (lngAdjusted - lngBase) / lngSpan),
-      );
-      const row = Math.min(rows - 1, Math.floor(latNorm * rows));
-      const col = Math.min(cols - 1, Math.floor(lngNorm * cols));
-      const key = `${row}:${col}`;
-      const bucket = clusters.get(key) ?? {
-        items: [],
-        latest: null,
-        representativeInView: false,
-      };
-      bucket.items.push(coord);
-      // An off-screen photo can share an edge cell with a visible photo.
-      if (
-        inView !== bucket.representativeInView
-          ? inView
-          : isBetterRepresentative(coord, bucket.latest)
-      ) {
-        bucket.latest = coord;
-        bucket.representativeInView = inView;
-      }
-      clusters.set(key, bucket);
-    });
-
-    return Array.from(clusters.values()).map(({ items, latest }) => {
-      const representative = latest ?? items[0];
-      const count = items.length;
-
-      return {
-        sourceUri: representative.sourceUri,
-        sourcePhotos: [...items]
-          .sort((left, right) => {
-            const leftTaken = getTakenAtValue(left);
-            const rightTaken = getTakenAtValue(right);
-            if (leftTaken !== rightTaken) return rightTaken - leftTaken;
-            return String(left.sourceUri ?? "").localeCompare(
-              String(right.sourceUri ?? ""),
-            );
-          })
-          .map((item) => ({
-            sourceUri: item.sourceUri,
-            city: item.city,
-            country: item.country,
-            takenAt: item.takenAt ?? null,
-          })),
-        latitude: representative.latitude,
-        longitude: representative.longitude,
-        markerUri:
-          representative.thumbnailUri &&
-          representative.thumbnailUri !== FALLBACK_MARKER_URI
-            ? representative.thumbnailUri
-            : FALLBACK_MARKER_URI,
-        city: representative.city,
-        country: representative.country,
-        takenAt: representative.takenAt,
-        count,
-        isCluster: count > 1,
-        renderMode: "representative" as const,
-      };
-    });
-  }, [coordinates, mapZoom, effectiveBounds]);
+  /* 2026.12.16 화면 기준 격자 묶음(effectiveBounds/displayMarkers/thumbnailCandidates)과 대표 사진 선택 함수 제거 —
+     묶음과 대표 사진(가장 최근 사진) 선택은 지도 안의 markercluster가 처리 by yen */
 
   const imageByUri = useMemo(
     () => new Map(images.map((img) => [String(img.uri ?? ""), img])),
     [images],
   );
-
-  const thumbnailCandidates = useMemo(() => {
-    if (!coordinatesReady || !effectiveBounds || displayMarkers.length === 0)
-      return [];
-
-    const zoom = mapZoom || 2;
-    const budget =
-      zoom >= 16
-        ? MAP_MARKER_THUMBNAIL_HIGH_BUDGET
-        : zoom >= 15
-          ? MAP_MARKER_THUMBNAIL_MID_BUDGET
-          : MAP_MARKER_THUMBNAIL_LOW_BUDGET;
-    const takenValues = displayMarkers
-      .map((marker) => Number(marker.takenAt))
-      .filter((value) => Number.isFinite(value));
-    const minTaken =
-      takenValues.length > 0 ? Math.min(...takenValues) : Number.NaN;
-    const maxTaken =
-      takenValues.length > 0 ? Math.max(...takenValues) : Number.NaN;
-    const latSpan = Math.max(
-      0.000001,
-      effectiveBounds.north - effectiveBounds.south,
-    );
-    const lngSpan = Math.max(
-      0.000001,
-      effectiveBounds.west <= effectiveBounds.east
-        ? effectiveBounds.east - effectiveBounds.west
-        : 180 - effectiveBounds.west + (effectiveBounds.east + 180),
-    );
-
-    const scoreMarker = (marker: (typeof displayMarkers)[number]) => {
-      const latNorm = Math.min(
-        1,
-        Math.max(
-          0,
-          (Number(marker.latitude) - effectiveBounds.south) / latSpan,
-        ),
-      );
-      const lngAdjusted = normalizeLongitudeForBounds(
-        Number(marker.longitude),
-        effectiveBounds,
-      );
-      const lngBase = effectiveBounds.west;
-      const lngNorm = Math.min(
-        1,
-        Math.max(0, (lngAdjusted - lngBase) / lngSpan),
-      );
-      const dx = latNorm - 0.5;
-      const dy = lngNorm - 0.5;
-      const centerScore = 1 - Math.min(1, Math.sqrt(dx * dx + dy * dy) * 1.35);
-      const takenAt = Number(marker.takenAt);
-      const recencyScore = Number.isFinite(takenAt)
-        ? Math.max(
-            0,
-            Math.min(
-              1,
-              (takenAt - minTaken) / Math.max(1, maxTaken - minTaken),
-            ),
-          )
-        : 0.5;
-      const clusterPenalty =
-        marker.count > 1 ? Math.min(0.45, (marker.count - 1) * 0.12) : 0;
-      return centerScore * 2.2 + recencyScore - clusterPenalty;
-    };
-
-    return displayMarkers
-      .filter((marker) => marker.markerUri === FALLBACK_MARKER_URI)
-      .map((marker) => ({ marker, score: scoreMarker(marker) }))
-      .sort((left, right) => right.score - left.score)
-      .slice(0, budget)
-      .map(({ marker }) => marker);
-  }, [effectiveBounds, coordinatesReady, displayMarkers, mapZoom]);
 
   const updateCoordinatesIfChanged = (next: any[]) => {
     setCoordinates((prev) => {
@@ -648,142 +389,106 @@ export default function MapView({
     };
   }, [visible, imagesSignature, images]);
 
+  /* 2026.12.16 지도가 요청한 '화면에 보이는 묶음 대표 사진'의 썸네일만 생성해 지도에 바로 반영.
+     예전에는 화면 기준 격자로 고른 후보를 썸네일로 만들었는데, 이제 묶음은 지도 안에서 정해지므로
+     지도에서 받은 목록(thumbnailRequest)을 그대로 처리 by yen */
   useEffect(() => {
-    if (
-      !visible ||
-      !coordinatesReady ||
-      displayMarkers.length === 0 ||
-      !viewportBounds
-    ) {
-      return;
-    }
+    if (!visible || !coordinatesReady || thumbnailRequest.length === 0) return;
 
     let cancelled = false;
-    const startTimer = setTimeout(() => {
-      if (cancelled) return;
+    const runToken = viewportRequestTokenRef.current + 1;
+    viewportRequestTokenRef.current = runToken;
+    const isCurrent = () =>
+      !cancelled && runToken === viewportRequestTokenRef.current;
 
-      const runToken = viewportRequestTokenRef.current + 1;
-      viewportRequestTokenRef.current = runToken;
+    const loadVisibleThumbnails = async () => {
+      setThumbnailLoading(true);
+      try {
+        for (
+          let start = 0;
+          start < thumbnailRequest.length;
+          start += MAP_MARKER_THUMBNAIL_BATCH_SIZE
+        ) {
+          if (!isCurrent()) return;
+          const batch = thumbnailRequest.slice(
+            start,
+            start + MAP_MARKER_THUMBNAIL_BATCH_SIZE,
+          );
+          const settled = await Promise.allSettled(
+            batch.map(async (sourceUri) => {
+              const img = imageByUri.get(sourceUri);
+              if (!img) return null;
+              return [sourceUri, await resolveMarkerThumbnailUri(img)] as const;
+            }),
+          );
+          if (!isCurrent()) return;
 
-      const targetMarkers = thumbnailCandidates.filter(
-        (marker) => marker.markerUri === FALLBACK_MARKER_URI,
-      );
-
-      if (targetMarkers.length === 0) {
-        setThumbnailLoading(false);
-        return;
-      }
-
-      const loadVisibleThumbnails = async () => {
-        setThumbnailLoading(true);
-        try {
-          for (
-            let start = 0;
-            start < targetMarkers.length;
-            start += MAP_MARKER_THUMBNAIL_BATCH_SIZE
-          ) {
-            if (cancelled || runToken !== viewportRequestTokenRef.current)
-              return;
-
-            const batch = targetMarkers.slice(
-              start,
-              start + MAP_MARKER_THUMBNAIL_BATCH_SIZE,
-            );
-            const settled = await Promise.allSettled(
-              batch.map(async (marker) => {
-                const img = imageByUri.get(marker.sourceUri);
-                if (!img) return null;
-                const thumbnailUri = await resolveMarkerThumbnailUri(img);
-                return {
-                  sourceUri: marker.sourceUri,
-                  thumbnailUri,
-                };
-              }),
-            );
-
-            if (cancelled || runToken !== viewportRequestTokenRef.current)
-              return;
-
-            const resolved = new Map(
-              settled
-                .filter(
-                  (
-                    r,
-                  ): r is PromiseFulfilledResult<{
-                    sourceUri: string;
-                    thumbnailUri: string;
-                  } | null> => r.status === "fulfilled" && !!r.value,
-                )
-                .map((r) => [r.value!.sourceUri, r.value!.thumbnailUri]),
-            );
-
-            if (resolved.size > 0) {
-              setCoordinates((prev) => {
-                const next = prev.map((coord) => {
-                  const thumbnailUri = resolved.get(coord.sourceUri);
-                  if (!thumbnailUri) return coord;
-                  return {
-                    ...coord,
-                    thumbnailUri,
-                    markerUri: thumbnailUri,
-                  };
-                });
-                const prevSig = JSON.stringify(prev);
-                const nextSig = JSON.stringify(next);
-                return prevSig === nextSig ? prev : next;
-              });
-            }
-          }
-        } finally {
-          if (!cancelled && runToken === viewportRequestTokenRef.current) {
-            setThumbnailLoading(false);
+          /* 썸네일을 만들지 못한 사진은 기본 점 그대로 둠(같은 사진을 계속 다시 요청하지 않도록 지도에는 결과를 모두 전달) */
+          const entries = settled.flatMap((result) =>
+            result.status === "fulfilled" && result.value
+              ? [result.value]
+              : [],
+          );
+          if (entries.length > 0 && webViewRef.current) {
+            webViewRef.current.injectJavaScript(`
+              window.updateMarkerThumbnails?.(JSON.parse(${JSON.stringify(
+                JSON.stringify(entries),
+              )}));
+              true;
+            `);
           }
         }
-      };
+      } finally {
+        if (isCurrent()) setThumbnailLoading(false);
+      }
+    };
 
-      void loadVisibleThumbnails();
-    }, 280);
+    void loadVisibleThumbnails();
 
     return () => {
       cancelled = true;
-      clearTimeout(startTimer);
     };
-  }, [coordinatesReady, imageByUri, thumbnailCandidates, visible]);
+  }, [coordinatesReady, imageByUri, thumbnailRequest, visible]);
 
-  const coordSignature = useMemo(
+  /* 2026.12.16 지도에 보낼 사진 목록 — 썸네일 변경은 updateMarkerThumbnails로 따로 보내므로 사진 목록이 바뀔 때만 다시 전송
+     (예전에는 이동/확대할 때마다 마커 전체를 지우고 다시 그려 깜박였음) by yen */
+  const mapPhotosSignature = useMemo(
     () =>
-      displayMarkers
+      coordinates
         .map(
           (c) =>
-            `${c.sourceUri}|${c.latitude}|${c.longitude}|${c.markerUri}|${c.count}|${c.isCluster}|${c.renderMode}`,
+            `${c.sourceUri}|${c.latitude}|${c.longitude}|${c.takenAt ?? ""}|${c.city ?? ""}|${c.country ?? ""}`,
         )
         .join("||"),
-    [displayMarkers],
+    [coordinates],
   );
+  const coordinatesRef = useRef(coordinates);
+  coordinatesRef.current = coordinates;
 
   useEffect(() => {
     if (!visible || !coordinatesReady || !webViewRef.current || !webViewLoaded)
       return;
-    const payload = JSON.stringify(displayMarkers)
-      .replace(/\\/g, "\\\\")
-      .replace(/'/g, "\\'");
+    const photos = coordinatesRef.current.map((c) => ({
+      sourceUri: c.sourceUri,
+      latitude: c.latitude,
+      longitude: c.longitude,
+      city: c.city,
+      country: c.country,
+      takenAt: c.takenAt ?? null,
+      /* 이미 만든 썸네일은 바로 표시, 없으면 null(지도에서 기본 점으로 표시 후 보이면 요청) */
+      markerUri: markerCacheRef.current.get(c.sourceUri) ?? null,
+    }));
     const shouldFit = hasAutoFitMapRef.current ? "false" : "true";
     webViewRef.current.injectJavaScript(`
-      if (window.setCoordinates) {
-        window.setCoordinates(JSON.parse('${payload}'), ${shouldFit});
-      }
+      window.setPhotoMarkers?.(JSON.parse(${JSON.stringify(
+        JSON.stringify(photos),
+      )}), ${shouldFit});
       true;
     `);
-    if (!hasAutoFitMapRef.current && displayMarkers.length > 0) {
+    if (!hasAutoFitMapRef.current && photos.length > 0) {
       hasAutoFitMapRef.current = true;
     }
-  }, [
-    coordSignature,
-    coordinatesReady,
-    displayMarkers,
-    visible,
-    webViewLoaded,
-  ]);
+  }, [mapPhotosSignature, coordinatesReady, visible, webViewLoaded]);
 
   const highlightedCountryCodes = useMemo(() => {
     const codes = new Set<string>();
@@ -831,6 +536,9 @@ export default function MapView({
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
         <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+        <!-- 2026.12.16 거리 기반 사진 묶음 — Leaflet.markercluster by yen -->
+        <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
+        <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
         <style>
           html, body { margin:0; height:100%; }
           #map { height:100%; width:100%; }
@@ -950,7 +658,6 @@ export default function MapView({
         <script>
           // Initialize map centered at first photo or world
           const map = L.map('map').setView([0,0], 2);
-          let markerLayer = L.layerGroup().addTo(map);
           const countryPane = map.createPane('photoCountries');
           countryPane.style.zIndex = 350;
           countryPane.style.pointerEvents = 'none';
@@ -1013,80 +720,208 @@ export default function MapView({
             attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
           }).addTo(map);
 
-          const postViewportBounds = () => {
-            const bounds = map.getBounds();
-            window.ReactNativeWebView.postMessage(JSON.stringify({
-              type: 'viewport_change',
-              north: bounds.getNorth(),
-              south: bounds.getSouth(),
-              east: bounds.getEast(),
-              west: bounds.getWest(),
-              zoom: map.getZoom()
-            }));
-          };
+          /* 2026.12.16 화면 기준 격자 대신 거리 기반 묶음(Leaflet.markercluster) — 사진마다 마커 하나를 두고
+             묶음은 화면 거리로 계산(축소하면 묶이고 확대하면 나뉨, 이동해도 묶음이 바뀌지 않음).
+             묶음은 가장 최근 사진 썸네일 + '+N' 배지로 묶음 중심에 표시, 누르면 묶음의 사진을 최신순으로 엶(기존 동작 유지).
+             마커는 사진 목록이 바뀔 때만 추가/삭제하고 썸네일은 아이콘만 교체해 깜박임 제거 by yen */
+          const FALLBACK_MARKER_URI = ${JSON.stringify(FALLBACK_MARKER_URI)};
+          const markersByUri = new Map();
 
-          window.setCoordinates = (coordinates, shouldFit) => {
-            markerLayer.clearLayers();
-
-            coordinates.forEach((c) => {
-              const additionalCount = Math.max(0, Number(c.count ?? 1) - 1);
-              const badgeHtml =
-                c.renderMode === "representative" && additionalCount > 0
-                  ? '<div class="count-badge">+' + additionalCount + '</div>'
-                  : "";
-              const iconHtml = '<div class="custom-marker">' +
-                '<div class="photo-frame">' +
-                  '<img src="' + c.markerUri + '">' +
-                  badgeHtml +
-                '</div>' +
-                '<div class="connector-line"></div>' +
-                '<div class="target-container">' +
-                  '<div class="line horizontal"></div>' +
-                  '<div class="line vertical"></div>' +
-                  '<div class="circle outer">' +
-                    '<div class="circle middle-gradient">' +
-                      '<div class="circle middle-white">' +
-                      '<div class="circle inner"></div>' +
-                    '</div>'+
-                    '</div>'+
+          function takenValue(photo) {
+            const value = Number(photo && photo.takenAt);
+            return Number.isFinite(value) ? value : -Infinity;
+          }
+          function hasThumbnail(photo) {
+            return !!(photo && photo.markerUri);
+          }
+          /* 대표 사진: 가장 최근에 찍은 사진, 같으면 썸네일 있는 사진, 그다음 주소 순(항상 같은 결과) */
+          function isNewer(candidate, current) {
+            if (!current) return true;
+            const a = takenValue(candidate);
+            const b = takenValue(current);
+            if (a !== b) return a > b;
+            if (hasThumbnail(candidate) !== hasThumbnail(current)) return hasThumbnail(candidate);
+            return String(candidate.sourceUri) > String(current.sourceUri);
+          }
+          function newestMarker(markers) {
+            let best = null;
+            for (const marker of markers) {
+              if (!best || isNewer(marker.options.photo, best.options.photo)) best = marker;
+            }
+            return best;
+          }
+          function photoIcon(markerUri, count) {
+            const additionalCount = Math.max(0, count - 1);
+            const badgeHtml = additionalCount > 0
+              ? '<div class="count-badge">+' + additionalCount + '</div>'
+              : '';
+            const iconHtml = '<div class="custom-marker">' +
+              '<div class="photo-frame">' +
+                '<img src="' + (markerUri || FALLBACK_MARKER_URI) + '">' +
+                badgeHtml +
+              '</div>' +
+              '<div class="connector-line"></div>' +
+              '<div class="target-container">' +
+                '<div class="line horizontal"></div>' +
+                '<div class="line vertical"></div>' +
+                '<div class="circle outer">' +
+                  '<div class="circle middle-gradient">' +
+                    '<div class="circle middle-white">' +
+                    '<div class="circle inner"></div>' +
+                  '</div>'+
                   '</div>'+
                 '</div>'+
-              '</div>';
-              const customIcon = L.divIcon({
-                html: iconHtml,
-                className: 'custom-marker',
-                iconSize: [80, 120],
-                iconAnchor: [40, 120]
-              });
-              L.marker([c.latitude, c.longitude], { icon: customIcon })
-                .addTo(markerLayer)
-                .on('click', () => {
-                  window.ReactNativeWebView.postMessage(JSON.stringify({
-                    type: 'marker_click',
-                    sourceUri: c.sourceUri,
-                    city: c.city,
-                    country: c.country,
-                    takenAt: c.takenAt ?? null,
-                    sourcePhotos: c.sourcePhotos ?? [],
-                  }));
-                });
+              '</div>'+
+            '</div>';
+            return L.divIcon({
+              html: iconHtml,
+              className: 'custom-marker',
+              iconSize: [80, 120],
+              iconAnchor: [40, 120]
             });
+          }
+          function postPhotos(markers) {
+            const sorted = markers.slice().sort((left, right) => {
+              const a = left.options.photo;
+              const b = right.options.photo;
+              if (takenValue(a) !== takenValue(b)) return takenValue(b) - takenValue(a);
+              return String(a.sourceUri).localeCompare(String(b.sourceUri));
+            });
+            const first = sorted[0].options.photo;
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'marker_click',
+              sourceUri: first.sourceUri,
+              city: first.city,
+              country: first.country,
+              takenAt: first.takenAt ?? null,
+              sourcePhotos: sorted.map((marker) => {
+                const photo = marker.options.photo;
+                return {
+                  sourceUri: photo.sourceUri,
+                  city: photo.city,
+                  country: photo.country,
+                  takenAt: photo.takenAt ?? null,
+                };
+              }),
+            }));
+          }
 
-            if (coordinates.length > 0 && shouldFit) {
-              const group = L.featureGroup(coordinates.map(c => L.marker([c.latitude, c.longitude])));
-              map.fitBounds(group.getBounds().pad(0.2), {
+          const clusterLayer = L.markerClusterGroup({
+            maxClusterRadius: (zoom) =>
+              zoom >= ${MAP_CLUSTER_DETAIL_ZOOM}
+                ? ${MAP_CLUSTER_DETAIL_RADIUS_PX}
+                : ${MAP_CLUSTER_RADIUS_PX},
+            showCoverageOnHover: false,
+            zoomToBoundsOnClick: false,
+            spiderfyOnMaxZoom: false,
+            chunkedLoading: true,
+            iconCreateFunction: (cluster) => {
+              const markers = cluster.getAllChildMarkers();
+              const representative = newestMarker(markers);
+              return photoIcon(representative.options.photo.markerUri, markers.length);
+            },
+          });
+          clusterLayer.on('clusterclick', (event) => {
+            postPhotos(event.layer.getAllChildMarkers());
+          });
+          map.addLayer(clusterLayer);
+
+          /* 화면에 보이는 마커/묶음의 대표 사진 중 썸네일이 없는 것을 화면 중앙부터 앱에 요청 */
+          /* 요청할 때마다 화면 기준으로 다시 고름 — 앱은 새 요청이 오면 이전 요청을 멈추고, 이미 만든 썸네일은 캐시로 바로 돌려줌 */
+          let thumbnailTimer = null;
+          function requestVisibleThumbnails() {
+            const visibleParents = new Set();
+            const candidates = [];
+            markersByUri.forEach((marker) => {
+              const parent = clusterLayer.getVisibleParent(marker);
+              if (!parent || visibleParents.has(parent)) return;
+              visibleParents.add(parent);
+              const representative = parent.getAllChildMarkers
+                ? newestMarker(parent.getAllChildMarkers())
+                : marker;
+              const photo = representative.options.photo;
+              if (hasThumbnail(photo)) return;
+              candidates.push({
+                sourceUri: photo.sourceUri,
+                distance: map.latLngToContainerPoint(parent.getLatLng())
+                  .distanceTo(map.latLngToContainerPoint(map.getCenter())),
+              });
+            });
+            if (candidates.length === 0) return;
+            const sourceUris = candidates
+              .sort((left, right) => left.distance - right.distance)
+              .slice(0, ${MAP_MARKER_THUMBNAIL_REQUEST_MAX})
+              .map((candidate) => candidate.sourceUri);
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'thumbnail_request',
+              sourceUris,
+            }));
+          }
+          function scheduleThumbnailRequest() {
+            if (thumbnailTimer) clearTimeout(thumbnailTimer);
+            thumbnailTimer = setTimeout(requestVisibleThumbnails, 250);
+          }
+
+          window.setPhotoMarkers = (photos, shouldFit) => {
+            const nextUris = new Set();
+            const toAdd = [];
+            const toRemove = [];
+            const changed = [];
+            photos.forEach((photo) => {
+              nextUris.add(photo.sourceUri);
+              const existing = markersByUri.get(photo.sourceUri);
+              if (existing) {
+                const position = existing.getLatLng();
+                if (position.lat === photo.latitude && position.lng === photo.longitude) {
+                  const markerUri = photo.markerUri || existing.options.photo.markerUri || null;
+                  existing.options.photo = Object.assign({}, photo, { markerUri });
+                  changed.push(existing);
+                  return;
+                }
+                toRemove.push(existing);
+              }
+              const marker = L.marker([photo.latitude, photo.longitude], {
+                icon: photoIcon(photo.markerUri, 1),
+              });
+              marker.options.photo = photo;
+              marker.on('click', () => postPhotos([marker]));
+              markersByUri.set(photo.sourceUri, marker);
+              toAdd.push(marker);
+            });
+            markersByUri.forEach((marker, uri) => {
+              if (!nextUris.has(uri)) {
+                toRemove.push(marker);
+                markersByUri.delete(uri);
+              }
+            });
+            if (toRemove.length > 0) clusterLayer.removeLayers(toRemove);
+            if (toAdd.length > 0) clusterLayer.addLayers(toAdd);
+            if (changed.length > 0) clusterLayer.refreshClusters(changed);
+
+            if (shouldFit && markersByUri.size > 0) {
+              map.fitBounds(clusterLayer.getBounds().pad(0.2), {
                 maxZoom: 12.4,
               });
             }
-
-            postViewportBounds();
+            scheduleThumbnailRequest();
           };
-          map.whenReady(() => {
-            postViewportBounds();
-          });
-          map.on('moveend zoomend', () => {
-            postViewportBounds();
-          });
+
+          /* 앱에서 만든 썸네일을 받아 아이콘만 교체(묶음 아이콘도 다시 그림) */
+          window.updateMarkerThumbnails = (entries) => {
+            const changed = [];
+            entries.forEach(([sourceUri, markerUri]) => {
+              const marker = markersByUri.get(sourceUri);
+              if (!marker || marker.options.photo.markerUri === markerUri) return;
+              /* 썸네일을 만들지 못한 사진(기본 점)은 다시 요청하지 않도록 표시만 남김 */
+              marker.options.photo.markerUri = markerUri;
+              marker.setIcon(photoIcon(markerUri, 1));
+              changed.push(marker);
+            });
+            if (changed.length > 0) clusterLayer.refreshClusters(changed);
+          };
+
+          map.on('moveend', scheduleThumbnailRequest);
+          clusterLayer.on('animationend', scheduleThumbnailRequest);
         </script>
       </body>
       </html>
@@ -1096,40 +931,15 @@ export default function MapView({
   const handleMessage = (event: WebViewMessageEvent) => {
     try {
       const data = JSON.parse(event.nativeEvent.data);
-      if (data.type === "viewport_change") {
-        if (
-          Number.isFinite(Number(data.north)) &&
-          Number.isFinite(Number(data.south)) &&
-          Number.isFinite(Number(data.east)) &&
-          Number.isFinite(Number(data.west))
-        ) {
-          const nextBounds = {
-            north: Number(data.north),
-            south: Number(data.south),
-            east: Number(data.east),
-            west: Number(data.west),
-          } satisfies NonNullable<ViewportBounds>;
-          const nextZoom = Number.isFinite(Number(data.zoom))
-            ? Number(data.zoom)
-            : lastViewportZoomRef.current;
-          const prevBounds = lastViewportBoundsRef.current;
-          const prevZoom = lastViewportZoomRef.current;
-          const boundsChanged =
-            !prevBounds ||
-            Math.abs(prevBounds.north - nextBounds.north) > 0.00001 ||
-            Math.abs(prevBounds.south - nextBounds.south) > 0.00001 ||
-            Math.abs(prevBounds.east - nextBounds.east) > 0.00001 ||
-            Math.abs(prevBounds.west - nextBounds.west) > 0.00001;
-          const zoomChanged = Math.abs(prevZoom - nextZoom) > 0.01;
-          if (boundsChanged) {
-            lastViewportBoundsRef.current = nextBounds;
-            setViewportBounds(nextBounds);
-          }
-          if (zoomChanged) {
-            lastViewportZoomRef.current = nextZoom;
-            setMapZoom(nextZoom);
-          }
-        }
+      /* 2026.12.16 지도 이동/확대 정보(viewport_change) 대신, 지도가 화면에 보이는 묶음 대표 사진 중
+         썸네일이 필요한 목록을 보내면 그것만 생성 by yen */
+      if (data.type === "thumbnail_request") {
+        const sourceUris = Array.isArray(data.sourceUris)
+          ? data.sourceUris
+              .map((uri: unknown) => String(uri ?? ""))
+              .filter(Boolean)
+          : [];
+        if (sourceUris.length > 0) setThumbnailRequest(sourceUris);
         return;
       }
       if (data.type === "marker_click") {
@@ -1229,11 +1039,9 @@ export default function MapView({
     ? () => onDeletePhoto(detailAssetId, () => setDetailVisible(false))
     : undefined;
 
+  /* 2026.12.16 지도 화면 범위/줌 상태 제거 — 지도를 열 때는 이전 썸네일 요청만 비움 by yen */
   const resetMapViewportState = () => {
-    setViewportBounds(null);
-    setMapZoom(0);
-    lastViewportBoundsRef.current = null;
-    lastViewportZoomRef.current = 0;
+    setThumbnailRequest([]);
   };
 
   const performOpenMap = () => {
@@ -1311,7 +1119,9 @@ export default function MapView({
             />
           )}
           {thumbnailLoading && coordinatesReady && coordinates.length > 0 ? (
-            <View style={styles.mapThumbnailOverlay} pointerEvents="auto">
+            /* 2026.12.16 썸네일은 지도를 움직일 때마다 화면에 보이는 묶음만 불러오므로, 불러오는 동안에도
+               지도 이동/확대가 막히지 않게 터치를 통과시키고 화면을 어둡게 하지 않음 by yen */
+            <View style={styles.mapThumbnailOverlay} pointerEvents="none">
               <View style={styles.mapThumbnailBox}>
                 <ActivityIndicator size="small" color="#6366F1" />
                 <Text style={styles.mapThumbnailText}>
@@ -1487,12 +1297,14 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
   },
+  /* 2026.12.16 썸네일 불러오는 중 안내를 화면 아래쪽 작은 상자로 — 지도를 가리거나 어둡게 하지 않음 by yen */
   mapThumbnailOverlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 8,
     alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(15,23,42,0.18)",
+    justifyContent: "flex-end",
+    paddingBottom: 48,
+    backgroundColor: "transparent",
   },
   mapThumbnailBox: {
     minWidth: 220,
