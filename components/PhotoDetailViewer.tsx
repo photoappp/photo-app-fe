@@ -32,7 +32,7 @@ const ImageViewingComponent = ImageViewing as unknown as ComponentType<
 
 type Props = {
   visible: boolean;
-  images: Array<{ uri: string }>;
+  images: { uri: string }[];
   imageIndex: number;
   onImageIndexChange?: (index: number) => void;
   onRequestClose: () => void;

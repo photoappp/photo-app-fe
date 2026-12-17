@@ -4,8 +4,7 @@ param(
     [ValidateSet('QA', 'APK', 'AAB', 'Both')]
     [string]$Mode = 'QA',
     [ValidateRange(1, 2100000000)][int]$VersionCode,
-    [string]$BundletoolJar,
-    [switch]$FirstReview
+    [string]$BundletoolJar
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,9 +18,8 @@ function Invoke-Logged([string]$Command, [string[]]$Arguments, [string]$Log) {
 
 $root = Split-Path -Parent $PSScriptRoot
 $qa = $Mode -eq 'QA'
-if ($qa -and $FirstReview) { throw 'FirstReview requires APK, AAB, or Both release mode.' }
-$testAds = $qa -or $FirstReview
-$adProfile = if ($qa) { 'android-qa-apk' } elseif ($FirstReview) { 'android-first-review' } else { 'production' }
+$testAds = $qa
+$adProfile = if ($qa) { 'android-qa-apk' } else { 'production' }
 $apk = $qa -or $Mode -in 'APK', 'Both'
 $aab = $Mode -in 'AAB', 'Both'
 $fingerprint = '1c232a6e3061dc1dc855bc95e79b7270c618b62043c5f7b3057f04c130ee9cf6'
@@ -34,10 +32,6 @@ $environment = @{
     EXPO_PUBLIC_USE_TEST_ADS = $testAds.ToString().ToLowerInvariant()
     EXPO_PUBLIC_PICQLY_QA_APK = $(if ($qa) { 'true' } else { 'false' })
     PICQLY_ANDROID_SIGNING_PROPERTIES = "$signingDir/key.properties"
-}
-if ($FirstReview) {
-    $environment.EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID = ''
-    $environment.EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID = ''
 }
 Push-Location $root
 try {
@@ -101,7 +95,7 @@ try {
     & node scripts/check-store-ads.cjs
     if ($LASTEXITCODE -ne 0) { throw 'Ad configuration preflight failed.' }
 
-    $runKind = if ($FirstReview) { 'first-review-' + $Mode.ToLowerInvariant() } else { $Mode.ToLowerInvariant() }
+    $runKind = $Mode.ToLowerInvariant()
     $run = (New-Item -ItemType Directory -Path ("dist/picqly-android-local-{0}-{1}" -f
         $runKind, [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))).FullName
     $sourceInputs = @(git ls-files --cached --others --exclude-standard | Sort-Object -Unique | ForEach-Object {

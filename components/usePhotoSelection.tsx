@@ -1,7 +1,14 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useFocusEffect } from "@react-navigation/native";
 import * as MediaLibrary from "expo-media-library";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { Photo } from "@/types/Photo";
 import {
   ActivityIndicator,
   Alert,
@@ -15,10 +22,84 @@ import {
 import { Text } from "./FixedText";
 import { useI18n } from "./context/useI18n";
 
+// Only the header subscribes to scrolling. Home and the photo list stay mounted.
+function createGridRange() {
+  let current = { start: 0, end: 0 };
+  const listeners = new Set<() => void>();
+  return {
+    read: () => current,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    update(next: typeof current) {
+      if (current.start === next.start && current.end === next.end) return;
+      current = next;
+      listeners.forEach((notify) => notify());
+    },
+  };
+}
+
+function VisiblePhotoButton({
+  range,
+  photos,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  range: ReturnType<typeof createGridRange>;
+  photos: Photo[];
+  selected: Set<string>;
+  disabled: boolean;
+  onSelect: (ids: string[], all: boolean) => void;
+}) {
+  const { t, language } = useI18n();
+  const { start, end } = useSyncExternalStore(
+    range.subscribe,
+    range.read,
+    range.read,
+  );
+  const visibleIds = photos
+    .slice(start, end)
+    .flatMap((p) => (p.assetId ? [p.assetId] : []));
+  const all =
+    selected.size > 0 &&
+    selected.size === visibleIds.length &&
+    visibleIds.every((id) => selected.has(id));
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled || !visibleIds.length}
+      onPress={() => onSelect(visibleIds, all)}
+      style={({ pressed }) => [
+        styles.action,
+        styles.selectAll,
+        pressed && styles.selectAllPressed,
+        (disabled || !visibleIds.length) && styles.dim,
+      ]}
+    >
+      <Text
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        style={[styles.label, styles.selectAllLabel]}
+      >
+        {all
+          ? t("clearPhotoSelection")
+          : t("selectVisiblePhotos").replace(
+              "{count}",
+              visibleIds.length.toLocaleString(language),
+            )}
+      </Text>
+    </Pressable>
+  );
+}
+
 type Options = {
   filterKey: string;
   disabled: boolean;
-  visibleIds: string[];
+  photos: Photo[];
   readMatches: (ids: string[]) => Promise<Set<string> | null>;
   onDeleted: (ids: string[]) => Promise<void>;
 };
@@ -45,7 +126,7 @@ function confirmDeletion(
 export function usePhotoSelection({
   filterKey,
   disabled,
-  visibleIds,
+  photos,
   readMatches,
   onDeleted,
 }: Options) {
@@ -56,10 +137,7 @@ export function usePhotoSelection({
   const generation = useRef(0);
   const active = selected !== null;
   const count = selected?.size ?? 0;
-  const all =
-    count > 0 &&
-    count === visibleIds.length &&
-    visibleIds.every((id) => selected?.has(id));
+  const [range] = useState(createGridRange);
   const cancel = useCallback(() => {
     if (!locked.current) setSelected(null);
   }, []);
@@ -108,7 +186,7 @@ export function usePhotoSelection({
     }
   };
 
-  const toggleAll = () => {
+  const toggleAll = (visibleIds: string[], all: boolean) => {
     if (locked.current || disabled || !visibleIds.length) return;
     // Replace any off-screen selection. Scrolling never expands this snapshot.
     setSelected(new Set(all ? [] : visibleIds));
@@ -181,6 +259,7 @@ export function usePhotoSelection({
   return {
     active,
     selected,
+    updateRange: range.update,
     toggle: disabled || Platform.OS === "web" ? undefined : toggle,
     deleteOne: (id: string, close: () => void) => remove([id], close),
     header: active ? (
@@ -199,25 +278,13 @@ export function usePhotoSelection({
             {t("cancel")}
           </Text>
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy || disabled || !visibleIds.length}
-          onPress={toggleAll}
-          style={({ pressed }) => [
-            styles.action,
-            styles.selectAll,
-            pressed && styles.selectAllPressed,
-            (busy || disabled || !visibleIds.length) && styles.dim,
-          ]}
-        >
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            style={[styles.label, styles.selectAllLabel]}
-          >
-            {t(all ? "clearPhotoSelection" : "selectAllPhotos")}
-          </Text>
-        </Pressable>
+        <VisiblePhotoButton
+          range={range}
+          photos={photos}
+          selected={selected}
+          disabled={busy || disabled}
+          onSelect={toggleAll}
+        />
       </View>
     ) : null,
     deleteButton: active ? (

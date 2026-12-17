@@ -30,3 +30,24 @@ test("Select All includes partial rows and excludes off-screen rows", () => {
   assert.deepEqual(range(69, 6), { start: 0, end: 10 });
   assert.deepEqual(range(70, 68), { start: 5, end: 10 });
 });
+
+test("refilling a deletion preserves retained photos and skips overlapping assets", () => {
+  const photo = (assetId, takenAt) => ({
+    assetId,
+    takenAt,
+    uri: "file://" + assetId,
+  });
+  const retained = [photo("a", 5), photo("c", 3)];
+  const page = [
+    { ...retained[1], uri: "content://c" },
+    photo("d", 3),
+    photo("e", 2),
+  ];
+  const merged = photoList.mergeDbPhotoPage(retained, page);
+  assert.deepEqual(
+    Array.from(merged, (p) => p.assetId),
+    ["a", "c", "d", "e"],
+  );
+  assert.equal(merged[1], retained[1]);
+  assert.equal(photoList.mergeDbPhotoPage(retained, []).length, 2);
+});

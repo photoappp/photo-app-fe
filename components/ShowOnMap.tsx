@@ -85,6 +85,27 @@ type ViewportBounds = {
   west: number;
 } | null;
 
+const getTakenAtValue = (coord: { takenAt?: number | null }) => {
+  const value = Number(coord.takenAt);
+  return Number.isFinite(value) ? value : Number.NEGATIVE_INFINITY;
+};
+
+const isBetterRepresentative = (candidate: any, current: any | null) => {
+  if (!current) return true;
+  const candidateTaken = getTakenAtValue(candidate);
+  const currentTaken = getTakenAtValue(current);
+  if (candidateTaken !== currentTaken) return candidateTaken > currentTaken;
+  const candidateHasThumb =
+    candidate.thumbnailUri && candidate.thumbnailUri !== FALLBACK_MARKER_URI;
+  const currentHasThumb =
+    current.thumbnailUri && current.thumbnailUri !== FALLBACK_MARKER_URI;
+  if (candidateHasThumb !== currentHasThumb) return !!candidateHasThumb;
+  return String(candidate.sourceUri ?? "") > String(current.sourceUri ?? "");
+};
+
+const isFallbackMarker = (markerUri: string | undefined) =>
+  !markerUri || markerUri === FALLBACK_MARKER_URI;
+
 export default function MapView({
   images,
   onDeletePhoto,
@@ -102,12 +123,12 @@ export default function MapView({
   const [detailLoading, setDetailLoading] = useState(false);
   const [slideshowOn, setSlideshowOn] = useState(false);
   const [detailItems, setDetailItems] = useState<
-    Array<{
+    {
       sourceUri: string;
       city?: string;
       country?: string;
       takenAt?: number | null;
-    }>
+    }[]
   >([]);
   // 2026-03-18 get proper coordinates by yen
   const [coordinates, setCoordinates] = useState<any[]>([]); // store base64 coords
@@ -207,33 +228,12 @@ export default function MapView({
     warmUpSlideshow,
   ]);
 
-  const isFallbackMarker = (markerUri: string | undefined) =>
-    !markerUri || markerUri === FALLBACK_MARKER_URI;
-
   const normalizeLongitudeForBounds = (
     longitude: number,
     bounds: ViewportBounds,
   ) => {
     if (!bounds || bounds.west <= bounds.east) return longitude;
     return longitude < bounds.west ? longitude + 360 : longitude;
-  };
-
-  const getTakenAtValue = (coord: { takenAt?: number | null }) => {
-    const value = Number(coord.takenAt);
-    return Number.isFinite(value) ? value : Number.NEGATIVE_INFINITY;
-  };
-
-  const isBetterRepresentative = (candidate: any, current: any | null) => {
-    if (!current) return true;
-    const candidateTaken = getTakenAtValue(candidate);
-    const currentTaken = getTakenAtValue(current);
-    if (candidateTaken !== currentTaken) return candidateTaken > currentTaken;
-    const candidateHasThumb =
-      candidate.thumbnailUri && candidate.thumbnailUri !== FALLBACK_MARKER_URI;
-    const currentHasThumb =
-      current.thumbnailUri && current.thumbnailUri !== FALLBACK_MARKER_URI;
-    if (candidateHasThumb !== currentHasThumb) return !!candidateHasThumb;
-    return String(candidate.sourceUri ?? "") > String(current.sourceUri ?? "");
   };
 
   const resolveDetailUri = async (sourceUri: string) => {
@@ -486,14 +486,14 @@ export default function MapView({
       .map(({ marker }) => marker);
   }, [effectiveBounds, coordinatesReady, displayMarkers, mapZoom]);
 
-  const updateCoordinatesIfChanged = (next: any[]) => {
+  const updateCoordinatesIfChanged = useCallback((next: any[]) => {
     setCoordinates((prev) => {
       const prevByUri = new Map(prev.map((coord) => [coord.sourceUri, coord]));
       /* 2026.05.28 지도 재진입 시 placeholder 선표시가 이미 완성된 썸네일을 덮어쓰지 않도록 기존 markerUri를 보존 by June */
       const merged = next.map((coord) => {
         const prevCoord = prevByUri.get(coord.sourceUri);
         const nextThumbnailUri =
-          coord.thumbnailUri ?? prevCoord?.thumbnailUri ?? null;
+          prevCoord?.thumbnailUri ?? coord.thumbnailUri ?? null;
         if (
           prevCoord &&
           !isFallbackMarker(prevCoord.markerUri) &&
@@ -510,12 +510,27 @@ export default function MapView({
           thumbnailUri: nextThumbnailUri,
         };
       });
-      const prevSig = JSON.stringify(prev);
-      const nextSig = JSON.stringify(merged);
-      if (prevSig === nextSig) return prev;
+      if (
+        prev.length === merged.length &&
+        merged.every((item, i) => {
+          const old = prev[i];
+          return (
+            item.sourceUri === old.sourceUri &&
+            item.latitude === old.latitude &&
+            item.longitude === old.longitude &&
+            item.markerUri === old.markerUri &&
+            item.thumbnailUri === old.thumbnailUri &&
+            item.city === old.city &&
+            item.country === old.country &&
+            item.countryCode === old.countryCode &&
+            item.takenAt === old.takenAt
+          );
+        })
+      )
+        return prev;
       return merged;
     });
-  };
+  }, []);
 
   /* 2026.04.15 이미지 값 기준 시그니처를 만들어 부모 리렌더 시 불필요한 좌표 로딩을 건너뛰기 위해 추가 by June */
   const imagesSignature = useMemo(() => {
@@ -523,7 +538,15 @@ export default function MapView({
       .map((img) => {
         const lat = img.location ? Number(img.location.latitude) : "";
         const lng = img.location ? Number(img.location.longitude) : "";
-        return `${img.uri}|${lat}|${lng}|${img.countryCode ?? ""}`;
+        return JSON.stringify([
+          img.uri,
+          lat,
+          lng,
+          img.countryCode,
+          img.city,
+          img.country,
+          img.takenAt,
+        ]);
       })
       .join("||");
   }, [images]);
@@ -603,13 +626,8 @@ export default function MapView({
               return null;
             }
             const sourceUri = String(img.uri ?? "");
-            const existingCoord = coordinates.find(
-              (coord) => coord.sourceUri === sourceUri,
-            );
             const existingThumbnailUri =
-              existingCoord?.thumbnailUri ??
-              markerCacheRef.current.get(sourceUri) ??
-              null;
+              markerCacheRef.current.get(sourceUri) ?? null;
 
             return {
               markerUri: FALLBACK_MARKER_URI,
@@ -646,7 +664,13 @@ export default function MapView({
     return () => {
       cancelled = true;
     };
-  }, [visible, imagesSignature, images]);
+  }, [
+    visible,
+    imagesSignature,
+    images,
+    coordinates.length,
+    updateCoordinatesIfChanged,
+  ]);
 
   useEffect(() => {
     if (
@@ -719,18 +743,23 @@ export default function MapView({
 
             if (resolved.size > 0) {
               setCoordinates((prev) => {
+                let changed = false;
                 const next = prev.map((coord) => {
                   const thumbnailUri = resolved.get(coord.sourceUri);
-                  if (!thumbnailUri) return coord;
+                  if (
+                    !thumbnailUri ||
+                    (coord.thumbnailUri === thumbnailUri &&
+                      coord.markerUri === thumbnailUri)
+                  )
+                    return coord;
+                  changed = true;
                   return {
                     ...coord,
                     thumbnailUri,
                     markerUri: thumbnailUri,
                   };
                 });
-                const prevSig = JSON.stringify(prev);
-                const nextSig = JSON.stringify(next);
-                return prevSig === nextSig ? prev : next;
+                return changed ? next : prev;
               });
             }
           }
@@ -748,42 +777,59 @@ export default function MapView({
       cancelled = true;
       clearTimeout(startTimer);
     };
-  }, [coordinatesReady, imageByUri, thumbnailCandidates, visible]);
+  }, [
+    coordinatesReady,
+    imageByUri,
+    thumbnailCandidates,
+    visible,
+    displayMarkers.length,
+    viewportBounds,
+  ]);
 
-  const coordSignature = useMemo(
-    () =>
-      displayMarkers
-        .map(
-          (c) =>
-            `${c.sourceUri}|${c.latitude}|${c.longitude}|${c.markerUri}|${c.count}|${c.isCluster}|${c.renderMode}`,
-        )
-        .join("||"),
+  // Keep full cluster membership on the native side. Only visual changes cross the bridge.
+  const markersByUri = useMemo(
+    () => new Map(displayMarkers.map((m) => [String(m.sourceUri), m] as const)),
     [displayMarkers],
   );
-
+  const sentMarkers = useRef<typeof markersByUri | null>(null);
   useEffect(() => {
-    if (!visible || !coordinatesReady || !webViewRef.current || !webViewLoaded)
+    const webView = webViewRef.current;
+    if (!visible || !coordinatesReady || !webView || !webViewLoaded) {
+      sentMarkers.current = null;
       return;
-    const payload = JSON.stringify(displayMarkers)
-      .replace(/\\/g, "\\\\")
-      .replace(/'/g, "\\'");
-    const shouldFit = hasAutoFitMapRef.current ? "false" : "true";
-    webViewRef.current.injectJavaScript(`
-      if (window.setCoordinates) {
-        window.setCoordinates(JSON.parse('${payload}'), ${shouldFit});
-      }
-      true;
-    `);
-    if (!hasAutoFitMapRef.current && displayMarkers.length > 0) {
-      hasAutoFitMapRef.current = true;
     }
-  }, [
-    coordSignature,
-    coordinatesReady,
-    displayMarkers,
-    visible,
-    webViewLoaded,
-  ]);
+    const previous = sentMarkers.current;
+    const removed: string[] = [];
+    previous?.forEach((_, key) => {
+      if (!markersByUri.has(key)) removed.push(key);
+    });
+    const changed: {
+      sourceUri: string;
+      latitude: number;
+      longitude: number;
+      markerUri: string;
+      count: number;
+    }[] = [];
+    for (const [sourceUri, marker] of markersByUri) {
+      const old = previous?.get(sourceUri);
+      const { latitude, longitude, markerUri, count } = marker;
+      if (
+        old &&
+        old.latitude === latitude &&
+        old.longitude === longitude &&
+        old.markerUri === markerUri &&
+        old.count === count
+      )
+        continue;
+      changed.push({ sourceUri, latitude, longitude, markerUri, count });
+    }
+    if (previous && !changed.length && !removed.length) return;
+    const fit = !hasAutoFitMapRef.current && markersByUri.size > 0;
+    const payload = JSON.stringify({ changed, removed, reset: !previous, fit });
+    webView.injectJavaScript(`window.setCoordinates(${payload}); true;`);
+    sentMarkers.current = markersByUri;
+    if (fit) hasAutoFitMapRef.current = true;
+  }, [coordinatesReady, markersByUri, visible, webViewLoaded]);
 
   const highlightedCountryCodes = useMemo(() => {
     const codes = new Set<string>();
@@ -824,7 +870,9 @@ export default function MapView({
     }
   }, [coordinatesReady, highlightedCountryCodes, visible, webViewLoaded]);
 
-  const html = `
+  const mapSource = useMemo(
+    () => ({
+      html: `
       <!DOCTYPE html>
       <html>
       <head>
@@ -894,9 +942,9 @@ export default function MapView({
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                
+
                 /* Slight drop shadow to pop from the background */
-                box-shadow: 0 4px 10px rgba(0,0,0,0.1); 
+                box-shadow: 0 4px 10px rgba(0,0,0,0.1);
                 border-radius: 50%;
               }
               /* 2. The crosshair lines (transparent purple, overlapping) */
@@ -942,7 +990,7 @@ export default function MapView({
                 height: 8px;
                 background: linear-gradient(135deg, #4facfe 0%, #8a2be2 100%);
               }
-        
+
         </style>
       </head>
       <body>
@@ -1025,13 +1073,21 @@ export default function MapView({
             }));
           };
 
-          window.setCoordinates = (coordinates, shouldFit) => {
-            markerLayer.clearLayers();
-
-            coordinates.forEach((c) => {
+          const markers = new Map();
+          window.setCoordinates = ({ changed, removed, reset, fit }) => {
+            if (reset) {
+              markerLayer.clearLayers();
+              markers.clear();
+            }
+            removed.forEach(key => {
+              const marker = markers.get(key);
+              if (marker) markerLayer.removeLayer(marker);
+              markers.delete(key);
+            });
+            changed.forEach(c => {
               const additionalCount = Math.max(0, Number(c.count ?? 1) - 1);
               const badgeHtml =
-                c.renderMode === "representative" && additionalCount > 0
+                additionalCount > 0
                   ? '<div class="count-badge">+' + additionalCount + '</div>'
                   : "";
               const iconHtml = '<div class="custom-marker">' +
@@ -1058,23 +1114,25 @@ export default function MapView({
                 iconSize: [80, 120],
                 iconAnchor: [40, 120]
               });
-              L.marker([c.latitude, c.longitude], { icon: customIcon })
+              const existing = markers.get(c.sourceUri);
+              if (existing) {
+                existing.setLatLng([c.latitude, c.longitude]).setIcon(customIcon);
+                return;
+              }
+              const key = c.sourceUri;
+              const marker = L.marker([c.latitude, c.longitude], { icon: customIcon })
                 .addTo(markerLayer)
                 .on('click', () => {
                   window.ReactNativeWebView.postMessage(JSON.stringify({
-                    type: 'marker_click',
-                    sourceUri: c.sourceUri,
-                    city: c.city,
-                    country: c.country,
-                    takenAt: c.takenAt ?? null,
-                    sourcePhotos: c.sourcePhotos ?? [],
+                    type: 'marker_click', sourceUri: key,
                   }));
                 });
+              markers.set(key, marker);
             });
 
-            if (coordinates.length > 0 && shouldFit) {
-              const group = L.featureGroup(coordinates.map(c => L.marker([c.latitude, c.longitude])));
-              map.fitBounds(group.getBounds().pad(0.2), {
+            if (markers.size && fit) {
+              const bounds = L.latLngBounds(Array.from(markers.values(), m => m.getLatLng()));
+              map.fitBounds(bounds.pad(0.2), {
                 maxZoom: 12.4,
               });
             }
@@ -1090,7 +1148,10 @@ export default function MapView({
         </script>
       </body>
       </html>
-    `;
+    `,
+    }),
+    [],
+  );
 
   // 웹뷰에서 메시지 받기
   const handleMessage = (event: WebViewMessageEvent) => {
@@ -1133,21 +1194,9 @@ export default function MapView({
         return;
       }
       if (data.type === "marker_click") {
+        const sourcePhotos = markersByUri.get(data.sourceUri)?.sourcePhotos;
+        if (!sourcePhotos) return;
         void recordAnalyticsEvent("Location_Clicked");
-        const sourcePhotos = Array.isArray(data.sourcePhotos)
-          ? data.sourcePhotos
-          : [
-              {
-                sourceUri: String(data.sourceUri ?? ""),
-                city: data.city,
-                country: data.country,
-                takenAt:
-                  typeof data.takenAt === "number" &&
-                  Number.isFinite(data.takenAt)
-                    ? data.takenAt
-                    : null,
-              },
-            ];
         const sourceUris = sourcePhotos
           .map((item: any) => String(item?.sourceUri ?? ""))
           .filter(Boolean);
@@ -1229,14 +1278,14 @@ export default function MapView({
     ? () => onDeletePhoto(detailAssetId, () => setDetailVisible(false))
     : undefined;
 
-  const resetMapViewportState = () => {
+  const resetMapViewportState = useCallback(() => {
     setViewportBounds(null);
     setMapZoom(0);
     lastViewportBoundsRef.current = null;
     lastViewportZoomRef.current = 0;
-  };
+  }, []);
 
-  const performOpenMap = () => {
+  const performOpenMap = useCallback(() => {
     setThumbnailLoading(false);
     setCoordinatesReady(false);
     setWebViewLoaded(false);
@@ -1248,7 +1297,7 @@ export default function MapView({
     resetMapViewportState();
     hasAutoFitMapRef.current = false;
     setVisible(true);
-  };
+  }, [resetMapViewportState]);
 
   const openMap = async () => {
     const shouldOpen = onOpenRequest ? await onOpenRequest() : true;
@@ -1259,7 +1308,7 @@ export default function MapView({
   useEffect(() => {
     if (!openToken) return;
     performOpenMap();
-  }, [openToken]);
+  }, [openToken, performOpenMap]);
 
   useEffect(() => {
     return () => {
@@ -1304,10 +1353,15 @@ export default function MapView({
             <WebView
               ref={webViewRef}
               originWhitelist={["*"]}
-              source={{ html }}
+              source={mapSource}
               style={styles.webview}
               onMessage={handleMessage}
-              onLoadEnd={() => setWebViewLoaded(true)}
+              onLoadStart={() => {
+                sentMarkers.current = null;
+                hasAutoFitMapRef.current = false;
+                setWebViewLoaded(false);
+              }}
+              onLoad={() => setWebViewLoaded(true)}
             />
           )}
           {thumbnailLoading && coordinatesReady && coordinates.length > 0 ? (

@@ -482,7 +482,7 @@ const PhotoGridCell = React.memo(function PhotoGridCell({
             pointerEvents="none"
             style={[styles.selectionCheck, checked && styles.selectionChecked]}
           >
-            {checked && <Ionicons name="checkmark" size={15} color="#fff" />}
+            {checked && <Ionicons name="checkmark" size={13.5} color="#fff" />}
           </View>
         )}
       </View>
@@ -502,6 +502,112 @@ const GRID_LAYOUT = {
 };
 // Start the next page while there's still a viewport of photos to scroll.
 const GRID_END_THRESHOLD = 1;
+
+const inTimeWindow = (
+  tsMs: string | number | Date,
+  timeStart: number,
+  timeEnd: number,
+) => {
+  const local = new Date(tsMs);
+  const mins = local.getHours() * 60 + local.getMinutes();
+  return mins >= timeStart && mins <= timeEnd;
+};
+
+/** timestamp 추출 */
+const getAssetTimestampMs = (asset: MediaLibrary.Asset) => {
+  const created =
+    asset.creationTime && asset.creationTime > 0 ? asset.creationTime : null;
+
+  const modified =
+    asset.modificationTime && asset.modificationTime > 0
+      ? asset.modificationTime
+      : null;
+
+  return created ?? modified;
+};
+
+/** 날짜/시간 필터 검사 */
+/** asset → Photo 정규화 */
+const hydrateAssetsToPhotos = async (
+  assets: MediaLibrary.Asset[],
+  /* 2026.05.26 Android의 경우 bulk getAssetsAsync가 location을 반환하지 않으므로 위치 필터가 필요한 경로에서만
+     per-asset getAssetInfoAsync를 호출해 location을 보강하기 위한 옵션 추가 by yen */
+  options?: { enrichLocationOnAndroid?: boolean },
+): Promise<Photo[]> => {
+  const shouldEnrichOnAndroid =
+    Platform.OS === "android" && !!options?.enrichLocationOnAndroid;
+
+  const base = await Promise.all(
+    assets.map(async (asset) => {
+      const takenAt =
+        asset.creationTime && asset.creationTime > 0
+          ? asset.creationTime
+          : asset.modificationTime && asset.modificationTime > 0
+            ? asset.modificationTime
+            : null;
+
+      /* iOS는 bulk asset에 location이 포함되므로 우선 그 값을 사용 */
+      const rawLoc = (asset as any).location;
+      let location: { latitude: number; longitude: number } | null = null;
+      if (
+        rawLoc &&
+        Number.isFinite(Number(rawLoc.latitude)) &&
+        Number.isFinite(Number(rawLoc.longitude))
+      ) {
+        location = {
+          latitude: Number(rawLoc.latitude),
+          longitude: Number(rawLoc.longitude),
+        };
+      }
+
+      /* Android에서 위치 필터가 적용된 경로에서만 추가 비용 감수하고 per-asset 보강 */
+      if (!location && shouldEnrichOnAndroid) {
+        try {
+          /* 2026.10.04 위치 메타만 필요하므로 iCloud 원본 다운로드 방지 by Claude */
+          const info = await MediaLibrary.getAssetInfoAsync(asset.id, {
+            shouldDownloadFromNetwork: false,
+          });
+          if (info?.location) {
+            const lat = Number(info.location.latitude);
+            const lon = Number(info.location.longitude);
+            if (Number.isFinite(lat) && Number.isFinite(lon)) {
+              location = { latitude: lat, longitude: lon };
+              /* 2026.10.04 복구 좌표 영속화 by Claude */
+              void updatePhotoCoordinatesByAssetIds([
+                { assetId: asset.id, latitude: lat, longitude: lon },
+              ]).catch(() => {});
+            }
+          }
+        } catch {
+          // best-effort: skip on failure, photo will simply not match location filter
+        }
+      }
+
+      return {
+        uri: asset.uri,
+        assetId: asset.id,
+        takenAt,
+        location,
+        /* 2026.11.04 사진/스크린샷 세그먼트 필터용 by yen */
+        isScreenshot: isScreenshotAsset(asset),
+      };
+    }),
+  );
+  /* 2026.04.22 썸네일 리스트 단계에서는 원본 URI를 유지해 대량 localUri 변환으로 인한 메모리 피크를 줄이고 상세 진입 시점에만 고해상도 로드를 하도록 변경 by June */
+  return base;
+};
+
+const shouldUseGeocoding = (
+  currentFilter: FilterState,
+  _mode: "initial" | "background" | "append" | "filter-reset",
+) => {
+  /* 2026.11.04 Screenshots 선택 중에는 위치 조건 무시 by yen */
+  const effectiveFilter = withLocationIgnoredForScreenshots(currentFilter);
+  const hasLocationFilter =
+    effectiveFilter.countries.length > 0 || effectiveFilter.cities.length > 0;
+  /* 2026.04.22 위치 필터가 실제로 사용될 때만 geocoding을 수행해 append/background에서 불필요한 메모리/CPU 사용을 줄이기 위해 정책을 단순화 by June */
+  return hasLocationFilter;
+};
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -1556,7 +1662,7 @@ export default function HomeScreen() {
         setLocationSearchTargetTotalCount(null);
       }
     },
-    [],
+    [dayStartMs, dayEndNextMs],
   );
 
   const pruneDisplayUriCacheForPhotos = useCallback((sourcePhotos: Photo[]) => {
@@ -1799,38 +1905,9 @@ export default function HomeScreen() {
     closeSlideshow({ trackClose: true });
   }, [closeSlideshow]);
 
-  const handleSlideshow = () => {
-    void prepareAndStartSlideshow({
-      /* 2026.11.30 홈 상단 Play는 항상 그리드의 첫 사진부터 시작 — 기존에는 마지막으로 본 사진 위치(viewerIndexRef)가
-         남아 있어 뷰어를 닫고 홈에서 시작해도 그 사진부터 재생됐음. 뷰어의 Play는 보고 있는 사진부터(handleViewerPlayPress) by yen */
-      startIndex: 0,
-    });
-    console.log("Slideshow start");
-
-    void recordAnalyticsEvent("tap_slw_button", {
-      screen_name: "home",
-      slideshow_on: slideshowOn ? 1 : 0,
-      photo_count: photosRef.current.length,
-    });
-  };
-  /* 2026.04.22 사진 뷰어 상단 Play 버튼에서 현재 보고 있는 인덱스부터 슬라이드쇼가 시작되도록 전용 핸들러를 추가 by June */
-  const handleViewerPlayPress = useCallback(() => {
-    const startIndex = viewerIndexRef.current ?? 0;
-    void prepareAndStartSlideshow({
-      startIndex,
-      sourceUris: viewerPhotoUris,
-    });
-
-    void recordAnalyticsEvent("tap_slideshow_button_from_viewer", {
-      screen_name: "home",
-      start_index: startIndex,
-      photo_count: photosRef.current.length,
-    });
-  }, [prepareAndStartSlideshow, viewerPhotoUris]);
-
   /* 2026.09.02 사진 단위 직렬 처리(좌표조회→캐시조회→지오코딩 각각 N회)를 geo-key 단위로 재구성 —
      좌표 복구는 제한 병렬, 캐시는 1회 배치 조회, 지오코딩은 고유 키에만 수행. 시그니처/반환 형태는 기존과 동일 by Claude */
-  async function imagesWithLocation(
+  const imagesWithLocation = useCallback(async function imagesWithLocation(
     images: any[],
     /* 2026.10.19 maxLookups/delayMs는 온라인 역지오코딩 시절의 레이트리밋 옵션 — 지금은
        국가/도시가 전부 오프라인 계산이라 무시된다(호출부 호환을 위해 타입만 유지) by Claude */
@@ -2000,143 +2077,62 @@ export default function HomeScreen() {
     );
 
     return updated;
-  }
+  }, []);
 
   /** 2026.03.26 By June START - 사진 로드 및 날짜 필터 변경시 액션관련 함수 모듈화 작업 */
-  /** timestamp 추출 */
-  const getAssetTimestampMs = (asset: MediaLibrary.Asset) => {
-    const created =
-      asset.creationTime && asset.creationTime > 0 ? asset.creationTime : null;
+  const matchesDateTimeFilter = useCallback(
+    (asset: MediaLibrary.Asset, currentFilter: FilterState) => {
+      const tsMs = getAssetTimestampMs(asset);
+      const { timeStart, timeEnd } = currentFilter;
+      const isOvernight = timeStart > timeEnd;
 
-    const modified =
-      asset.modificationTime && asset.modificationTime > 0
-        ? asset.modificationTime
-        : null;
+      if (!tsMs) return !isOvernight;
 
-    return created ?? modified;
-  };
+      const dateStartMs = dayStartMs(currentFilter.dateStart);
+      const dateEndNextMs = dayEndNextMs(currentFilter.dateEnd);
+      if (tsMs < dateStartMs || tsMs >= dateEndNextMs) return false;
+      if (!isOvernight) return inTimeWindow(tsMs, timeStart, timeEnd);
 
-  /** 날짜/시간 필터 검사 */
-  const matchesDateTimeFilter = (
-    asset: MediaLibrary.Asset,
-    currentFilter: FilterState,
-  ) => {
-    const tsMs = getAssetTimestampMs(asset);
-    const { timeStart, timeEnd } = currentFilter;
-    const isOvernight = timeStart > timeEnd;
-
-    if (!tsMs) return !isOvernight;
-
-    const dateStartMs = dayStartMs(currentFilter.dateStart);
-    const dateEndNextMs = dayEndNextMs(currentFilter.dateEnd);
-    if (tsMs < dateStartMs || tsMs >= dateEndNextMs) return false;
-    if (!isOvernight) return inTimeWindow(tsMs, timeStart, timeEnd);
-
-    const { firstMorningStartMs, lastEveningEndMs } = getOvernightDateBounds(
-      dateStartMs,
-      dateEndNextMs,
-    );
-    return (
-      (tsMs < lastEveningEndMs && inTimeWindow(tsMs, timeStart, 1439)) ||
-      (tsMs >= firstMorningStartMs && inTimeWindow(tsMs, 0, timeEnd))
-    );
-  };
+      const { firstMorningStartMs, lastEveningEndMs } = getOvernightDateBounds(
+        dateStartMs,
+        dateEndNextMs,
+      );
+      return (
+        (tsMs < lastEveningEndMs && inTimeWindow(tsMs, timeStart, 1439)) ||
+        (tsMs >= firstMorningStartMs && inTimeWindow(tsMs, 0, timeEnd))
+      );
+    },
+    [dayStartMs, dayEndNextMs],
+  );
 
   /** 페이지 1번 fetch */
-  const fetchAssetsPage = async (params?: {
-    after?: string | null;
-    first?: number;
-    createdAfter?: number;
-    createdBefore?: number;
-  }) => {
-    const result = await MediaLibrary.getAssetsAsync({
-      first: params?.first ?? FETCH_PAGE_SIZE,
-      mediaType: MediaLibrary.MediaType.photo,
-      after: params?.after ?? undefined,
-      sortBy: [MediaLibrary.SortBy.creationTime],
-      createdAfter: params?.createdAfter,
-      createdBefore: params?.createdBefore,
-    });
+  const fetchAssetsPage = useCallback(
+    async (params?: {
+      after?: string | null;
+      first?: number;
+      createdAfter?: number;
+      createdBefore?: number;
+    }) => {
+      const result = await MediaLibrary.getAssetsAsync({
+        first: params?.first ?? FETCH_PAGE_SIZE,
+        mediaType: MediaLibrary.MediaType.photo,
+        after: params?.after ?? undefined,
+        sortBy: [MediaLibrary.SortBy.creationTime],
+        createdAfter: params?.createdAfter,
+        createdBefore: params?.createdBefore,
+      });
 
-    updateTotalPhotos(result.totalCount ?? 0);
+      updateTotalPhotos(result.totalCount ?? 0);
 
-    /* 2026.04.15 기존 MediaLibrary fetch 결과를 즉시 SQLite에 업서트해 UI 로직을 건드리지 않고도 메타데이터를 누적하기 위해 추가 by June */
-    void upsertPhotoMetadataFromAssets(result.assets ?? []).catch((err) => {
-      console.log("photo metadata upsert error:", err);
-    });
+      /* 2026.04.15 기존 MediaLibrary fetch 결과를 즉시 SQLite에 업서트해 UI 로직을 건드리지 않고도 메타데이터를 누적하기 위해 추가 by June */
+      void upsertPhotoMetadataFromAssets(result.assets ?? []).catch((err) => {
+        console.log("photo metadata upsert error:", err);
+      });
 
-    return result;
-  };
-
-  /** asset → Photo 정규화 */
-  const hydrateAssetsToPhotos = async (
-    assets: MediaLibrary.Asset[],
-    /* 2026.05.26 Android의 경우 bulk getAssetsAsync가 location을 반환하지 않으므로 위치 필터가 필요한 경로에서만
-       per-asset getAssetInfoAsync를 호출해 location을 보강하기 위한 옵션 추가 by yen */
-    options?: { enrichLocationOnAndroid?: boolean },
-  ): Promise<Photo[]> => {
-    const shouldEnrichOnAndroid =
-      Platform.OS === "android" && !!options?.enrichLocationOnAndroid;
-
-    const base = await Promise.all(
-      assets.map(async (asset) => {
-        const takenAt =
-          asset.creationTime && asset.creationTime > 0
-            ? asset.creationTime
-            : asset.modificationTime && asset.modificationTime > 0
-              ? asset.modificationTime
-              : null;
-
-        /* iOS는 bulk asset에 location이 포함되므로 우선 그 값을 사용 */
-        const rawLoc = (asset as any).location;
-        let location: { latitude: number; longitude: number } | null = null;
-        if (
-          rawLoc &&
-          Number.isFinite(Number(rawLoc.latitude)) &&
-          Number.isFinite(Number(rawLoc.longitude))
-        ) {
-          location = {
-            latitude: Number(rawLoc.latitude),
-            longitude: Number(rawLoc.longitude),
-          };
-        }
-
-        /* Android에서 위치 필터가 적용된 경로에서만 추가 비용 감수하고 per-asset 보강 */
-        if (!location && shouldEnrichOnAndroid) {
-          try {
-            /* 2026.10.04 위치 메타만 필요하므로 iCloud 원본 다운로드 방지 by Claude */
-            const info = await MediaLibrary.getAssetInfoAsync(asset.id, {
-              shouldDownloadFromNetwork: false,
-            });
-            if (info?.location) {
-              const lat = Number(info.location.latitude);
-              const lon = Number(info.location.longitude);
-              if (Number.isFinite(lat) && Number.isFinite(lon)) {
-                location = { latitude: lat, longitude: lon };
-                /* 2026.10.04 복구 좌표 영속화 by Claude */
-                void updatePhotoCoordinatesByAssetIds([
-                  { assetId: asset.id, latitude: lat, longitude: lon },
-                ]).catch(() => {});
-              }
-            }
-          } catch {
-            // best-effort: skip on failure, photo will simply not match location filter
-          }
-        }
-
-        return {
-          uri: asset.uri,
-          assetId: asset.id,
-          takenAt,
-          location,
-          /* 2026.11.04 사진/스크린샷 세그먼트 필터용 by yen */
-          isScreenshot: isScreenshotAsset(asset),
-        };
-      }),
-    );
-    /* 2026.04.22 썸네일 리스트 단계에서는 원본 URI를 유지해 대량 localUri 변환으로 인한 메모리 피크를 줄이고 상세 진입 시점에만 고해상도 로드를 하도록 변경 by June */
-    return base;
-  };
+      return result;
+    },
+    [updateTotalPhotos],
+  );
 
   /** 위치 필터 */
   const applyLocationFilter = useCallback(
@@ -2536,18 +2532,6 @@ export default function HomeScreen() {
   ]);
 
   /** geocoding 필요 여부 판별 */
-  const shouldUseGeocoding = (
-    currentFilter: FilterState,
-    _mode: "initial" | "background" | "append" | "filter-reset",
-  ) => {
-    /* 2026.11.04 Screenshots 선택 중에는 위치 조건 무시 by yen */
-    const effectiveFilter = withLocationIgnoredForScreenshots(currentFilter);
-    const hasLocationFilter =
-      effectiveFilter.countries.length > 0 || effectiveFilter.cities.length > 0;
-    /* 2026.04.22 위치 필터가 실제로 사용될 때만 geocoding을 수행해 append/background에서 불필요한 메모리/CPU 사용을 줄이기 위해 정책을 단순화 by June */
-    return hasLocationFilter;
-  };
-
   /* 2026.05.06 사용자가 탭/스와이프로 선택한 단일 사진은 즉시 위치를 우선 보강해 체감 지연을 줄이기 위해 추가 by June */
   /* 2026.05.06 선택된 사진은 백그라운드 순서와 무관하게 즉시 위치를 보강해 상세 진입 직후 위치 공백 시간을 줄이기 위해 추가 by June */
   const prioritizePhotoLocation = useCallback(
@@ -2810,7 +2794,7 @@ export default function HomeScreen() {
         locationFollowUpInFlightRef.current = false;
       }
     },
-    [deriveVisiblePhotos],
+    [deriveVisiblePhotos, imagesWithLocation],
   );
 
   /* 2026.10.11 백그라운드 도시 해소 잔여 수 — 위치 선택기에 '정리 중 (n)' 표시용 by Claude
@@ -2924,7 +2908,7 @@ export default function HomeScreen() {
     } catch (err) {
       console.log("[FirstPageCity] error", err);
     }
-  }, [deriveVisiblePhotos]);
+  }, [deriveVisiblePhotos, imagesWithLocation]);
 
   /* 2026.04.15 iOS에서 ph:// URI를 file://(localUri)로 정규화해 RCTImageURLLoaders 충돌 에러를 회피하기 위해 추가 by June */
   const resolveDisplayUri = useCallback(async (uri: string) => {
@@ -2984,76 +2968,113 @@ export default function HomeScreen() {
     [],
   );
 
-  async function prepareAndStartSlideshow(params?: {
-    startIndex?: number;
-    sourceUris?: string[];
-  }) {
-    const currentUris =
-      params?.sourceUris && params.sourceUris.length > 0
-        ? params.sourceUris
-        : photosRef.current.map((photo) => photo.uri);
-    if (currentUris.length === 0) return;
+  const prepareAndStartSlideshow = useCallback(
+    async (params?: { startIndex?: number; sourceUris?: string[] }) => {
+      const currentUris =
+        params?.sourceUris && params.sourceUris.length > 0
+          ? params.sourceUris
+          : photosRef.current.map((photo) => photo.uri);
+      if (currentUris.length === 0) return;
 
-    const safeIndex = Math.min(
-      Math.max(params?.startIndex ?? 0, 0),
-      currentUris.length - 1,
-    );
-    const sourcePhoto =
-      photosRef.current.find((photo) => photo.uri === currentUris[safeIndex]) ??
-      photosRef.current[safeIndex];
-    /* 2026.11.30 첫 장을 미리 디코딩하는 동안 Play를 다시 눌러도 중복 시작하지 않도록 함 by yen */
-    if (slideshowStartingRef.current) return;
-    slideshowStartingRef.current = true;
-    slideshowRunTokenRef.current += 1;
-    const warmupToken = slideshowRunTokenRef.current;
-    const currentUri = currentUris[safeIndex];
-    /* 2026.11.30 첫 장 준비가 잠깐(250ms) 넘게 걸리면(큰 사진·느린 기기) 홈 화면에 '슬라이드쇼 준비 중' 카드를 표시.
+      const safeIndex = Math.min(
+        Math.max(params?.startIndex ?? 0, 0),
+        currentUris.length - 1,
+      );
+      const sourcePhoto =
+        photosRef.current.find(
+          (photo) => photo.uri === currentUris[safeIndex],
+        ) ?? photosRef.current[safeIndex];
+      /* 2026.11.30 첫 장을 미리 디코딩하는 동안 Play를 다시 눌러도 중복 시작하지 않도록 함 by yen */
+      if (slideshowStartingRef.current) return;
+      slideshowStartingRef.current = true;
+      slideshowRunTokenRef.current += 1;
+      const warmupToken = slideshowRunTokenRef.current;
+      const currentUri = currentUris[safeIndex];
+      /* 2026.11.30 첫 장 준비가 잠깐(250ms) 넘게 걸리면(큰 사진·느린 기기) 홈 화면에 '슬라이드쇼 준비 중' 카드를 표시.
        금방 끝나는 경우엔 카드가 깜박이지 않도록 바로 띄우지 않음 by yen */
-    const preparingCardTimer = setTimeout(
-      () => setSlideshowPreparing(true),
-      250,
-    );
-    try {
-      /* 2026.11.30 슬라이드쇼 화면을 열기 전에 첫 장의 표시 URI를 확정하고(iOS는 ph:// → 파일 경로) 같은 크기로 미리 디코딩.
+      const preparingCardTimer = setTimeout(
+        () => setSlideshowPreparing(true),
+        250,
+      );
+      try {
+        /* 2026.11.30 슬라이드쇼 화면을 열기 전에 첫 장의 표시 URI를 확정하고(iOS는 ph:// → 파일 경로) 같은 크기로 미리 디코딩.
          열린 뒤 디코딩하면 그동안 검은 화면이 보였음. 짧은 제한(1.5초)으로 먼저 열면 느린 기기에서 검은 화면이 남아,
          첫 장이 실제로 준비될 때까지 기다림(로드가 끝나지 않는 경우 대비 안전 상한만 둠) by yen */
-      await waitWithTimeout(
-        resolveViewerDetailUri(currentUri),
-        SLIDESHOW_PREP_TIMEOUT_MS,
-      ).catch(() => {});
-      const firstDisplayUri = await resolveDisplayUri(currentUri).catch(
-        () => currentUri,
-      );
-      await warmUpSlideshow(firstDisplayUri, WARMUP_WAIT_UNTIL_READY_MS);
-    } finally {
-      clearTimeout(preparingCardTimer);
-      slideshowStartingRef.current = false;
-    }
-    /* 미리 디코딩 중에 다른 동작(닫기 등)으로 세션이 바뀌었으면 시작하지 않음 */
-    if (warmupToken !== slideshowRunTokenRef.current) {
-      setSlideshowPreparing(false);
-      return;
-    }
-
-    setSlideshowPreparing(true);
-    try {
-      setViewerPhotoUris(currentUris);
-      setSlideshowPhotoUris(currentUris);
-
-      startSlideshow(safeIndex, currentUris);
-
-      /* 2026.06.03 슬라이드쇼 시작은 즉시성을 우선하고 위치 reverse geocode까지 기다리지는 않도록 현재 장 상세 URI만 짧게 준비 by Codex */
-      void waitWithTimeout(
-        resolveViewerDetailUri(currentUri),
-        SLIDESHOW_PREP_TIMEOUT_MS,
-      ).catch(() => {});
-      if (sourcePhoto) {
-        void prioritizePhotoLocation(sourcePhoto);
+        await waitWithTimeout(
+          resolveViewerDetailUri(currentUri),
+          SLIDESHOW_PREP_TIMEOUT_MS,
+        ).catch(() => {});
+        const firstDisplayUri = await resolveDisplayUri(currentUri).catch(
+          () => currentUri,
+        );
+        await warmUpSlideshow(firstDisplayUri, WARMUP_WAIT_UNTIL_READY_MS);
+      } finally {
+        clearTimeout(preparingCardTimer);
+        slideshowStartingRef.current = false;
       }
-    } finally {
-      setSlideshowPreparing(false);
-    }
-  }
+      /* 미리 디코딩 중에 다른 동작(닫기 등)으로 세션이 바뀌었으면 시작하지 않음 */
+      if (warmupToken !== slideshowRunTokenRef.current) {
+        setSlideshowPreparing(false);
+        return;
+      }
+
+      setSlideshowPreparing(true);
+      try {
+        setViewerPhotoUris(currentUris);
+        setSlideshowPhotoUris(currentUris);
+
+        startSlideshow(safeIndex, currentUris);
+
+        /* 2026.06.03 슬라이드쇼 시작은 즉시성을 우선하고 위치 reverse geocode까지 기다리지는 않도록 현재 장 상세 URI만 짧게 준비 by Codex */
+        void waitWithTimeout(
+          resolveViewerDetailUri(currentUri),
+          SLIDESHOW_PREP_TIMEOUT_MS,
+        ).catch(() => {});
+        if (sourcePhoto) {
+          void prioritizePhotoLocation(sourcePhoto);
+        }
+      } finally {
+        setSlideshowPreparing(false);
+      }
+    },
+    [
+      prioritizePhotoLocation,
+      resolveDisplayUri,
+      resolveViewerDetailUri,
+      startSlideshow,
+      waitWithTimeout,
+      warmUpSlideshow,
+    ],
+  );
+
+  const handleSlideshow = useCallback(() => {
+    void prepareAndStartSlideshow({
+      /* 2026.11.30 홈 상단 Play는 항상 그리드의 첫 사진부터 시작 — 기존에는 마지막으로 본 사진 위치(viewerIndexRef)가
+         남아 있어 뷰어를 닫고 홈에서 시작해도 그 사진부터 재생됐음. 뷰어의 Play는 보고 있는 사진부터(handleViewerPlayPress) by yen */
+      startIndex: 0,
+    });
+    console.log("Slideshow start");
+
+    void recordAnalyticsEvent("tap_slw_button", {
+      screen_name: "home",
+      slideshow_on: slideshowOn ? 1 : 0,
+      photo_count: photosRef.current.length,
+    });
+  }, [prepareAndStartSlideshow, slideshowOn]);
+  /* 2026.04.22 사진 뷰어 상단 Play 버튼에서 현재 보고 있는 인덱스부터 슬라이드쇼가 시작되도록 전용 핸들러를 추가 by June */
+  const handleViewerPlayPress = useCallback(() => {
+    const startIndex = viewerIndexRef.current ?? 0;
+    void prepareAndStartSlideshow({
+      startIndex,
+      sourceUris: viewerPhotoUris,
+    });
+
+    void recordAnalyticsEvent("tap_slideshow_button_from_viewer", {
+      screen_name: "home",
+      start_index: startIndex,
+      photo_count: photosRef.current.length,
+    });
+  }, [prepareAndStartSlideshow, viewerPhotoUris]);
 
   /* 2026.10.12 '사진 세트 확정 → 첫 화면 썸네일 20장 페인트 완료'까지의 실제 시간을 계측 —
      남은 지연이 데이터 경로인지 디코드/렌더인지 분리하기 위한 지표 by Claude */
@@ -3633,13 +3654,11 @@ export default function HomeScreen() {
       dayEndNextMs,
       dayStartMs,
       fetchAssetsPage,
-      hydrateAssetsToPhotos,
       imagesWithLocation,
       locationSearchPhaseLabels.enrich,
       locationSearchPhaseLabels.sort,
       locationSearchPhaseLabels.target,
       matchesDateTimeFilter,
-      shouldUseGeocoding,
       showLocationSearchPhaseText,
     ],
   );
@@ -3779,7 +3798,7 @@ export default function HomeScreen() {
       const nextBase = sortPhotosForDisplay(
         dedupePhotosByUri([...reusedPhotos, ...gapPhotos]),
       );
-      const nextVisible = deriveVisiblePhotos(nextBase, currentFilter);
+      const nextVisible = deriveVisiblePhotos(nextBase, currentFilter, true);
 
       await showLocationSearchPhaseText(locationSearchPhaseLabels.thumbnail);
       setPhotosAll(nextBase);
@@ -3828,12 +3847,14 @@ export default function HomeScreen() {
         isDateTimeCoverageTimeCompatible(previousBaseFilter, currentFilter) &&
         photosAllRef.current.length > 0
       ) {
+        const startMs = dayStartMs(currentFilter.dateStart);
+        const endMs = dayEndNextMs(currentFilter.dateEnd);
         const nextBase = photosAllRef.current.filter((photo) => {
           const ts = photo.takenAt;
           if (typeof ts !== "number" || !Number.isFinite(ts)) return true;
           return (
-            ts >= dayStartMs(currentFilter.dateStart) &&
-            ts < dayEndNextMs(currentFilter.dateEnd) &&
+            ts >= startMs &&
+            ts < endMs &&
             inTimeWindow(ts, currentFilter.timeStart, currentFilter.timeEnd)
           );
         });
@@ -3935,7 +3956,7 @@ export default function HomeScreen() {
           ...additionalSegments.flatMap((segment) => segment.photos),
         ]),
       );
-      const nextVisible = deriveVisiblePhotos(nextBase, currentFilter);
+      const nextVisible = deriveVisiblePhotos(nextBase, currentFilter, true);
 
       await showLocationSearchPhaseText(locationSearchPhaseLabels.thumbnail);
       void hydratePersistedDisplayUriCache(nextBase, "incremental-date-reload");
@@ -4109,11 +4130,9 @@ export default function HomeScreen() {
     [
       dayEndNextMs,
       dayStartMs,
-      hydrateAssetsToPhotos,
       imagesWithLocation,
       locationSearchPhaseLabels.enrich,
       locationSearchPhaseLabels.target,
-      shouldUseGeocoding,
       matchesDateTimeFilter,
       fetchAssetsPage,
       showLocationSearchPhaseText,
@@ -4548,9 +4567,9 @@ export default function HomeScreen() {
       }
     }
   }, [
-    filter,
     beginPhotoLoad,
-    buildBaseDateTimeFilter,
+    hasNextPage,
+    locationSearchPhaseLabels,
     formatFilterForLog,
     deriveVisiblePhotos,
     ensurePhotoPermission,
@@ -4755,9 +4774,8 @@ export default function HomeScreen() {
     [
       APPEND_TARGET_COUNT,
       beginPhotoLoad,
-      buildBaseDateTimeFilter,
+      collectPhotosForTarget,
       endCursor,
-      filter,
       deriveVisiblePhotos,
       ensurePhotoPermission,
       filterLoading,
@@ -5469,16 +5487,6 @@ export default function HomeScreen() {
   );
 
   // 하루 안의 시각 범위를 분 단위로 비교한다.
-  const inTimeWindow = (
-    tsMs: string | number | Date,
-    timeStart: number,
-    timeEnd: number,
-  ) => {
-    const local = new Date(tsMs);
-    const mins = local.getHours() * 60 + local.getMinutes();
-    return mins >= timeStart && mins <= timeEnd;
-  };
-
   /** 2026.03.26 By June */
   const fmtDateTime = (ms: string | number | Date | null | undefined) => {
     /* 2026.04.22 날짜 정보 없음 문구를 다국어 키로 전환해 메타 정보 미존재 케이스도 현지화되도록 수정 by June */
@@ -5669,7 +5677,7 @@ export default function HomeScreen() {
     (
       currentFilter: FilterState,
       entry: MediaKindCacheEntry,
-      preserveScroll = false,
+      { preserveScroll = false, sortedAndUnique = false } = {},
     ) => {
       if (
         matchingFilterKey(filterRef.current) !==
@@ -5679,7 +5687,11 @@ export default function HomeScreen() {
       /* 2026.11.15 표시 목록의 데이터 버전 기록 by yen */
       visibleListVersionRef.current = entry.version;
       dbDateTimePagingRef.current = { enabled: true, after: entry.after };
-      const visible = deriveVisiblePhotos(entry.photos, currentFilter);
+      const visible = deriveVisiblePhotos(
+        entry.photos,
+        currentFilter,
+        sortedAndUnique,
+      );
       photosAllRef.current = entry.photos;
       photosRef.current = visible;
       setPhotosAll(entry.photos);
@@ -5922,7 +5934,11 @@ export default function HomeScreen() {
      (인덱싱 중에는 판별 안 된 사진이 빠져 있거나 순서가 덜 채워져 있음) All은 판별과 무관하므로 그대로 둠 by yen */
   /* 2026.11.15 force: Others 판별(좌표/EXIF 백그라운드)이 끝났을 때도 현재 선택을 한 번 새로 고침 by yen */
   const refreshMediaKindAfterIndex = useCallback(
-    async (force = false, { afterDeletion = false } = {}) => {
+    async (
+      force = false,
+      deletion?: { retained?: Photo[]; expectedTotal?: number },
+    ) => {
+      const afterDeletion = !!deletion;
       if (!force && !listLoadedWhileIndexingRef.current) return;
       const currentFilter = filterRef.current;
       if (locationSearchWorkflowStatus !== "idle") return;
@@ -5949,10 +5965,13 @@ export default function HomeScreen() {
         const refreshLimit = refreshCountOnly
           ? FILTER_RESET_TARGET_COUNT
           : Math.max(FILTER_RESET_TARGET_COUNT, photosRef.current.length);
+        // Keyset paging uses values, so the cursor remains valid even if its
+        // asset was deleted. Refill only the holes in a verified, current page.
+        const retained = deletion?.retained;
         const result = await tryLoadPhotosFromDbForDateTime(
           currentFilter,
-          refreshLimit,
-          null,
+          refreshLimit - (retained?.length ?? 0),
+          retained ? dbDateTimePagingRef.current.after : null,
           afterDeletion
             ? () => requestId !== photoLoadRequestIdRef.current
             : undefined,
@@ -5971,9 +5990,18 @@ export default function HomeScreen() {
           publishMatchingCount(currentFilter, result.matchingTotalCount);
           return;
         }
+        if (
+          retained &&
+          (readVersion !== dataVersionRef.current ||
+            result.matchingTotalCount !== deletion?.expectedTotal)
+        )
+          return;
+        const refreshed = retained
+          ? mergeDbPhotoPage(retained, result.photos)
+          : result.photos;
         const entry: MediaKindCacheEntry = {
           version: readVersion,
-          photos: result.photos,
+          photos: refreshed,
           after: result.nextAfter,
           hasNextPage: result.dbHasMore,
           totalCount: result.totalCount > 0 ? result.totalCount : null,
@@ -5986,10 +6014,13 @@ export default function HomeScreen() {
         }
         /* 대기 중이었다면 여기서 끝내고 결과(없으면 빈 안내)를 표시 */
         stopMediaKindIndexWait();
-        applyMediaKindEntry(currentFilter, entry, true);
+        applyMediaKindEntry(currentFilter, entry, {
+          preserveScroll: true,
+          sortedAndUnique: true,
+        });
         console.log("[MediaKind] refreshed after indexing", {
           kind: mediaKindsKey(currentFilter.mediaKinds),
-          count: result.photos.length,
+          count: refreshed.length,
         });
         return true;
       } catch (error) {
@@ -6574,31 +6605,21 @@ export default function HomeScreen() {
         : null;
 
   const gridHeight = useRef(0);
-  const [range, setRange] = useState({ start: 0, end: 0 });
-  const updateRange = useCallback((y: number, height: number) => {
-    const next = visibleGridRange(y, height, GRID_LAYOUT);
-    setRange((prev) =>
-      prev.start === next.start && prev.end === next.end ? prev : next,
-    );
-  }, []);
-  const visibleIds = useMemo(
-    () =>
-      photos
-        .slice(range.start, range.end)
-        .flatMap((photo) => (photo.assetId ? [photo.assetId] : [])),
-    [photos, range],
-  );
   const selection = usePhotoSelection({
     filterKey: JSON.stringify([activeMatchingFilterKey, photoPermissionDenied]),
     disabled:
       isMainInteractionBlocked || filterLoading || refreshing || slideshowOn,
-    visibleIds,
+    photos,
     readMatches: async (selectedIds) => {
       if (activeMatchingFilterKey !== matchingFilterKey(filterRef.current)) {
         return null;
       }
-      const loaded = new Set(photosRef.current.map((photo) => photo.assetId));
-      if (selectedIds.some((id) => !loaded.has(id))) return null;
+      const missing = new Set(selectedIds);
+      for (const photo of photosRef.current) {
+        if (photo.assetId) missing.delete(photo.assetId);
+        if (!missing.size) break;
+      }
+      if (missing.size) return null;
       if (!dbDateTimePagingRef.current.enabled) {
         return new Set(selectedIds);
       }
@@ -6623,6 +6644,11 @@ export default function HomeScreen() {
       const removed = new Set(ids);
       const keep = (photo: Photo) =>
         !photo.assetId || !removed.has(photo.assetId);
+      const base = photosAllRef.current;
+      const currentFilter = filterRef.current;
+      const count = matchingPhotoCountRef.current;
+      const version = dataVersionRef.current;
+      const paging = dbDateTimePagingRef.current;
       setMapPhotos((items) => items.filter(keep));
       oldestGalleryDateResolvedRef.current = false;
       lastLoadedBaseFilterRef.current = null;
@@ -6630,14 +6656,33 @@ export default function HomeScreen() {
       // Replace the loaded range once, without briefly collapsing the grid.
       let replaced = false;
       try {
-        await markPhotoMetadataDeletedByAssetIds(ids);
+        const deletedRows = await markPhotoMetadataDeletedByAssetIds(ids);
+        const canReuse =
+          paging.enabled &&
+          paging.after &&
+          paging === dbDateTimePagingRef.current &&
+          base === photosAllRef.current &&
+          base.length === photosRef.current.length &&
+          currentFilter === filterRef.current &&
+          count?.filterKey === matchingFilterKey(currentFilter) &&
+          count.total !== null &&
+          count.total >= base.length &&
+          !listLoadedWhileIndexingRef.current &&
+          visibleListVersionRef.current === version &&
+          dataVersionRef.current === version + 1 &&
+          deletedRows === removed.size;
+        const retained = canReuse ? base.filter(keep) : undefined;
         invalidateMediaKindCache();
         void refreshDbPlaceOptions();
         if (dbDateTimePagingRef.current.enabled) {
-          replaced =
-            (await refreshMediaKindAfterIndex(true, {
-              afterDeletion: true,
-            })) === true;
+          const refill =
+            retained &&
+            base.length - retained.length === removed.size &&
+            count &&
+            count.total !== null
+              ? { retained, expectedTotal: count.total - removed.size }
+              : {};
+          replaced = (await refreshMediaKindAfterIndex(true, refill)) === true;
         }
       } finally {
         if (!replaced) {
@@ -6652,10 +6697,16 @@ export default function HomeScreen() {
       if (!replaced) await reloadPhotosForFilterRef.current();
     },
   });
-  const { selected, toggle } = selection;
+  const { selected, toggle, updateRange } = selection;
   const selectPhoto = useCallback(
     (id: string) => {
-      updateRange(photoGridScrollOffsetRef.current, gridHeight.current);
+      updateRange(
+        visibleGridRange(
+          photoGridScrollOffsetRef.current,
+          gridHeight.current,
+          GRID_LAYOUT,
+        ),
+      );
       toggle?.(id);
     },
     [toggle, updateRange],
@@ -6822,7 +6873,13 @@ export default function HomeScreen() {
                 data={photoPermissionDenied ? [] : photos}
                 onLayout={({ nativeEvent: { layout } }) => {
                   gridHeight.current = layout.height;
-                  updateRange(photoGridScrollOffsetRef.current, layout.height);
+                  updateRange(
+                    visibleGridRange(
+                      photoGridScrollOffsetRef.current,
+                      layout.height,
+                      GRID_LAYOUT,
+                    ),
+                  );
                 }}
                 numColumns={numColumns}
                 /* 2026.04.22 index key 사용 시 append/재정렬 구간에서 셀 재생성이 과도해져 스크롤 안정성이 저하될 수 있어 URI 우선 key로 변경 by June */
@@ -6982,7 +7039,13 @@ export default function HomeScreen() {
                   photoGridScrollOffsetRef.current = y;
                   gridHeight.current = layoutMeasurement.height;
                   if (selection.active) {
-                    updateRange(y, layoutMeasurement.height);
+                    updateRange(
+                      visibleGridRange(
+                        y,
+                        layoutMeasurement.height,
+                        GRID_LAYOUT,
+                      ),
+                    );
                   }
                   if (y !== previousY) markHomeInteraction();
                   const distanceFromEnd =
@@ -7346,9 +7409,9 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 3,
     right: 3,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     borderWidth: 1.5,
     borderColor: "#fff",
     backgroundColor: "rgba(0,0,0,0.28)",
