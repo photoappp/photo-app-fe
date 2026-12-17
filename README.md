@@ -84,13 +84,22 @@ npm test
 - The location selector lists indexed countries and cities in separate columns, with 15-point text for the title, column headings, and list items. When photos without location data are present, **Others (No Location)** appears last in the country column in every language. Selected or pressed list items use the same light-blue highlight as the date and time wheels. **All Locations** selects all countries and cities in the draft. Tapping a selected country removes it and any cities unique to it. Tapping a selected city removes only that city. **Search** applies the selection. Android Back dismisses the open selector and discards the draft. Normal Back navigation resumes after the dismissal transition.
 - The date and time sheets share the same header spacing, 21-point wheel values, and 15-point preset labels. A selected paired preset uses a pale blue background with blue text and border. Unselected paired presets use a neutral background. Each sheet keeps its All and Search actions together below the controls. Both use a 44-point minimum height and a regular white 15-point label. All Dates uses a slightly lighter blue-to-purple gradient than Search. The All label turns yellow when selected and returns to white when the draft leaves that selection. Pressing either action darkens its gradient and makes the label bold. A selected All label stays yellow during the press. Disabled Search uses gray. While **All Dates** resolves the oldest photo date, **Search** keeps its current appearance and waits before accepting a tap.
 
+After a confirmed deletion, Home requests a 100 ms fade for outgoing views when photos remain and the native app is active. A multi-column list can replace several rows when a single photo disappears. The fade is intended to soften the gap while replacement thumbnails paint. It does not delay deletion or change the photo IDs used for selection.
+
+## Settings and accessibility
+
+- **User Data → Total Photos** queries the photo library when the native screen gains focus. It counts photos the app can access, including only the permitted subset under limited access. A dash appears while the count is pending or unavailable. Home uses the count returned by each search and never writes that value to **Total Photos**.
+- The seven-language picker expands within the Settings list. Each option is 48 layout units high. The slideshow interval accepts whole seconds from 1 to 60. Leaving an empty field restores the last valid value.
+- The photo viewer has a larger share touch target and localized accessibility labels for close and delete. The reward popup also labels its close button.
+
 ## PicQly Pro
 
 **Settings → Upgrade to Pro**, directly below **User Data**, opens the Shop in all seven app languages. A single purchase removes the Settings banner and grants permanent map and location search access. The row reads **PicQly Pro** when owned. Free users keep the existing rewarded access. The Shop does not show a banner.
 
 - Configure `picqly_pro_lifetime` in both stores with a US base price of **US$4.99**. Use a Google Play one-time product with a backward-compatible buy option and an App Store Connect non-consumable. There is no subscription, consumption or cross-store account sync. Store registration is separate from the code change.
 - On December 17, 2026, Google Play Console showed no one-time products for `com.photoapp.fe` and required a build with `com.android.vending.BILLING` before product creation. The local merged Android manifest includes the permission. The next step is to manually upload a new billing-enabled AAB with an unused version code to internal testing, then check **Monetize with Play → One-time products** after processing. Earlier builds without the Shop cannot purchase Pro.
-- During implementation, `:picqly-pro:compileReleaseKotlin` and `:app:processReleaseMainManifest` succeeded with Play Billing 9.2.1. These tasks did not produce a Shop APK or AAB. iOS compilation, store registration and on-device transactions remain unverified.
+- The initial Kotlin and manifest checks used Play Billing 9.2.1. A subsequent local build from `ebaf705` produced the signed Android 1.0.4 (40) APK and AAB with Pro, live ads, UMP and a two-hour reward. These artifacts predate the UI and photo-count fixes below. Store registration, successful purchases and iOS compilation remain unverified.
+- Closing the Shop clears its quote and status message. The purchase button keeps its localized accessibility label when disabled. Android balances line breaks in the caption and benefits, and French keeps short phrases together.
 - The Shop displays the store's localized price, labels bare US and Canadian dollars, and disables checkout without a price or confirmed ownership status. A confirmed price change requires a new tap. **Restore Purchases** checks the current store account, even when the price is unavailable.
 - `lib/proStore.ts` serializes purchase, restore and foreground checks. Returning to the app refreshes ownership and visible Shop prices without initiating checkout. Query errors preserve the last confirmed entitlement. Pending purchases do not grant access. An empty Apple entitlement query alone cannot resolve a deferred approval.
 - `modules/pro` requires a new native build. Android uses Play Billing 9.2.1, verifies the signed purchase locally, saves it before acknowledgement and excludes the receipt preferences from backup and transfer. iOS uses StoreKit 2 verified transactions, current entitlements and unfinished transactions. There is no server-side receipt verifier.
@@ -116,6 +125,8 @@ After the UMP privacy form closes, an eligible replacement load can resume once 
 The wrapper does not expose a native disposal API for individual rewarded instances or a terminal signal for a dismissal without an earned callback. The original reward callback stays eligible on that path. Native instance cleanup, long-session resource use, late reward delivery and Android navigation-bar visibility throughout ad playback and return require device verification.
 
 ### Settings banner
+
+On Android the banner keeps its layout space but stays transparent and non-interactive until the first successful load for the current request and two animation frame callbacks. A late callback from a previous request cannot reveal its replacement. SDK refreshes keep the loaded view visible. The frame callbacks allow time for native layout but do not confirm that the creative has painted.
 
 For free users outside the Shop, the native Settings footer reserves 90 layout units plus the bottom safe area. The adaptive banner uses the measured inner width. A compatible loaded view stays mounted while temporarily hidden. A banner that no longer fits is removed before a narrower one is requested. The web preview has no banner.
 
@@ -166,6 +177,14 @@ The EAS pre-install hook runs `scripts/check-store-ads.cjs`. The local version m
 The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loopback address. In a compatible development preview it simulates ad completion in the visible tab and keeps the unlock in memory until expiry or reload. This flag does not resolve the native imports described under Local development.
 
 ## Checks
+
+On December 17, 2026, Galaxy Jump2 testing covered the release APK and a later QA APK with test ads. The checks included seven-language Shop layouts, the language picker, restore with no purchases, scrolling, selection, batch and individual deletion of three QA images, a test banner and a rewarded ad. The map showed the test marker, roads and place names. The reward prompt returned when checked about 73 seconds after closing the ad on the one-minute QA build. The exact expiry time and the full UMP form flow were not verified.
+
+Recordings showed a brief grid placeholder after batch deletion and a dark frame in the banner area. The photo-count correction, deletion fade and Android banner visibility changes came after this device run. Recheck those changes on a new QA build with test ads. Compare **Total Photos** before and after narrowing a search, inspect the grid frame by frame after deleting test images, and check the banner when returning from the Shop.
+
+The follow-up cleanup replaced the Home page-loading hook with `fetchAssetsPage`. The paging test distinguishes the library count from the filtered count. The banner tests check first load, refresh failure and stale callbacks. All 34 Node tests, Expo lint, Prettier and TypeScript with unused-local and unused-parameter checks passed.
+
+After QA, the Galaxy Jump2 was restored to the original 1.0.4 (40) release APK and its SHA-256 matched the original file. The December 16 QA APKs from `bad70de` and `4478953` were removed locally. Their build records and the December 17 two-minute and one-minute QA APKs were retained.
 
 On December 17, 2026, the Shop cleanup removed the unused public export of the internal price quote type and the redundant Settings translation key for the Pro row. The row reads its label from the seven Shop translations. All 33 Node tests passed, including eight Pro tests. Expo lint, Prettier and TypeScript with unused-local and unused-parameter checks passed. This cleanup did not include a native build or device QA.
 

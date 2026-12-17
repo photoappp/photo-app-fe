@@ -15,7 +15,7 @@ const now = () => performance.now();
 type Request = { id: number; width: number; issued: boolean; loaded: boolean };
 type Snapshot = {
   owner: symbol | null;
-  request: Pick<Request, "id" | "width"> | null;
+  request: Pick<Request, "id" | "width" | "loaded"> | null;
   visible: boolean;
   notice: boolean;
 };
@@ -202,12 +202,14 @@ class SettingsBanner {
     if (
       previous.owner !== this.owner ||
       previous.request?.id !== this.request?.id ||
+      previous.request?.loaded !== this.request?.loaded ||
       previous.visible !== visible ||
       previous.notice !== notice
     ) {
       const request = this.request && {
         id: this.request.id,
         width: this.request.width,
+        loaded: this.request.loaded,
       };
       this.snapshot = { owner: this.owner, request, visible, notice };
       this.listeners.forEach((listener) => listener());

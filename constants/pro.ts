@@ -95,8 +95,8 @@ export const PRO_TEXT = {
   fr: {
     upgrade: "Passer à Pro",
     shop: "Boutique",
-    intro: "Un seul paiement pour un accès à vie",
-    ads: "Sans bannière publicitaire dans les réglages",
+    intro: "Un seul paiement pour un accès\u00a0à\u00a0vie",
+    ads: "Sans bannière publicitaire dans les\u00a0réglages",
     map: "Photos sur la carte en illimité",
     location: "Recherche par lieu illimitée",
     buy: "Acheter",

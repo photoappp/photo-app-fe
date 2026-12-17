@@ -165,7 +165,7 @@ export function createProStore(store: Store | null) {
     shop(open: boolean) {
       visible = open;
       if (open) void run("refresh");
-      else update({ quote: null });
+      else update({ quote: null, notice: null });
     },
     buy: (quote: Quote) => run("buy", quote),
     restore: () => run("restore"),

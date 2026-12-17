@@ -1,4 +1,3 @@
-import { useCallback } from "react";
 import * as MediaLibrary from "expo-media-library";
 import { Platform } from "react-native";
 import type { Photo } from "@/types/Photo";
@@ -13,35 +12,27 @@ import {
   upsertPhotoMetadataFromAssets,
 } from "./photoMetadataSync";
 export const FETCH_PAGE_SIZE = 30;
-export function useAssetPageLoader(updateTotalPhotos: (count: number) => void) {
-  /** 페이지 1번 fetch */
-  return useCallback(
-    async (params?: {
-      after?: string | null;
-      first?: number;
-      createdAfter?: number;
-      createdBefore?: number;
-    }) => {
-      const result = await MediaLibrary.getAssetsAsync({
-        first: params?.first ?? FETCH_PAGE_SIZE,
-        mediaType: MediaLibrary.MediaType.photo,
-        after: params?.after ?? undefined,
-        sortBy: [MediaLibrary.SortBy.creationTime],
-        createdAfter: params?.createdAfter,
-        createdBefore: params?.createdBefore,
-      });
+export async function fetchAssetsPage(params?: {
+  after?: string | null;
+  first?: number;
+  createdAfter?: number;
+  createdBefore?: number;
+}) {
+  const result = await MediaLibrary.getAssetsAsync({
+    first: params?.first ?? FETCH_PAGE_SIZE,
+    mediaType: MediaLibrary.MediaType.photo,
+    after: params?.after ?? undefined,
+    sortBy: [MediaLibrary.SortBy.creationTime],
+    createdAfter: params?.createdAfter,
+    createdBefore: params?.createdBefore,
+  });
 
-      updateTotalPhotos(result.totalCount ?? 0);
+  // Index this page without blocking display or changing the library-wide count.
+  void upsertPhotoMetadataFromAssets(result.assets ?? []).catch((err) => {
+    console.log("photo metadata upsert error:", err);
+  });
 
-      /* 2026.04.15 기존 MediaLibrary fetch 결과를 즉시 SQLite에 업서트해 UI 로직을 건드리지 않고도 메타데이터를 누적하기 위해 추가 by June */
-      void upsertPhotoMetadataFromAssets(result.assets ?? []).catch((err) => {
-        console.log("photo metadata upsert error:", err);
-      });
-
-      return result;
-    },
-    [updateTotalPhotos],
-  );
+  return result;
 }
 /** asset → Photo 정규화 */
 export const hydrateAssetsToPhotos = async (

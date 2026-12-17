@@ -162,8 +162,11 @@ test("a due retry waits for foreground, consent and connectivity", () => {
 test("SDK refresh failures and compatible widths keep a successful view", () => {
   const h = harness();
   const id = h.issue();
+  assert.equal(h.banner.read().request.loaded, false);
   h.banner.loaded(id, { width: 360, height: 50 });
+  assert.equal(h.banner.read().request.loaded, true);
   h.fail(id);
+  assert.equal(h.banner.read().request.loaded, true);
   h.layout(600);
   h.advance(90000);
   assert.equal(h.banner.read().request.id, id);
@@ -172,4 +175,6 @@ test("SDK refresh failures and compatible widths keep a successful view", () => 
   h.banner.removed(h.banner.read().owner);
   assert.equal(h.banner.read().request.width, 320);
   assert.notEqual(h.issue(), id);
+  h.banner.loaded(id, { width: 360, height: 50 });
+  assert.equal(h.banner.read().request.loaded, false);
 });

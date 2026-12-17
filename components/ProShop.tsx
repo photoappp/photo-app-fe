@@ -44,6 +44,7 @@ export default function ProShop({ back }: { back: () => void }) {
     }, [back]),
   );
   const disabled = owned || pending || busy || !quote || !known;
+  const purchaseLabel = owned ? t.owned : pending ? t.pending : t.buy;
   const retry = !known || (!quote && !owned) || notice === "failed";
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
@@ -77,7 +78,10 @@ export default function ProShop({ back }: { back: () => void }) {
             />
             <View style={{ flex: 1 }}>
               <Text style={[s.bold, ink]}>PicQly Pro</Text>
-              <Text style={[s.caption, { color: colors.secondary }]}>
+              <Text
+                textBreakStrategy="balanced"
+                style={[s.caption, { color: colors.secondary }]}
+              >
                 {t.intro}
               </Text>
             </View>
@@ -90,7 +94,9 @@ export default function ProShop({ back }: { back: () => void }) {
                   size={20}
                   color={accent}
                 />
-                <Text style={[s.feature, ink]}>{label}</Text>
+                <Text textBreakStrategy="balanced" style={[s.feature, ink]}>
+                  {label}
+                </Text>
               </View>
             ))}
           </View>
@@ -110,16 +116,15 @@ export default function ProShop({ back }: { back: () => void }) {
           <Pressable
             accessibilityRole="button"
             disabled={disabled}
-            accessibilityState={{ disabled, busy }}
+            accessibilityLabel={purchaseLabel}
+            accessibilityState={{ disabled, busy: busy || undefined }}
             onPress={() => quote && proStore.buy(quote)}
             style={({ pressed }) => [
               s.purchase,
               { opacity: pressed ? 0.75 : disabled && !owned ? 0.65 : 1 },
             ]}
           >
-            <Text style={[s.bold, { color: "#fff" }]}>
-              {owned ? t.owned : pending ? t.pending : t.buy}
-            </Text>
+            <Text style={[s.bold, { color: "#fff" }]}>{purchaseLabel}</Text>
           </Pressable>
         </View>
         {notice && (

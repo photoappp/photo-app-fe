@@ -47,6 +47,7 @@ import {
   Easing,
   FlatList,
   Image,
+  LayoutAnimation,
   Linking,
   ListRenderItem,
   Modal,
@@ -123,7 +124,7 @@ import {
   hydrateAssetsToPhotos,
   mapDbRowsToPhotos,
   oldestCursorOfPhotos,
-  useAssetPageLoader,
+  fetchAssetsPage,
 } from "@/lib/services/photoAssetPages";
 import { syncPhotoMetadataInBackground } from "@/lib/services/photoMetadataSync";
 /* 2026.10.04 좌표→국가 오프라인 판별(폴리곤) — 국가 표기는 지오코더 대신 이걸 우선 사용 by Claude */
@@ -203,6 +204,20 @@ const screenHeight = Dimensions.get("window").height;
 const horizontalPadding = 4;
 const imageMargin = 2;
 const numColumns = 5;
+
+// Multi-column FlatList keys each row by all its URIs. A deletion can
+// replace every row below it before the cached images paint. Fade outgoing
+// views only, keeping the new cells keyed to the correct photos.
+function fadeDeletedRows() {
+  if (Platform.OS === "web" || AppState.currentState !== "active") return;
+  LayoutAnimation.configureNext({
+    duration: 100,
+    delete: {
+      type: LayoutAnimation.Types.easeOut,
+      property: LayoutAnimation.Properties.opacity,
+    },
+  });
+}
 // 실제로 쓸 수 있는 폭: 화면 - (바깥 24 + 안쪽 horizontalPadding) * 2
 const usableWidth = screenWidth - (24 + horizontalPadding) * 2;
 // 이 usableWidth 기준으로 5등분 + margin
@@ -440,12 +455,8 @@ export default function HomeScreen() {
   const { t, language } = useI18n();
   //	const { userData, updateUserData } = useUserData();
 
-  const {
-    incrementDateFilter,
-    incrementTimeFilter,
-    incrementLocationFilter,
-    updateTotalPhotos,
-  } = useUserData();
+  const { incrementDateFilter, incrementTimeFilter, incrementLocationFilter } =
+    useUserData();
 
   useEffect(() => {
     navigation.setOptions({ headerShown: false });
@@ -1746,8 +1757,6 @@ export default function HomeScreen() {
 
     return updated;
   }, []);
-
-  const fetchAssetsPage = useAssetPageLoader(updateTotalPhotos);
 
   /* 2026.10.19 DB 경로가 위치 조건을 이미 SQL로 처리했으면 JS에서 다시 거르지 않는다.
      (MediaLibrary 폴백으로 들어온 사진은 SQL을 거치지 않았으므로 그때만 JS 필터 적용) by Claude */
@@ -3092,7 +3101,6 @@ export default function HomeScreen() {
       };
     },
     [
-      fetchAssetsPage,
       imagesWithLocation,
       locationSearchPhaseLabels.enrich,
       locationSearchPhaseLabels.sort,
@@ -3551,7 +3559,6 @@ export default function HomeScreen() {
       imagesWithLocation,
       locationSearchPhaseLabels.enrich,
       locationSearchPhaseLabels.target,
-      fetchAssetsPage,
       showLocationSearchPhaseText,
     ],
   );
@@ -5431,6 +5438,7 @@ export default function HomeScreen() {
         }
         /* 대기 중이었다면 여기서 끝내고 결과(없으면 빈 안내)를 표시 */
         stopMediaKindIndexWait();
+        if (afterDeletion && refreshed.length > 0) fadeDeletedRows();
         applyMediaKindEntry(currentFilter, entry, {
           preserveScroll: true,
           sortedAndUnique: true,
@@ -6096,6 +6104,7 @@ export default function HomeScreen() {
           invalidateMediaKindCache();
           photosAllRef.current = photosAllRef.current.filter(keep);
           photosRef.current = photosRef.current.filter(keep);
+          if (photosRef.current.length > 0) fadeDeletedRows();
           setPhotosAll(photosAllRef.current);
           setPhotos(photosRef.current);
           publishMatchingCount(filterRef.current, null);

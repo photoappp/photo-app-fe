@@ -16,7 +16,6 @@ const code = ts.transpileModule(source, {
 function load(getAssetsAsync, onRows) {
   const api = {};
   const modules = {
-    react: { useCallback: (f) => f },
     "expo-media-library": {
       getAssetsAsync,
       MediaType: { photo: "photo" },
@@ -32,22 +31,21 @@ function load(getAssetsAsync, onRows) {
 }
 test("paging forwards the cursor and date window and indexes each successful page once", async () => {
   const calls = [],
-    totals = [],
     rows = [];
   const page = { assets: [{ id: "asset" }], totalCount: 42, endCursor: "next" };
   const api = load(
     async (options) => {
       calls.push(options);
       if (calls.length === 3) throw Error("read failed");
-      return page;
+      return options.createdAfter ? { ...page, totalCount: 7 } : page;
     },
     async (assets) => rows.push(assets),
   );
-  const fetchPage = api.useAssetPageLoader((n) => totals.push(n));
+  const fetchPage = api.fetchAssetsPage;
   const first = await fetchPage();
   assert.equal(calls[0].first, 30);
   assert.equal(calls[0].after, undefined);
-  await fetchPage({
+  const filtered = await fetchPage({
     after: first.endCursor,
     first: 12,
     createdAfter: 1,
@@ -66,7 +64,8 @@ test("paging forwards the cursor and date window and indexes each successful pag
   );
   await assert.rejects(fetchPage(), /read failed/);
   assert.equal(calls.length, 3);
-  assert.deepEqual(totals, [42, 42]);
+  assert.equal(first.totalCount, 42);
+  assert.equal(filtered.totalCount, 7);
   assert.deepEqual(rows, [page.assets, page.assets]);
 });
 test("the oldest cursor resolves tied timestamps and ignores the zero GPS sentinel", () => {

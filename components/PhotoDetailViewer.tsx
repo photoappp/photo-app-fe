@@ -20,6 +20,7 @@ import {
 import { Image as ExpoImage } from "expo-image";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
 import { Text } from "@/components/FixedText";
+import { useI18n } from "@/components/context/useI18n";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import IconPlay from "@/assets/icons/ic_play.svg";
@@ -140,6 +141,7 @@ export default function PhotoDetailViewer({
   slideshow = false,
 }: Props) {
   const insets = useSafeAreaInsets();
+  const { t } = useI18n();
 
   const Header = useMemo(() => {
     const PhotoDetailViewerHeader = () => (
@@ -176,7 +178,12 @@ export default function PhotoDetailViewer({
             <View style={styles.primarySlotPlaceholder} />
           )}
           {showCloseButton ? (
-            <TouchableOpacity onPress={onRequestClose} style={styles.closeBtn}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t("filterClose")}
+              onPress={onRequestClose}
+              style={styles.closeBtn}
+            >
               <Text style={styles.closeTxt}>✕</Text>
             </TouchableOpacity>
           ) : (
@@ -194,6 +201,7 @@ export default function PhotoDetailViewer({
     primaryButtonMode,
     showPrimaryButton,
     showCloseButton,
+    t,
   ]);
 
   const Footer = useMemo(() => {
@@ -206,7 +214,11 @@ export default function PhotoDetailViewer({
           colors={["rgba(0,0,0,0)", "rgba(0,0,0,0.35)", "rgba(0,0,0,0.7)"]}
           style={styles.footerGradient}
         />
-        <TouchableOpacity onPress={onPressShare}>
+        <TouchableOpacity
+          onPress={onPressShare}
+          hitSlop={8}
+          accessibilityRole="button"
+        >
           <Ionicons name="share-outline" size={24} color="#fff" />
         </TouchableOpacity>
         <View style={styles.metaWrap}>
@@ -216,7 +228,12 @@ export default function PhotoDetailViewer({
           ) : null}
         </View>
         {onPressDelete && Platform.OS !== "web" ? (
-          <TouchableOpacity onPress={onPressDelete} hitSlop={8}>
+          <TouchableOpacity
+            onPress={onPressDelete}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={t("delete")}
+          >
             <Ionicons name="trash-outline" size={24} color="#fff" />
           </TouchableOpacity>
         ) : (
@@ -226,7 +243,7 @@ export default function PhotoDetailViewer({
     );
     PhotoDetailViewerFooter.displayName = "PhotoDetailViewerFooter";
     return PhotoDetailViewerFooter;
-  }, [dateText, insets.bottom, locationText, onPressDelete, onPressShare]);
+  }, [dateText, insets.bottom, locationText, onPressDelete, onPressShare, t]);
 
   /* 2026.12.01 사진 보기 ↔ 슬라이드쇼 전환 시 홈 화면이 잠깐 보이던 문제 수정(Android).
      두 화면이 서로 다른 Modal이라, 전환할 때 이전 Modal이 바로 닫히고 새 Modal이 페이드로 열리는 사이 홈이 드러났음.

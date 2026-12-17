@@ -35,11 +35,26 @@ export default function BottomBannerAd({
     if (!state.request && state.owner === owner) placement.removed(owner);
   }, [owner, state.owner, state.request]);
 
-  if (Platform.OS === "web") return null;
   const ownsView = state.owner === owner && allowed;
   const request = ownsView ? state.request : null;
+  const loadedId = request?.loaded ? request.id : null;
+  const [paintId, setPaintId] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (Platform.OS !== "android" || loadedId === null) return;
+    // onAdLoaded also triggers native sizing. Allow a frame for that layout
+    // before revealing the WebView. Stale callbacks cannot reveal a new ad.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setPaintId(loadedId));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [loadedId]);
+
+  if (Platform.OS === "web") return null;
   const visible = focused && state.visible && ownsView;
   const fits = visible && request && request.width <= width;
+  // Keep the native view measured while Android prepares its first frame.
+  // SDK refreshes retain the already visible creative.
+  const ready = fits && (Platform.OS !== "android" || request.id === paintId);
 
   return (
     <View
@@ -57,10 +72,10 @@ export default function BottomBannerAd({
       >
         {request && (
           <View
-            style={{ display: fits ? "flex" : "none" }}
-            pointerEvents={fits ? "auto" : "none"}
-            accessibilityElementsHidden={!fits}
-            importantForAccessibility={fits ? "auto" : "no-hide-descendants"}
+            style={{ display: fits ? "flex" : "none", opacity: ready ? 1 : 0 }}
+            pointerEvents={ready ? "auto" : "none"}
+            accessibilityElementsHidden={!ready}
+            importantForAccessibility={ready ? "auto" : "no-hide-descendants"}
           >
             <BannerAd
               key={request.id}

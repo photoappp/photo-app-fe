@@ -15,6 +15,17 @@ runInNewContext(
   { exports: api },
 );
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+test("reopening Shop clears the previous restore notice and reloads pricing", async () => {
+  const { store } = await shop();
+  await store.restore();
+  assert.equal(store.snapshot().notice, "none");
+  store.shop(false);
+  assert.equal(store.snapshot().quote, null);
+  store.shop(true);
+  await settle();
+  assert.equal(store.snapshot().notice, null);
+  assert.equal(store.snapshot().quote, original);
+});
 const original = {
   currency: "USD",
   price: "$1.99",
