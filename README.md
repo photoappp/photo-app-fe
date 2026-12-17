@@ -16,7 +16,7 @@ Android Studio Device Streaming generates a local device-list cache. Keep it out
    npm run ios
    ```
 
-   For an already installed development build, use `npm start -- --dev-client`. The native photo-sync module and Google Mobile Ads require a native development build. The iOS project is checked in under `ios/`. Expo generates the Android project from `app.json` and `plugins/`, with the app-owned native photo-sync code under `modules/photo-sync/`. Rebuild the development client after native dependencies or config plugins change. Preserve the checked-in iOS project when updating native dependencies.
+   For an already installed development build, use `npm start -- --dev-client`. Photo sync, PicQly Pro purchases and Google Mobile Ads require a native build. Rebuild the development client after adding or updating native modules or config plugins. Preserve the checked-in iOS project under `ios/`. Expo generates the Android project from the app configuration and `plugins/`.
 
    `npm run web` starts Expo's browser server. The full app cannot currently bundle for web because the photo viewer requires a platform-specific `ImageItem` and Google Mobile Ads imports native components. Use a native development build for the full app. Verify photo permissions, native sync, and ads on a device.
 
@@ -84,9 +84,21 @@ npm test
 - The location selector lists indexed countries and cities in separate columns, with 15-point text for the title, column headings, and list items. When photos without location data are present, **Others (No Location)** appears last in the country column in every language. Selected or pressed list items use the same light-blue highlight as the date and time wheels. **All Locations** selects all countries and cities in the draft. Tapping a selected country removes it and any cities unique to it. Tapping a selected city removes only that city. **Search** applies the selection. Android Back dismisses the open selector and discards the draft. Normal Back navigation resumes after the dismissal transition.
 - The date and time sheets share the same header spacing, 21-point wheel values, and 15-point preset labels. A selected paired preset uses a pale blue background with blue text and border. Unselected paired presets use a neutral background. Each sheet keeps its All and Search actions together below the controls. Both use a 44-point minimum height and a regular white 15-point label. All Dates uses a slightly lighter blue-to-purple gradient than Search. The All label turns yellow when selected and returns to white when the draft leaves that selection. Pressing either action darkens its gradient and makes the label bold. A selected All label stays yellow during the press. Disabled Search uses gray. While **All Dates** resolves the oldest photo date, **Search** keeps its current appearance and waits before accepting a tap.
 
+## PicQly Pro
+
+**Settings → Upgrade to Pro**, directly below **User Data**, opens the Shop in all seven app languages. A single purchase removes the Settings banner and grants permanent map and location search access. The row reads **PicQly Pro** when owned. Free users keep the existing rewarded access. The Shop does not show a banner.
+
+- Configure `picqly_pro_lifetime` in both stores with a US base price of **US$4.99**. Use a Google Play one-time product with a backward-compatible buy option and an App Store Connect non-consumable. There is no subscription, consumption or cross-store account sync. Store registration is separate from the code change.
+- On December 17, 2026, Google Play Console showed no one-time products for `com.photoapp.fe` and required a build with `com.android.vending.BILLING` before product creation. The local merged Android manifest includes the permission. The next step is to manually upload a new billing-enabled AAB with an unused version code to internal testing, then check **Monetize with Play → One-time products** after processing. Earlier builds without the Shop cannot purchase Pro.
+- During implementation, `:picqly-pro:compileReleaseKotlin` and `:app:processReleaseMainManifest` succeeded with Play Billing 9.2.1. These tasks did not produce a Shop APK or AAB. iOS compilation, store registration and on-device transactions remain unverified.
+- The Shop displays the store's localized price, labels bare US and Canadian dollars, and disables checkout without a price or confirmed ownership status. A confirmed price change requires a new tap. **Restore Purchases** checks the current store account, even when the price is unavailable.
+- `lib/proStore.ts` serializes purchase, restore and foreground checks. Returning to the app refreshes ownership and visible Shop prices without initiating checkout. Query errors preserve the last confirmed entitlement. Pending purchases do not grant access. An empty Apple entitlement query alone cannot resolve a deferred approval.
+- `modules/pro` requires a new native build. Android uses Play Billing 9.2.1, verifies the signed purchase locally, saves it before acknowledgement and excludes the receipt preferences from backup and transfer. iOS uses StoreKit 2 verified transactions, current entitlements and unfinished transactions. There is no server-side receipt verifier.
+- Before release, use Play license testing and Apple sandbox accounts to verify prices, cancellation, delayed approval, purchase, restore after reinstall, restart, refund, account changes and offline behavior. Check banner removal, both feature gates and transitions in both themes. Automated coordinator tests do not exercise store transactions.
+
 ## Advertising and Android QA
 
-Date searches, including **All Dates** and ranges longer than 31 days, are available from first use. Location search and the map share a two-hour grant issued when the ads SDK confirms that the user earned the reward. UMP checks consent at startup and shows Google's standard form when the SDK requires it. The form's **Manage options** button opens its detailed choices. The app shows an **Ad privacy choices** entry in Settings when required by UMP. Banner and rewarded ad requests depend on UMP eligibility.
+Date searches, including **All Dates** and ranges longer than 31 days, are available from first use. For free users, location search and the map share a two-hour grant issued when the ads SDK confirms that the user earned the reward. UMP checks consent at startup and shows Google's standard form when the SDK requires it. The form's **Manage options** button opens its detailed choices. The app shows an **Ad privacy choices** entry in Settings when required by UMP. Banner and rewarded ad requests depend on UMP eligibility.
 
 Removing the date-range restriction also removed its delayed reward popup, the older-photo benefit and 31-day restriction messages in all seven translations, and the unused `isUnlocked` and `unlockedUntil` fields from the reward context API.
 
@@ -105,7 +117,7 @@ The wrapper does not expose a native disposal API for individual rewarded instan
 
 ### Settings banner
 
-The native Settings footer reserves 90 layout units plus the bottom safe area. The adaptive banner uses the measured inner width. A compatible loaded view stays mounted while temporarily hidden. A banner that no longer fits is removed before a narrower one is requested. The web preview has no banner.
+For free users outside the Shop, the native Settings footer reserves 90 layout units plus the bottom safe area. The adaptive banner uses the measured inner width. A compatible loaded view stays mounted while temporarily hidden. A banner that no longer fits is removed before a narrower one is requested. The web preview has no banner.
 
 New app requests require a visible, active Settings screen, a measured width, UMP eligibility and an initialized SDK. The banner and rewarded controller share one connectivity monitor. Requests wait during connectivity checks and confirmed outages. On return, only due work resumes. Failed SDK initialization has separate 6- and 12-second retry delays.
 
@@ -154,6 +166,10 @@ The EAS pre-install hook runs `scripts/check-store-ads.cjs`. The local version m
 The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loopback address. In a compatible development preview it simulates ad completion in the visible tab and keeps the unlock in memory until expiry or reload. This flag does not resolve the native imports described under Local development.
 
 ## Checks
+
+On December 17, 2026, the Shop cleanup removed the unused public export of the internal price quote type and the redundant Settings translation key for the Pro row. The row reads its label from the seven Shop translations. All 33 Node tests passed, including eight Pro tests. Expo lint, Prettier and TypeScript with unused-local and unused-parameter checks passed. This cleanup did not include a native build or device QA.
+
+The Pro tests exercise the production price formatter and simulate checkout, cancellation, pending approval, restore, loss of ownership, query failures and foreground refresh. They also check the price fields used by both native bridges. The Android artifact verifier checks the billing permission, Play Billing version and native product ID in addition to the existing ad checks. Those checks do not confirm product availability or a completed payment.
 
 On December 17, 2026, the Galaxy Jump2 ran a custom QA APK based on `8fae461` with a two-minute reward and standard popup text. After the test ad, the map opened at 116.4 seconds and required another ad at 120.9 seconds. UMP reported that GDPR did not apply, so this run did not cover accepting or rejecting the European form. The run also covered filters, slideshow, map zoom and individual and batch deletion of three test images.
 
@@ -223,3 +239,4 @@ The local Android QA APK from November 30, 2026 (`1.0.0 (32)`) was installed on 
 - `components/` contains shared UI and app providers.
 - `lib/db/`, `lib/services/`, and `lib/geo/` contain the photo index, sync, and offline location lookup. `lib/photoList.ts` contains the photo ordering, deduplication, and page merge functions.
 - `modules/photo-sync/` contains the Android and iOS native photo-sync implementation.
+- `components/ProShop.tsx` renders the Shop with translations from `constants/pro.ts`. `components/usePro.ts` connects the app lifecycle and UI to `lib/proStore.ts`. The Android and iOS purchase bridges live in `modules/pro/`.

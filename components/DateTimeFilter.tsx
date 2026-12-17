@@ -663,7 +663,7 @@ export default function DateTimeFilter({
   }, [locationOpenToken]);
 
   useEffect(() => {
-    if (!locationModalVisible) return;
+    if (!locationModalVisible || locationUnlockedUntil === Infinity) return;
     const closeIfExpired = () => {
       if (locationUnlockedUntil <= Date.now()) closeLocationSheet("expired");
     };

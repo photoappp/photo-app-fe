@@ -12,11 +12,13 @@ import { RewardGateProvider } from "@/components/context/RewardGateContext";
 import { SlideshowTimeProvider } from "@/components/context/SlideshowTimeContext";
 import { ThemeProvider } from "@/components/context/ThemeContext";
 import { UserDataProvider } from "@/components/context/UserDataContext";
+import { useProLifecycle } from "@/components/usePro";
 
 /* 2026.05.12 스플래시가 즉시 사라지지 않도록 자동 숨김을 비활성화 by June */
 void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
+  useProLifecycle();
   const [languageResolved, setLanguageResolved] = useState(false);
   const onLanguageResolved = useCallback(() => setLanguageResolved(true), []);
 

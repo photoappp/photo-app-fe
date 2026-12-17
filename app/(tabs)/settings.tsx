@@ -19,6 +19,9 @@ import DropDownPicker from "react-native-dropdown-picker";
 import { Edges, SafeAreaView } from "react-native-safe-area-context";
 
 import TextRow from "@/components/TextRow";
+import ProShop from "@/components/ProShop";
+import { usePro } from "@/components/usePro";
+import { PRO_TEXT } from "@/constants/pro";
 import BottomBannerAd from "@/components/ads/BottomBannerAd";
 import { showAdPrivacyOptions, useAdsConsentState } from "@/lib/ads/adsConsent";
 import { retryRewardedAd } from "@/lib/ads/rewardedAd";
@@ -41,7 +44,13 @@ import {
 } from "@/constants/settings";
 
 // 화면 타입: 메인 설정, 사용자 데이터, 크레딧, 만든 앱, 오픈소스
-type ScreenType = "main" | "userData" | "credits" | "sunnyApps" | "openSource";
+type ScreenType =
+  | "main"
+  | "userData"
+  | "pro"
+  | "credits"
+  | "sunnyApps"
+  | "openSource";
 
 interface CreditsItem {
   id: string;
@@ -54,10 +63,11 @@ interface CreditsItem {
 // ===== Main Component =====
 
 export default function SimplifiedSettings() {
+  const { owned } = usePro();
   useFocusEffect(
     useCallback(() => {
-      void retryRewardedAd();
-    }, []),
+      if (!owned) void retryRewardedAd();
+    }, [owned]),
   );
   // ===== Context Hooks =====
   // 테마 상태 (다크모드 여부, 색상 테마)
@@ -76,6 +86,7 @@ export default function SimplifiedSettings() {
   // ===== Local State =====
   // 현재 화면 상태 (어떤 설정 화면을 보고 있는지)
   const [screen, setScreen] = useState<ScreenType>("main");
+  const closeShop = useCallback(() => setScreen("main"), []);
 
   // 슬라이드쇼 시간 입력값 (초 단위)
   const [inputValue, setInputValue] = useState(
@@ -97,9 +108,14 @@ export default function SimplifiedSettings() {
     () =>
       SETTINGS_CONFIG.filter((opt) => opt.type !== "theme").map((opt) => ({
         ...opt,
-        title: t[opt.translKey as keyof typeof t],
+        title:
+          opt.id === "pro"
+            ? owned
+              ? "PicQly Pro"
+              : PRO_TEXT[language].upgrade
+            : t[opt.translKey as keyof typeof t],
       })),
-    [t],
+    [t, language, owned],
   );
 
   // ===== Helper Functions =====
@@ -503,6 +519,7 @@ export default function SimplifiedSettings() {
 
   // SafeAreaView에 적용할 엣지 (ios 상태바 영역 제외)
   const edges: Edges = ["top", "left", "right"];
+  if (screen === "pro") return <ProShop back={closeShop} />;
 
   // ===== Render =====
   return (
@@ -599,9 +616,11 @@ export default function SimplifiedSettings() {
       </View>
 
       {/* 2026.05.13 설정 화면 하단 Sunny 섹션 아래 흰 영역에 배너를 배치 by June */}
-      <View style={styles.settingsBannerWrap}>
-        <BottomBannerAd unavailableText={t.bannerUnavailable} />
-      </View>
+      {!owned && (
+        <View style={styles.settingsBannerWrap}>
+          <BottomBannerAd unavailableText={t.bannerUnavailable} />
+        </View>
+      )}
     </View>
   );
 }

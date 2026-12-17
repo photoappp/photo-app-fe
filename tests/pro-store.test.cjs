@@ -1,0 +1,188 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { readFileSync } = require("node:fs");
+const ts = require("typescript");
+const { runInNewContext } = require("node:vm");
+const source = (path) => readFileSync(require.resolve("../" + path), "utf8");
+const api = {};
+runInNewContext(
+  ts.transpileModule(source("lib/proStore.ts"), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+    },
+  }).outputText,
+  { exports: api },
+);
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const original = {
+  currency: "USD",
+  price: "$1.99",
+  key: "sku|offer|USD|1990000",
+};
+async function shop(overrides = {}) {
+  const reads = [],
+    buys = [];
+  let emit;
+  const native = {
+    cached: () => false,
+    ownership: async (restore) => {
+      reads.push(restore);
+      return "free";
+    },
+    quote: async () => original,
+    buy: async (key) => {
+      buys.push(key);
+      return "submitted";
+    },
+    addListener: (_, fn) => {
+      emit = (status) => fn({ status });
+      return { remove() {} };
+    },
+    ...overrides,
+  };
+  const store = api.createProStore(native);
+  store.start();
+  await settle();
+  store.shop(true);
+  await settle();
+  reads.length = 0;
+  return { store, native, reads, buys, emit };
+}
+test("Shop formats only bare USD and CAD and keeps the store amount", () => {
+  for (const [price, currency, expected] of [
+    ["$1.99", "USD", "US$1.99"],
+    ["$1.99", "CAD", "CA$1.99"],
+    ["1,99 $", "CAD", "1,99 CA$"],
+    ["CA$1.99", "CAD", "CA$1.99"],
+    ["US$1.99", "USD", "US$1.99"],
+    ["$1.99", "AUD", "$1.99"],
+    ["$1.99", undefined, "$1.99"],
+    ["€2,99", "EUR", "€2,99"],
+  ])
+    assert.equal(api.displayPrice({ price, currency }), expected);
+  assert.match(source("components/ProShop.tsx"), /displayPrice\(quote\)/);
+  const android = source(
+    "modules/pro/android/src/main/java/expo/modules/picqlypro/PicQlyProModule.kt",
+  );
+  const ios = source("modules/pro/ios/PicQlyProModule.swift");
+  assert.match(android, /offer.formattedPrice.*offer.priceCurrencyCode/);
+  assert.match(
+    ios,
+    /item.priceFormatStyle.currencyCode[\s\S]*item.displayPrice.*"currency": code/,
+  );
+  for (const file of [ios, android]) assert.match(file, /picqly_pro_lifetime/);
+});
+test("a changed quote requires a second tap with the original native key", async () => {
+  const { store, native, buys } = await shop();
+  const next = { ...original, price: "$4.99", key: "sku|offer|USD|4990000" };
+  native.buy = async (key) => {
+    buys.push(key);
+    native.quote = async () => next;
+    return "changedPrice";
+  };
+  await store.buy(original);
+  await settle();
+  assert.equal(store.snapshot().notice, "changedPrice");
+  assert.equal(store.snapshot().quote, next);
+  await store.buy(original);
+  assert.deepEqual(buys, [original.key]);
+  await store.buy(next);
+  assert.deepEqual(buys, [original.key, next.key]);
+});
+test("pending approval blocks double taps, restore remains available", async () => {
+  const { store, buys, emit, native } = await shop();
+  await Promise.all([store.buy(original), store.buy(original)]);
+  assert.equal(store.snapshot().pending, true);
+  native.ownership = async () => "pending";
+  emit("confirm");
+  await settle();
+  await store.buy(original);
+  assert.equal(buys.length, 1);
+  assert.equal(store.snapshot().owned, false);
+  native.ownership = async (restore) => (restore ? "owned" : "pending");
+  await store.restore();
+  assert.equal(store.snapshot().owned, true);
+  assert.equal(store.snapshot().pending, false);
+});
+test("failed ownership preserves last purchase, successful empty query revokes it", async () => {
+  const { store, native } = await shop({
+    cached: () => true,
+    ownership: async () => {
+      throw Error();
+    },
+  });
+  assert.equal(store.snapshot().owned, true);
+  assert.equal(store.snapshot().known, false);
+  native.ownership = async () => "free";
+  await store.retry();
+  assert.equal(store.snapshot().owned, false);
+});
+test("no price or unknown ownership blocks checkout, not restore", async () => {
+  const { store, native, buys } = await shop({
+    quote: async () => {
+      throw Error();
+    },
+  });
+  await store.buy(original);
+  native.quote = async () => original;
+  native.ownership = async () => {
+    throw Error();
+  };
+  await store.retry();
+  await store.buy(original);
+  assert.equal(store.snapshot().notice, "failed");
+  assert.equal(buys.length, 0);
+  native.ownership = async () => "free";
+  await store.restore();
+  assert.equal(store.snapshot().notice, "none");
+});
+test("foreground signals during restore coalesce and wait until active", async () => {
+  const { store, native, reads } = await shop();
+  let release;
+  native.ownership = (restore) => {
+    reads.push(restore);
+    return restore
+      ? new Promise((resolve) => {
+          release = resolve;
+        })
+      : "free";
+  };
+  const operation = store.restore();
+  store.foreground(true);
+  store.foreground(true);
+  store.foreground(false);
+  release("free");
+  await operation;
+  assert.deepEqual(reads, [true]);
+  native.quote = async () => ({
+    ...original,
+    currency: "CAD",
+    key: "sku|CAD|199",
+  });
+  store.foreground(true);
+  await settle();
+  assert.deepEqual(reads, [true, false]);
+  assert.equal(api.displayPrice(store.snapshot().quote), "CA$1.99");
+});
+test("callback outranks late dispatch result and foreground never repurchases", async () => {
+  const { store, native, emit, reads } = await shop();
+  native.buy = async () => {
+    store.foreground(true);
+    store.foreground(true);
+    emit("cancelled");
+    return "submitted";
+  };
+  await store.buy(original);
+  await settle();
+  assert.equal(store.snapshot().pending, false);
+  assert.equal(store.snapshot().notice, "cancelled");
+  assert.deepEqual(reads, [false]);
+});
+test("already owned callback needs independent confirmation", async () => {
+  const { store, emit } = await shop();
+  emit("confirm");
+  await settle();
+  assert.equal(store.snapshot().owned, false);
+  assert.equal(store.snapshot().notice, "failed");
+});
