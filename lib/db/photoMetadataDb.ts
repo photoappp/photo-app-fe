@@ -787,7 +787,7 @@ export const updatePhotoPlacesByAssetIds = async (
 /* 2026.12.18 위치 목록을 선택한 날짜/시간 범위의 사진으로만 구성하기 위한 범위 조건.
    사진 검색과 같은 규칙(날짜 범위 + buildTimeClause, 자정을 넘는 시간대 포함)을 써서 목록과 검색 결과가 일치.
    taken_at 범위는 idx_photo_metadata_taken_at_minute 인덱스를 타므로 범위가 좁을수록 기존(전체 스캔)보다 빠름 by yen */
-export type PlaceDateTimeRange = {
+type PlaceDateTimeRange = {
   dateStartMs: number;
   dateEndNextMs: number;
   timeStart: number;
