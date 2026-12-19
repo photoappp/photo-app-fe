@@ -168,7 +168,7 @@ The December 9, 2026 first-review build from `6e50741` produced `PicQlyV100.apk`
 
 Build 36 (1.0.1) from `49df593` passed signing, test-ad and packaged UMP checks. Its APK and AAB omit the CARTO key and are unsuitable for submission. The Android source version following build 36 is 1.0.2 (37). The configured local key returned distinct PNG tiles for two coordinates. Verify roads and place labels on a device with the rebuilt APK before submission.
 
-The local Android build defaults to 1.0.4 (code 40) from `app.json`. Code 39 was used for package verification and code 40 for internal testing. Choose an unused code above 40 before uploading a new bundle.
+The local Android release candidate is 1.0.5 (code 41) in `app.json`. Google Play listed 1.0.3 (38) in production and 1.0.4 (40) in internal testing at preflight. Code 39 was used for package verification. Recheck the highest uploaded code before the next release.
 
 The December 12, 2026 APK and AAB from `b93cb45` passed local checks for signing, target SDK 36, native alignment, live Android AdMob IDs and packaged UMP. The embedded AAB mapping matched the saved R8 mapping. These files predate the generated font cleanup. Android's first review was still pending and AdMob showed limited serving while the store listing was unlinked. Verify live delivery and the consent flow separately.
 
