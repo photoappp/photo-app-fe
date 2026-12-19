@@ -2383,9 +2383,20 @@ export default function HomeScreen() {
     { country: string; city: string | null }[]
   >([]);
 
+  /* 2026.12.18 범위를 빠르게 바꿀 때 늦게 끝난 이전 조회가 새 목록을 덮어쓰지 않도록 요청 번호로 구분 by yen */
+  const placeOptionsRequestRef = useRef(0);
   const refreshDbPlaceOptions = useCallback(async () => {
+    const requestId = ++placeOptionsRequestRef.current;
     try {
-      const rows = await getDistinctPlaces();
+      /* 2026.12.18 선택한 날짜/시간 범위에 사진이 하나도 없는 나라/도시는 위치 목록에서 제외 by yen */
+      const currentFilter = filterRef.current;
+      const placeRange = {
+        dateStartMs: dayStartMs(currentFilter.dateStart),
+        dateEndNextMs: dayEndNextMs(currentFilter.dateEnd),
+        timeStart: currentFilter.timeStart,
+        timeEnd: currentFilter.timeEnd,
+      };
+      const rows = await getDistinctPlaces(placeRange);
 
       /* 2026.10.19 같은 장소가 보강 전후로 다른 이름(근사 'Suwon' / 정밀 '수원시')을 갖는 동안
          목록에 두 번 나오지 않도록, 근사 이름을 묶음 기준으로 삼고 표시만 정밀 이름을 쓴다.
@@ -2419,9 +2430,10 @@ export default function HomeScreen() {
       }
 
       /* 2026.10.19 위치 정보가 없는 사진 묶음 — PicQly-T의 Others 항목과 동일 by Claude */
-      if (await hasPhotosWithoutLocation()) {
+      if (await hasPhotosWithoutLocation(placeRange)) {
         options.push({ country: t("othersNoLocation"), city: null });
       }
+      if (requestId !== placeOptionsRequestRef.current) return;
 
       cityAliasesRef.current = aliases;
       setDbPlaceOptions(options);
@@ -2435,6 +2447,12 @@ export default function HomeScreen() {
       void refreshDbPlaceOptions();
     };
   }, [refreshDbPlaceOptions]);
+
+  /* 2026.12.18 날짜/시간 범위가 바뀌면 위치 시트를 열기 전에 목록을 미리 갱신 by yen */
+  const placeRangeKey = `${dayStartMs(filter.dateStart)}|${dayEndNextMs(filter.dateEnd)}|${filter.timeStart}|${filter.timeEnd}`;
+  useEffect(() => {
+    void refreshDbPlaceOptions();
+  }, [placeRangeKey, refreshDbPlaceOptions]);
 
   /* 2026.10.11 첫 페인트 직후 첫 페이지(최대 100장)의 도시를 즉시 해소 — 상한 없이 실측해
      [FirstPageCity] 로그/metric으로 소요 시간을 확인한 뒤 예산(cutoff) 도입 여부를 결정 by Claude */
