@@ -24,6 +24,7 @@ import ProShop from "@/components/ProShop";
 import { usePro } from "@/components/usePro";
 import { PRO_TEXT } from "@/constants/pro";
 import BottomBannerAd from "@/components/ads/BottomBannerAd";
+import { useRewardGate } from "@/components/context/RewardGateContext";
 import { showAdPrivacyOptions, useAdsConsentState } from "@/lib/ads/adsConsent";
 import { retryRewardedAd } from "@/lib/ads/rewardedAd";
 
@@ -65,6 +66,7 @@ interface CreditsItem {
 
 export default function SimplifiedSettings() {
   const { owned } = usePro();
+  const { showSettingsBanner } = useRewardGate();
   useFocusEffect(
     useCallback(() => {
       if (!owned) void retryRewardedAd();
@@ -659,7 +661,7 @@ export default function SimplifiedSettings() {
       </View>
 
       {/* 2026.05.13 설정 화면 하단 Sunny 섹션 아래 흰 영역에 배너를 배치 by June */}
-      {!owned && (
+      {showSettingsBanner && (
         <View style={styles.settingsBannerWrap}>
           <BottomBannerAd unavailableText={t.bannerUnavailable} />
         </View>

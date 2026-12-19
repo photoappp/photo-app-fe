@@ -130,7 +130,9 @@ The wrapper does not expose a native disposal API for individual rewarded instan
 
 On Android, the first successful load for each banner request starts a 180 ms native fade-in. The footer keeps its reserved height. The banner accepts touches and becomes accessible once the fade completes for the current request. Returning from the Shop can create a new request. SDK refreshes keep the existing banner visible without repeating the fade.
 
-For free users outside the Shop, the native Settings footer reserves 90 layout units plus the bottom safe area. The adaptive banner uses the measured inner width. A compatible loaded view stays mounted while temporarily hidden. A banner that no longer fits is removed before a narrower one is requested. The web preview has no banner.
+The same two-hour reward that unlocks the map and location search also removes the Settings banner. The banner stays unmounted while the saved reward is being restored and throughout the grant, so it makes no banner requests. Expiry is checked by timer and on foreground return. Pro owners remain banner-free after expiry. The reward does not change purchase status.
+
+For free users outside the Shop without an active reward, the native Settings footer reserves 90 layout units plus the bottom safe area. The adaptive banner uses the measured inner width. A compatible loaded view stays mounted while temporarily hidden. A banner that no longer fits is removed before a narrower one is requested. The web preview has no banner.
 
 New app requests require a visible, active Settings screen, a measured width, UMP eligibility and an initialized SDK. The banner and rewarded controller share one connectivity monitor. Requests wait during connectivity checks and confirmed outages. On return, only due work resumes. Failed SDK initialization has separate 6- and 12-second retry delays.
 
@@ -181,6 +183,16 @@ The EAS pre-install hook runs `scripts/check-store-ads.cjs`. The unused local ve
 The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loopback address. In a compatible development preview it simulates ad completion in the visible tab and keeps the unlock in memory until expiry or reload. This flag does not resolve the native imports described under Local development.
 
 ## Checks
+
+### Settings banner during rewarded access
+
+This change follows the Android 1.0.5 (41) rebuild from `4ce24e3`. TypeScript with unused checks, Expo lint, Prettier and all 38 Node tests passed. A separate in-memory check of the reward provider simulated storage, ad callbacks, the clock and foreground return. The banner stayed hidden during restoration and active rewards, became eligible at expiry for free users and stayed hidden for Pro owners. Verify the actual banner on a new device build before release.
+
+### Android 1.0.5 (41) release rebuild, December 19, 2026
+
+The sideloaded Galaxy Jump2 (SM-M336K, Android 16) APK matched the release rebuild from `4ce24e3` (SHA-256 `55dfa95b9c4bf0f0edbf4ff6e19718d0325cca9d669ae482767d916f44a7bcf1`). Selection changed from one photo to 35 visible photos to zero. Delete was disabled at zero. The dimmed filters remained uniform without white rectangles. No unexpected background flashes were observed in the recorded transitions.
+
+With an existing Pro test purchase, Settings showed no banner and Shop showed Purchased after tapping Restore Purchases and after a cold restart. The map and location selector opened without a reward prompt. Grouped markers, photo opening, return to map and zoom worked. Map access persisted after restart. This run did not exercise a new checkout or restoration without local purchase data.
 
 ### Android 1.0.5 (41), December 19, 2026
 

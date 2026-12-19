@@ -42,6 +42,7 @@ type PendingAccess = {
 
 interface RewardGateContextType {
   locationUnlockedUntil: number;
+  showSettingsBanner: boolean;
   requestAccess: (
     feature: RewardFeatureKey,
     signal?: AbortSignal,
@@ -73,7 +74,8 @@ function afterDismissal(callback: () => void) {
 
 export function RewardGateProvider({ children }: { children: ReactNode }) {
   const { owned } = usePro();
-  const [unlockedUntil, setUnlockedUntil] = useState(0);
+  // Keep the banner unmounted until the persisted reward has been checked.
+  const [unlockedUntil, setUnlockedUntil] = useState<number | null>(null);
   const [feature, setFeature] = useState<RewardFeatureKey | null>(null);
   const [popupVisible, setPopupVisible] = useState(false);
   const [adStatus, setAdStatus] = useState<RewardedAdStatus>("preparing");
@@ -114,7 +116,9 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void restoreEarnedAccess();
+    void restoreEarnedAccess().then(() => {
+      setUnlockedUntil((current) => current ?? 0);
+    });
     if (owned) {
       finishPending(true);
       return;
@@ -195,13 +199,24 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!unlockedUntil) return;
-    const remaining = unlockedUntil - Date.now();
-    if (remaining <= 0) {
-      setUnlockedUntil(0);
-      return;
-    }
-    const timer = setTimeout(() => setUnlockedUntil(0), remaining);
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout>;
+    const checkExpiry = () => {
+      clearTimeout(timer);
+      const remaining = unlockedUntil - Date.now();
+      if (remaining > 0) {
+        timer = setTimeout(checkExpiry, remaining);
+        return;
+      }
+      setUnlockedUntil((current) => (current === unlockedUntil ? 0 : current));
+    };
+    checkExpiry();
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") checkExpiry();
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
   }, [unlockedUntil]);
 
   const requestAccess = useCallback(
@@ -309,7 +324,8 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<RewardGateContextType>(
     () => ({
-      locationUnlockedUntil: owned ? Infinity : unlockedUntil,
+      locationUnlockedUntil: owned ? Infinity : (unlockedUntil ?? 0),
+      showSettingsBanner: !owned && unlockedUntil === 0,
       requestAccess,
     }),
     [unlockedUntil, requestAccess, owned],
