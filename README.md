@@ -97,7 +97,7 @@ Deleting one photo can replace several rows in the five-column grid. When photos
 **Settings → Upgrade to Pro**, directly below **User Data**, opens the Shop in all seven app languages. A single purchase removes the Settings banner and grants permanent map and location search access. The row reads **PicQly Pro** when owned. Free users keep the existing rewarded access. The Shop does not show a banner.
 
 - Both stores use `picqly_pro_lifetime` at **US$4.99** in the United States. There is no subscription, consumption or cross-store account sync.
-- On December 17, 2026, Google Play showed the backward-compatible `lifetime` Buy option as active in 174 countries and regions. The Galaxy Jump2 could not retrieve the product price during the [internal test](#google-play-internal-testing-december-17-2026).
+- On December 17, 2026, Google Play showed the backward-compatible `lifetime` Buy option as active in 174 countries and regions. The Galaxy Jump2 could not retrieve the price during the [build 40 internal test](#google-play-internal-testing-december-17-2026). On December 19, the [sideloaded build 41](#android-105-41-december-19-2026) displayed ₩7,500 and completed a Google Play test purchase. A fresh Play Store installation still needs verification.
 - On the same date, [App Store Connect](https://appstoreconnect.apple.com/apps/6747699314/distribution/iaps/6848736958) showed PicQly Pro as a non-consumable in **Prepare for Submission**. The US price and automatic pricing for 174 other storefronts were saved. All 175 current territories were selected, with automatic inclusion of future territories off. The display name and description were verified in English (US), Korean, Japanese, Simplified Chinese, Traditional Chinese, French (France) and Spanish (Spain).
 - The Paid Apps Agreement was active at the time of setup. German was later added as the eighth IAP localization. The review draft for iOS 1.0.5 (44) included PicQly Pro, the Shop review screenshot and review notes for both the app and the purchase. Final submission was left to the account owner. The iPhone test screenshots show CA$6.99, a successful test purchase and the Purchased state. Purchase restoration still needs separate verification.
 - Play initially required an uploaded build with `com.android.vending.BILLING` before product creation. The local Android 1.0.4 (40) artifacts from `ebaf705` predate the UI and photo-count fixes. The internal release uses the later build from `3be6b42` with Play Billing 9.2.1, live AdMob units, UMP and a two-hour reward.
@@ -181,6 +181,24 @@ The EAS pre-install hook runs `scripts/check-store-ads.cjs`. The unused local ve
 The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loopback address. In a compatible development preview it simulates ad completion in the visible tab and keeps the unlock in memory until expiry or reload. This flag does not resolve the native imports described under Local development.
 
 ## Checks
+
+### Android 1.0.5 (41), December 19, 2026
+
+The signed APK and AAB from `5e57750` passed local artifact verification. Both contained production AdMob units, Google UMP, the two-hour reward configuration, Play Billing 9.2.1 and the Pro product ID. The AAB (SHA-256 `0d818ee5be2017cc36dfd4f2f01c152c451e75f2cd81dcd0c7f58c2f5ccbd2ae`) included the matching R8 mapping. R8 reported stack map warnings in Play services Auth 21.5.0. Neither artifact was uploaded during this run.
+
+Galaxy Jump2 (SM-M336K, Android 16) used the sideloaded release APK from `5e57750` (SHA-256 `ff7dbd3d823972299ff4a579f299de05dd59659281627af97b1dd37f1b445fb6`). The release APK was restored by a data-preserving update after QA and its hash matched. UMP reported GDPR did not apply in this session. The European form and production ad delivery were not exercised.
+
+Google Play returned ₩7,500 for PicQly Pro. The older product lookup failure below did not recur online. Before purchase, restore reported no purchases. Cancelling checkout returned to Shop. A Google Play test order using the always-approves test card succeeded without a charge. Shop showed Purchased after restore and a cold restart. The Settings banner was removed and both map and location search opened without a reward prompt. Restoration after clearing data or reinstalling from Play remains unverified.
+
+The temporary QA APK (SHA-256 `a2878a89efc2307e3e6ce21bfb08f354f483d00ff156fa251b0c10cea0c82482`) included an Android compositing fix for white rectangles behind dimmed filter text during selection. The corrected filters rendered uniformly. The original release APK and AAB predate that fix. A test banner and rewarded test ad appeared. Brief black frames were visible during the transition to and from the full-screen ad. Map and location access worked during the one-minute QA grant and the prompt returned after expiry. The two-hour release interval was not timed.
+
+The QA map showed roads, labels and a group of three disposable geotagged photos in Toronto. Tapping the group opened the newest photo shown on its marker. Returning to the map and using both zoom buttons worked. On the release APK, the location sheet opened after changing the time range. The same city appeared in both sampled ranges, so this run did not establish whether cities outside a selected range disappear. Large geotagged libraries, multiple countries and iOS map behavior remain unverified.
+
+Deleting two test photos together and one from the viewer returned Total Photos from 1,143 to 1,140, matching MediaStore. Sampled deletion frames showed no full-grid flash. Applying a different filter could briefly show thumbnail placeholders.
+
+The release pass covered English, Korean, Japanese, Traditional Chinese, Simplified Chinese, French and Spanish on Home, Settings, Shop, selection, date, time, location and both reward prompts. Sampled controls had visible labels or icons. Longer French and Spanish deselection labels fit at a smaller size. This was not an exhaustive tap test of every action in every locale. External links, sending shared photos, pending transactions and refunds were not exercised. Wi-Fi and English were restored after testing.
+
+After the selection-mode fix, Expo lint, Prettier, TypeScript with unused-local and unused-parameter checks, and all 38 Node tests passed. All seven translation dictionaries contained the same 133 keys.
 
 ### Map and location filters, December 18, 2026
 

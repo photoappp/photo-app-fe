@@ -6552,6 +6552,7 @@ export default function HomeScreen() {
               importantForAccessibility={
                 selection.active ? "no-hide-descendants" : "auto"
               }
+              needsOffscreenAlphaCompositing={selection.active}
               style={selection.active && { opacity: 0.55 }}
             >
               <DateTimeFilter
