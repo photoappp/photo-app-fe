@@ -111,6 +111,8 @@ export default function RewardPopup({
             >
               <TouchableOpacity
                 style={styles.closeButton}
+                accessibilityRole="button"
+                accessibilityLabel={t("filterClose")}
                 onPress={onClose}
                 activeOpacity={0.8}
                 hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}

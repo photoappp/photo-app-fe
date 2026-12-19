@@ -2,7 +2,7 @@ import { useIsFocused } from "@react-navigation/native";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
 import { Text } from "../FixedText";
-import { Platform, View } from "react-native";
+import { Animated, Easing, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AdUnitIds } from "@/lib/ads/adUnitIds";
 import { useAdsAllowed } from "@/lib/ads/adsConsent";
@@ -35,11 +35,42 @@ export default function BottomBannerAd({
     if (!state.request && state.owner === owner) placement.removed(owner);
   }, [owner, state.owner, state.request]);
 
-  if (Platform.OS === "web") return null;
   const ownsView = state.owner === owner && allowed;
   const request = ownsView ? state.request : null;
+  const loadedId = request?.loaded ? request.id : null;
+  const [paintId, setPaintId] = useState<number | null>(null);
+  const [opacity] = useState(() => new Animated.Value(0));
+  useLayoutEffect(() => {
+    if (Platform.OS !== "android" || loadedId === null) return;
+    // The ad WebView can defer painting while fully transparent. Ramp up
+    // from the first native frame instead of cutting directly to full opacity.
+    opacity.setValue(0);
+    const reveal = Animated.timing(opacity, {
+      toValue: 1,
+      duration: 180,
+      easing: Easing.in(Easing.quad),
+      useNativeDriver: true,
+      isInteraction: false,
+    });
+    let current = true;
+    reveal.start(() => {
+      if (current) {
+        opacity.setValue(1);
+        setPaintId(loadedId);
+      }
+    });
+    return () => {
+      current = false;
+      reveal.stop();
+    };
+  }, [loadedId, opacity]);
+
+  if (Platform.OS === "web") return null;
   const visible = focused && state.visible && ownsView;
   const fits = visible && request && request.width <= width;
+  // Keep the native view measured while Android prepares its first frame.
+  // SDK refreshes retain the already visible creative.
+  const ready = fits && (Platform.OS !== "android" || request.id === paintId);
 
   return (
     <View
@@ -56,11 +87,15 @@ export default function BottomBannerAd({
         style={{ height: 90, alignItems: "center", justifyContent: "center" }}
       >
         {request && (
-          <View
-            style={{ display: fits ? "flex" : "none" }}
-            pointerEvents={fits ? "auto" : "none"}
-            accessibilityElementsHidden={!fits}
-            importantForAccessibility={fits ? "auto" : "no-hide-descendants"}
+          <Animated.View
+            style={{
+              display: fits ? "flex" : "none",
+              opacity:
+                Platform.OS !== "android" ? 1 : request.loaded ? opacity : 0,
+            }}
+            pointerEvents={ready ? "auto" : "none"}
+            accessibilityElementsHidden={!ready}
+            importantForAccessibility={ready ? "auto" : "no-hide-descendants"}
           >
             <BannerAd
               key={request.id}
@@ -74,7 +109,7 @@ export default function BottomBannerAd({
               onAdFailedToLoad={(error) => placement.failed(request.id, error)}
               onAdImpression={() => placement.impression(request.id)}
             />
-          </View>
+          </Animated.View>
         )}
         {visible && state.notice && (
           <Text

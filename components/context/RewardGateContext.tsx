@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import RewardPopup from "@/components/RewardPopup";
+import { usePro } from "@/components/usePro";
 import {
   codexSideRewardPreview,
   earnedAccessDurationMs,
@@ -71,6 +72,7 @@ function afterDismissal(callback: () => void) {
 }
 
 export function RewardGateProvider({ children }: { children: ReactNode }) {
+  const { owned } = usePro();
   const [unlockedUntil, setUnlockedUntil] = useState(0);
   const [feature, setFeature] = useState<RewardFeatureKey | null>(null);
   const [popupVisible, setPopupVisible] = useState(false);
@@ -113,6 +115,10 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void restoreEarnedAccess();
+    if (owned) {
+      finishPending(true);
+      return;
+    }
     const stopRewarded = loadRewardedAd({
       onStatus: setAdStatus,
       onShowStarted: (id) => {
@@ -185,7 +191,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
       pending.current?.resolve(false);
       pending.current = null;
     };
-  }, [finishPending, restoreEarnedAccess]);
+  }, [finishPending, restoreEarnedAccess, owned]);
 
   useEffect(() => {
     if (!unlockedUntil) return;
@@ -208,7 +214,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
         pending.current?.feature === "location"
       )
         return false;
-      if (earnedUntil.current > Date.now()) return true;
+      if (owned || earnedUntil.current > Date.now()) return true;
       pending.current?.resolve(false);
       setFeature(requestedFeature);
       setOpenTimedOut(false);
@@ -234,7 +240,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
         setPopupVisible(true);
       });
     },
-    [finishPending, restoreEarnedAccess],
+    [finishPending, restoreEarnedAccess, owned],
   );
 
   useLayoutEffect(() => {
@@ -303,10 +309,10 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<RewardGateContextType>(
     () => ({
-      locationUnlockedUntil: unlockedUntil,
+      locationUnlockedUntil: owned ? Infinity : unlockedUntil,
       requestAccess,
     }),
-    [unlockedUntil, requestAccess],
+    [unlockedUntil, requestAccess, owned],
   );
 
   const status = openTimedOut ? "unavailable" : adStatus;

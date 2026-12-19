@@ -19,8 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
     <!-- 2026.12.10 iOS 앱 버전 1.0.0 → 1.0.3 (Android 1.0.3과 맞춤, EAS는 ios 폴더가 있어 이 값을 사용) by yen -->
+    <!-- 2026.12.17 iOS 앱 버전 1.0.4 → 1.0.5 (1.0.4는 승인되어 TestFlight 1.0.4 트레인이 닫힘, project.pbxproj MARKETING_VERSION과 함께 변경) by yen -->
     <key>CFBundleShortVersionString</key>
-    <string>1.0.4</string>
+    <string>1.0.5</string>
     <key>CFBundleSignature</key>
     <string>????</string>
     <key>CFBundleURLTypes</key>

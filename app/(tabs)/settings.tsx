@@ -15,10 +15,14 @@ import {
 import { Text, TextInput } from "@/components/FixedText";
 
 import { router } from "expo-router";
+import * as MediaLibrary from "expo-media-library";
 import DropDownPicker from "react-native-dropdown-picker";
 import { Edges, SafeAreaView } from "react-native-safe-area-context";
 
 import TextRow from "@/components/TextRow";
+import ProShop from "@/components/ProShop";
+import { usePro } from "@/components/usePro";
+import { PRO_TEXT } from "@/constants/pro";
 import BottomBannerAd from "@/components/ads/BottomBannerAd";
 import { showAdPrivacyOptions, useAdsConsentState } from "@/lib/ads/adsConsent";
 import { retryRewardedAd } from "@/lib/ads/rewardedAd";
@@ -41,7 +45,13 @@ import {
 } from "@/constants/settings";
 
 // 화면 타입: 메인 설정, 사용자 데이터, 크레딧, 만든 앱, 오픈소스
-type ScreenType = "main" | "userData" | "credits" | "sunnyApps" | "openSource";
+type ScreenType =
+  | "main"
+  | "userData"
+  | "pro"
+  | "credits"
+  | "sunnyApps"
+  | "openSource";
 
 interface CreditsItem {
   id: string;
@@ -54,10 +64,11 @@ interface CreditsItem {
 // ===== Main Component =====
 
 export default function SimplifiedSettings() {
+  const { owned } = usePro();
   useFocusEffect(
     useCallback(() => {
-      void retryRewardedAd();
-    }, []),
+      if (!owned) void retryRewardedAd();
+    }, [owned]),
   );
   // ===== Context Hooks =====
   // 테마 상태 (다크모드 여부, 색상 테마)
@@ -71,11 +82,40 @@ export default function SimplifiedSettings() {
   const { slideshowTime, setSlideshowTime } = useSlideshowTime();
 
   // 사용자 데이터
-  const { userData } = useUserData();
+  const { userData, updateTotalPhotos } = useUserData();
 
   // ===== Local State =====
   // 현재 화면 상태 (어떤 설정 화면을 보고 있는지)
   const [screen, setScreen] = useState<ScreenType>("main");
+  const [countReady, setCountReady] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (screen !== "userData" || Platform.OS === "web") return;
+      let active = true;
+      const refreshCount = async () => {
+        const permission = await MediaLibrary.getPermissionsAsync(false, [
+          "photo",
+        ]);
+        if (!active || !permission.granted) return;
+        const { totalCount } = await MediaLibrary.getAssetsAsync({
+          first: 1,
+          mediaType: MediaLibrary.MediaType.photo,
+        });
+        if (active) {
+          updateTotalPhotos(totalCount);
+          setCountReady(true);
+        }
+      };
+      void refreshCount().catch((error) => {
+        console.warn("Photo count unavailable", error);
+      });
+      return () => {
+        active = false;
+        setCountReady(false);
+      };
+    }, [screen, updateTotalPhotos]),
+  );
+  const closeShop = useCallback(() => setScreen("main"), []);
 
   // 슬라이드쇼 시간 입력값 (초 단위)
   const [inputValue, setInputValue] = useState(
@@ -97,9 +137,14 @@ export default function SimplifiedSettings() {
     () =>
       SETTINGS_CONFIG.filter((opt) => opt.type !== "theme").map((opt) => ({
         ...opt,
-        title: t[opt.translKey as keyof typeof t],
+        title:
+          opt.id === "pro"
+            ? owned
+              ? "PicQly Pro"
+              : PRO_TEXT[language].upgrade
+            : t[opt.translKey as keyof typeof t],
       })),
-    [t],
+    [t, language, owned],
   );
 
   // ===== Helper Functions =====
@@ -122,7 +167,9 @@ export default function SimplifiedSettings() {
     value:
       item.translKey === "startDate"
         ? formatDateOnly(userData.startDate)
-        : (userData[item.translKey as keyof typeof userData] ?? 0),
+        : item.id === "totalPhotos" && Platform.OS !== "web" && !countReady
+          ? "—"
+          : (userData[item.translKey as keyof typeof userData] ?? 0),
   }));
 
   // 크레딧 아이템 생성
@@ -165,8 +212,14 @@ export default function SimplifiedSettings() {
       case "lang":
         // 언어 선택 드롭다운
         return (
-          <View style={[styles.row, { zIndex: langOpen ? 1000 : 1 }]}>
-            <Text style={[styles.label, { color: colors.text }]}>
+          <View style={[styles.row, { alignItems: "flex-start" }]}>
+            <Text
+              style={[
+                styles.label,
+                styles.languageLabel,
+                { color: colors.text },
+              ]}
+            >
               {item.title}
             </Text>
             <View style={{ width: 160 }}>
@@ -177,7 +230,9 @@ export default function SimplifiedSettings() {
                 {...({ itemLabelProps: { allowFontScaling: false } } as object)}
                 listMode="SCROLLVIEW"
                 dropDownDirection="BOTTOM"
-                maxHeight={300}
+                maxHeight={LANGUAGES.length * 48 + 2}
+                listItemContainerStyle={{ height: 48 }}
+                scrollViewProps={{ scrollEnabled: false }}
                 open={langOpen}
                 value={language}
                 items={LANGUAGES.map((l) => ({
@@ -193,13 +248,16 @@ export default function SimplifiedSettings() {
                 style={{
                   backgroundColor: isDarkTheme ? "#1c1c1e" : "#fff",
                   borderColor: isDarkTheme ? "#333" : "#ccc",
-                  minHeight: 36,
+                  minHeight: 48,
                 }}
                 textStyle={{
                   color: isDarkTheme ? "#fff" : "#000",
                   fontSize: 14,
                 }}
                 dropDownContainerStyle={{
+                  position: "relative",
+                  top: 0,
+                  marginTop: -1,
                   backgroundColor: isDarkTheme ? "#1c1c1e" : "#fff",
                   borderColor: isDarkTheme ? "#333" : "#ccc",
                 }}
@@ -226,8 +284,9 @@ export default function SimplifiedSettings() {
                 ]}
                 keyboardType="numeric"
                 value={inputValue}
+                onBlur={() => setInputValue((slideshowTime / 1000).toString())}
                 onChangeText={(text) => {
-                  if (/^([1-9][0-9]{0,1})?$/.test(text)) {
+                  if (/^([1-9][0-9]?)?$/.test(text) && Number(text) <= 60) {
                     setInputValue(text);
                     const num = parseInt(text, 10);
                     if (!isNaN(num) && num > 0 && num <= 60) {
@@ -503,6 +562,7 @@ export default function SimplifiedSettings() {
 
   // SafeAreaView에 적용할 엣지 (ios 상태바 영역 제외)
   const edges: Edges = ["top", "left", "right"];
+  if (screen === "pro") return <ProShop back={closeShop} />;
 
   // ===== Render =====
   return (
@@ -599,9 +659,11 @@ export default function SimplifiedSettings() {
       </View>
 
       {/* 2026.05.13 설정 화면 하단 Sunny 섹션 아래 흰 영역에 배너를 배치 by June */}
-      <View style={styles.settingsBannerWrap}>
-        <BottomBannerAd unavailableText={t.bannerUnavailable} />
-      </View>
+      {!owned && (
+        <View style={styles.settingsBannerWrap}>
+          <BottomBannerAd unavailableText={t.bannerUnavailable} />
+        </View>
+      )}
     </View>
   );
 }
@@ -647,7 +709,8 @@ const styles = StyleSheet.create({
   },
 
   // 라벨 텍스트 스타일
-  label: { fontSize: 16 },
+  label: { fontSize: 16, flexShrink: 1, marginEnd: 6 },
+  languageLabel: { minHeight: 48, paddingVertical: 13 },
 
   // 값 텍스트 스타일
   value: { fontSize: 16 },

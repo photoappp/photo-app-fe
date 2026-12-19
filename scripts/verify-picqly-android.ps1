@@ -26,8 +26,9 @@ function Assert-Manifest([xml]$Manifest, [switch]$Base) {
     $android = 'http://schemas.android.com/apk/res/android'
     $attributes = [System.Xml.XmlNamespaceManager]::new($Manifest.NameTable)
     $attributes.AddNamespace('android', $android)
-    if ($Manifest.SelectSingleNode("//uses-permission[starts-with(@android:name, 'com.android.vending.BILLING')]", $attributes)) {
-        throw 'Unexpected Play Billing permission in PicQly.'
+    if (-not $Manifest.SelectSingleNode("/manifest/uses-permission[@android:name='com.android.vending.BILLING']", $attributes) -or
+        -not $Manifest.SelectSingleNode("/manifest/application/meta-data[@android:name='com.google.android.play.billingclient.version' and @android:value='9.2.1']", $attributes)) {
+        throw 'Missing PicQly Pro billing permission or unexpected Play Billing version.'
     }
     $required = $Manifest.SelectNodes("/manifest/uses-feature[not(@android:required='false')]", $attributes)
     if ($required.Count) {
@@ -74,6 +75,7 @@ function Get-Bytes($Entry) {
 function Assert-Payload($Zip, [string]$UmpClass) {
     $abiCounts = [ordered]@{}
     $consent = $false
+    $proProduct = $false
     foreach ($entry in $Zip.Entries) {
         if ($entry.FullName -match '^(?:[^/]+/)?lib/(arm64-v8a|armeabi-v7a|x86_64|x86)/[^/]+\.so$') {
             $abi = $Matches[1]
@@ -102,8 +104,8 @@ function Assert-Payload($Zip, [string]$UmpClass) {
             }
         } elseif ($entry.FullName -match '^(?:[^/]+/dex/)?classes\d*\.dex$') {
             $dex = [Text.Encoding]::ASCII.GetString((Get-Bytes $entry))
-            if ($dex.Contains('com/android/billingclient/api/BillingClient')) { throw 'Unexpected Android Billing library.' }
             if ($dex.Contains($UmpClass)) { $consent = $true }
+            if ($dex.Contains('picqly_pro_lifetime')) { $proProduct = $true }
         }
     }
     foreach ($abi in 'arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86') {
@@ -111,6 +113,7 @@ function Assert-Payload($Zip, [string]$UmpClass) {
     }
     $bundle = $Zip.GetEntry('assets/index.android.bundle') ?? $Zip.GetEntry('base/assets/index.android.bundle')
     if (-not $bundle -or -not $consent) { throw 'Missing Android JavaScript bundle or UMP SDK.' }
+    if (-not $proProduct) { throw 'Missing PicQly Pro native product ID.' }
     $jsBundle = [Text.Encoding]::ASCII.GetString((Get-Bytes $bundle))
     $hasQaGrant = $jsBundle.Contains('earnedLocationUnlockedUntil.androidQaApk')
     if ($hasQaGrant -ne $qa) { throw 'Android bundle has the wrong reward profile.' }

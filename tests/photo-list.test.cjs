@@ -30,3 +30,75 @@ test("Select All includes partial rows and excludes off-screen rows", () => {
   assert.deepEqual(range(69, 6), { start: 0, end: 10 });
   assert.deepEqual(range(70, 68), { start: 5, end: 10 });
 });
+
+test("refilling a deletion preserves retained photos and skips overlapping assets", () => {
+  const photo = (assetId, takenAt) => ({
+    assetId,
+    takenAt,
+    uri: "file://" + assetId,
+  });
+  const retained = [photo("a", 5), photo("c", 3)];
+  const page = [
+    { ...retained[1], uri: "content://c" },
+    photo("d", 3),
+    photo("e", 2),
+  ];
+  const merged = photoList.mergeDbPhotoPage(retained, page);
+  assert.deepEqual(
+    Array.from(merged, (p) => p.assetId),
+    ["a", "c", "d", "e"],
+  );
+  assert.equal(merged[1], retained[1]);
+  assert.equal(photoList.mergeDbPhotoPage(retained, []).length, 2);
+});
+
+const deletion = {};
+runInNewContext(
+  ts.transpileModule(
+    readFileSync(require.resolve("../lib/photoDeletion.ts"), "utf8"),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    },
+  ).outputText,
+  { exports: deletion },
+);
+test("only a verified deletion on the same indexed page can reuse rows", () => {
+  const base = [{ assetId: "a" }, { assetId: "b" }];
+  assert.ok(deletion.containsSelectedPhotos(base, ["b"]));
+  assert.equal(deletion.containsSelectedPhotos(base, ["b", "c"]), false);
+  const snapshot = {
+    base,
+    removed: new Set(["b"]),
+    count: { filterKey: "all", total: 40 },
+    deletedRows: 1,
+    version: 3,
+    samePage: true,
+    filterKey: "all",
+    visibleCount: 2,
+    indexing: false,
+    visibleVersion: 3,
+    currentVersion: 4,
+  };
+  const result = deletion.planDeletionRefill(snapshot);
+  assert.equal(result.expectedTotal, 39);
+  assert.deepEqual(result.retained, [base[0]]);
+  for (const change of [
+    { samePage: false },
+    { currentVersion: 5 },
+    { visibleVersion: 2 },
+    { deletedRows: 0 },
+    { indexing: true },
+    { count: null },
+    { filterKey: "changed" },
+    { visibleCount: 1 },
+    { removed: new Set(["absent"]) },
+  ]) {
+    assert.equal(
+      deletion.planDeletionRefill({ ...snapshot, ...change }).retained,
+      undefined,
+    );
+  }
+});

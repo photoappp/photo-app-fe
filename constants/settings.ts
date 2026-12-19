@@ -15,6 +15,7 @@ const appVersionLabel = buildVersion
 
 export const SETTINGS_CONFIG = [
   { id: "userData", translKey: "userData", type: "nav", screen: "userData" },
+  { id: "pro", type: "nav", screen: "pro" },
   { id: "language", translKey: "language", type: "lang" },
   { id: "slideshow", translKey: "slideshowInterval", type: "slideshow" },
   { id: "theme", translKey: "theme", type: "theme" },

@@ -75,6 +75,12 @@ class PhotoSyncModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("PicQlyPhotoSync")
 
+    View(PhotoGridCommitView::class) {
+      Prop("revision") { view: PhotoGridCommitView, revision: Int ->
+        view.onGridRevision(revision)
+      }
+    }
+
     AsyncFunction("begin") { saved: String?, limited: Boolean -> synchronized(lock) {
       val context = context()
       val access = access(context)
