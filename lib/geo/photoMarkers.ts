@@ -1,5 +1,5 @@
 import type { Photo } from "@/types/Photo";
-type MapCoordinate = Pick<Photo, "takenAt" | "city" | "country"> & {
+type MapCoordinate = Pick<Photo, "takenAt"> & {
   sourceUri: string;
   latitude: number;
   longitude: number;
@@ -12,309 +12,66 @@ export const FALLBACK_MARKER_URI =
   encodeURIComponent(
     "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'><rect width='100%' height='100%' rx='16' ry='16' fill='#EEF2FF'/><circle cx='40' cy='40' r='14' fill='#6366F1'/></svg>",
   );
-const MAP_MARKER_VISIBLE_THUMBNAIL_MAX = 24;
-const MAP_MARKER_DETAIL_ZOOM = 15.0;
-const MAP_MARKER_THUMBNAIL_LOW_BUDGET = 8;
-const MAP_MARKER_THUMBNAIL_MID_BUDGET = 12;
-const MAP_MARKER_THUMBNAIL_HIGH_BUDGET = 16;
-export type ViewportBounds = {
-  north: number;
-  south: number;
-  east: number;
-  west: number;
-} | null;
 
-const getTakenAtValue = (coord: { takenAt?: number | null }) => {
-  const value = Number(coord.takenAt);
-  return Number.isFinite(value) ? value : Number.NEGATIVE_INFINITY;
+/* 2026.12.18 지도 묶음을 화면 기준 격자(buildMapMarkers/pickMapThumbnails/getMapBounds)에서
+   Leaflet.markercluster의 거리 기반 묶음으로 변경 — 격자는 이동/확대할 때마다 다시 나뉘어 사진이 사라지거나,
+   한 칸에 한국·일본이 함께 들어가면 가장 최근 사진(예: 서울) 위치에만 표시되어 일본 사진이 처음에 보이지 않았음.
+   이제 사진마다 마커를 두고 묶음은 지도(mapWebView) 안에서 화면 거리로 계산: 축소하면 묶음 중심에 최신 사진 + '+N',
+   확대하면 나뉘고, 상세 줌부터는 거의 같은 위치의 사진만 묶여 사진이 계속 보임 by yen */
+export const MAP_CLUSTER_RADIUS_PX = 72;
+export const MAP_CLUSTER_DETAIL_ZOOM = 15;
+export const MAP_CLUSTER_DETAIL_RADIUS_PX = 20;
+/* 화면에 보이는 묶음 대표 사진 중 썸네일을 한 번에 요청하는 최대 개수(화면 중앙부터) */
+export const MAP_MARKER_THUMBNAIL_REQUEST_MAX = 24;
+
+/* 지도에 보내는 사진 한 장 — markerUri가 null이면 썸네일을 아직 만들지 않은 것(보이면 지도가 요청),
+   FALLBACK_MARKER_URI면 만들지 못한 것(기본 점으로 표시하고 다시 요청하지 않음) */
+export type MapPhoto = {
+  sourceUri: string;
+  latitude: number;
+  longitude: number;
+  takenAt: number | null;
+  markerUri: string | null;
 };
 
-const isBetterRepresentative = (
-  candidate: MapCoordinate,
-  current: MapCoordinate | null,
-) => {
-  if (!current) return true;
-  const candidateTaken = getTakenAtValue(candidate);
-  const currentTaken = getTakenAtValue(current);
-  if (candidateTaken !== currentTaken) return candidateTaken > currentTaken;
-  const candidateHasThumb =
-    candidate.thumbnailUri && candidate.thumbnailUri !== FALLBACK_MARKER_URI;
-  const currentHasThumb =
-    current.thumbnailUri && current.thumbnailUri !== FALLBACK_MARKER_URI;
-  if (candidateHasThumb !== currentHasThumb) return !!candidateHasThumb;
-  return String(candidate.sourceUri ?? "") > String(current.sourceUri ?? "");
-};
-
-const normalizeLongitudeForBounds = (
-  longitude: number,
-  bounds: ViewportBounds,
-) => {
-  if (!bounds || bounds.west <= bounds.east) return longitude;
-  return longitude < bounds.west ? longitude + 360 : longitude;
-};
-
-export function getMapBounds(
-  coordinates: MapCoordinate[],
-  viewportBounds: ViewportBounds,
-) {
-  if (viewportBounds) return viewportBounds;
-  let north = -Infinity;
-  let south = Infinity;
-  let east = -Infinity;
-  let west = Infinity;
+export function buildMapPhotos(
+  coordinates: readonly MapCoordinate[],
+): Map<string, MapPhoto> {
+  const photos = new Map<string, MapPhoto>();
   for (const coord of coordinates) {
-    const lat = Number(coord.latitude);
-    const lng = Number(coord.longitude);
-    if (Number.isFinite(lat)) {
-      north = Math.max(north, lat);
-      south = Math.min(south, lat);
-    }
-    if (Number.isFinite(lng)) {
-      east = Math.max(east, lng);
-      west = Math.min(west, lng);
-    }
-  }
-  return north === -Infinity || east === -Infinity
-    ? null
-    : { north, south, east, west };
-}
-export function buildMapMarkers(
-  coordinates: MapCoordinate[],
-  mapZoom: number,
-  effectiveBounds: ViewportBounds,
-) {
-  if (!effectiveBounds || coordinates.length === 0) return [];
-  if ((mapZoom || 2) >= MAP_MARKER_DETAIL_ZOOM) {
-    return coordinates.map((coord) => ({
+    const takenAt = Number(coord.takenAt);
+    photos.set(coord.sourceUri, {
       sourceUri: coord.sourceUri,
-      sourcePhotos: [
-        {
-          sourceUri: coord.sourceUri,
-          city: coord.city,
-          country: coord.country,
-          takenAt: coord.takenAt,
-        },
-      ],
       latitude: coord.latitude,
       longitude: coord.longitude,
-      markerUri:
-        coord.thumbnailUri && coord.thumbnailUri !== FALLBACK_MARKER_URI
-          ? coord.thumbnailUri
-          : FALLBACK_MARKER_URI,
-      city: coord.city,
-      country: coord.country,
-      takenAt: coord.takenAt,
-      count: 1,
-      isCluster: false,
-      renderMode: "photo" as const,
-    }));
+      takenAt: Number.isFinite(takenAt) ? takenAt : null,
+      markerUri: coord.thumbnailUri ?? null,
+    });
   }
-
-  const latSpan = Math.max(
-    0.000001,
-    effectiveBounds.north - effectiveBounds.south,
-  );
-  const lngSpan = Math.max(
-    0.000001,
-    effectiveBounds.west <= effectiveBounds.east
-      ? effectiveBounds.east - effectiveBounds.west
-      : 180 - effectiveBounds.west + (effectiveBounds.east + 180),
-  );
-
-  const zoom = mapZoom || 2;
-  const densityBias = Math.max(0, 13 - zoom);
-  const budget = Math.min(
-    MAP_MARKER_VISIBLE_THUMBNAIL_MAX,
-    Math.max(6, Math.round(8 + Math.max(0, zoom - 6) * 2)),
-  );
-  const cols = Math.max(1, Math.round(Math.sqrt(budget + densityBias * 1.5)));
-  const rows = Math.max(1, Math.ceil((budget + densityBias) / cols));
-
-  const clusters = new Map<
-    string,
-    {
-      items: MapCoordinate[];
-      latest: MapCoordinate | null;
-      representativeInView: boolean;
-    }
-  >();
-  coordinates.forEach((coord) => {
-    const latitude = Number(coord.latitude);
-    const latNorm = Math.min(
-      0.999999,
-      Math.max(0, (latitude - effectiveBounds.south) / latSpan),
-    );
-    const lngAdjusted = normalizeLongitudeForBounds(
-      Number(coord.longitude),
-      effectiveBounds,
-    );
-    const lngBase = effectiveBounds.west;
-    const east =
-      effectiveBounds.east < lngBase
-        ? effectiveBounds.east + 360
-        : effectiveBounds.east;
-    const inView =
-      latitude >= effectiveBounds.south &&
-      latitude <= effectiveBounds.north &&
-      lngAdjusted >= lngBase &&
-      lngAdjusted <= east;
-    const lngNorm = Math.min(
-      0.999999,
-      Math.max(0, (lngAdjusted - lngBase) / lngSpan),
-    );
-    const row = Math.min(rows - 1, Math.floor(latNorm * rows));
-    const col = Math.min(cols - 1, Math.floor(lngNorm * cols));
-    const key = `${row}:${col}`;
-    const bucket = clusters.get(key) ?? {
-      items: [] as MapCoordinate[],
-      latest: null,
-      representativeInView: false,
-    };
-    bucket.items.push(coord);
-    // An off-screen photo can share an edge cell with a visible photo.
-    if (
-      inView !== bucket.representativeInView
-        ? inView
-        : isBetterRepresentative(coord, bucket.latest)
-    ) {
-      bucket.latest = coord;
-      bucket.representativeInView = inView;
-    }
-    clusters.set(key, bucket);
-  });
-
-  return Array.from(clusters.values()).map(({ items, latest }) => {
-    const representative = latest ?? items[0];
-    const count = items.length;
-
-    return {
-      sourceUri: representative.sourceUri,
-      sourcePhotos: [...items]
-        .sort((left, right) => {
-          const leftTaken = getTakenAtValue(left);
-          const rightTaken = getTakenAtValue(right);
-          if (leftTaken !== rightTaken) return rightTaken - leftTaken;
-          return String(left.sourceUri ?? "").localeCompare(
-            String(right.sourceUri ?? ""),
-          );
-        })
-        .map((item) => ({
-          sourceUri: item.sourceUri,
-          city: item.city,
-          country: item.country,
-          takenAt: item.takenAt ?? null,
-        })),
-      latitude: representative.latitude,
-      longitude: representative.longitude,
-      markerUri:
-        representative.thumbnailUri &&
-        representative.thumbnailUri !== FALLBACK_MARKER_URI
-          ? representative.thumbnailUri
-          : FALLBACK_MARKER_URI,
-      city: representative.city,
-      country: representative.country,
-      takenAt: representative.takenAt,
-      count,
-      isCluster: count > 1,
-      renderMode: "representative" as const,
-    };
-  });
+  return photos;
 }
-type Marker = ReturnType<typeof buildMapMarkers>[number];
-export function pickMapThumbnails(
-  displayMarkers: Marker[],
-  mapZoom: number,
-  effectiveBounds: ViewportBounds,
-  coordinatesReady: boolean,
-) {
-  if (!coordinatesReady || !effectiveBounds || displayMarkers.length === 0)
-    return [];
 
-  const zoom = mapZoom || 2;
-  const budget =
-    zoom >= 16
-      ? MAP_MARKER_THUMBNAIL_HIGH_BUDGET
-      : zoom >= 15
-        ? MAP_MARKER_THUMBNAIL_MID_BUDGET
-        : MAP_MARKER_THUMBNAIL_LOW_BUDGET;
-  const takenValues = displayMarkers
-    .map((marker) => Number(marker.takenAt))
-    .filter((value) => Number.isFinite(value));
-  const minTaken =
-    takenValues.length > 0 ? Math.min(...takenValues) : Number.NaN;
-  const maxTaken =
-    takenValues.length > 0 ? Math.max(...takenValues) : Number.NaN;
-  const latSpan = Math.max(
-    0.000001,
-    effectiveBounds.north - effectiveBounds.south,
-  );
-  const lngSpan = Math.max(
-    0.000001,
-    effectiveBounds.west <= effectiveBounds.east
-      ? effectiveBounds.east - effectiveBounds.west
-      : 180 - effectiveBounds.west + (effectiveBounds.east + 180),
-  );
-
-  const scoreMarker = (marker: (typeof displayMarkers)[number]) => {
-    const latNorm = Math.min(
-      1,
-      Math.max(0, (Number(marker.latitude) - effectiveBounds.south) / latSpan),
-    );
-    const lngAdjusted = normalizeLongitudeForBounds(
-      Number(marker.longitude),
-      effectiveBounds,
-    );
-    const lngBase = effectiveBounds.west;
-    const lngNorm = Math.min(1, Math.max(0, (lngAdjusted - lngBase) / lngSpan));
-    const dx = latNorm - 0.5;
-    const dy = lngNorm - 0.5;
-    const centerScore = 1 - Math.min(1, Math.sqrt(dx * dx + dy * dy) * 1.35);
-    const takenAt = Number(marker.takenAt);
-    const recencyScore = Number.isFinite(takenAt)
-      ? Math.max(
-          0,
-          Math.min(1, (takenAt - minTaken) / Math.max(1, maxTaken - minTaken)),
-        )
-      : 0.5;
-    const clusterPenalty =
-      marker.count > 1 ? Math.min(0.45, (marker.count - 1) * 0.12) : 0;
-    return centerScore * 2.2 + recencyScore - clusterPenalty;
-  };
-
-  return displayMarkers
-    .filter((marker) => marker.markerUri === FALLBACK_MARKER_URI)
-    .map((marker) => ({ marker, score: scoreMarker(marker) }))
-    .sort((left, right) => right.score - left.score)
-    .slice(0, budget)
-    .map(({ marker }) => marker);
-}
-export function diffMapMarkers(
-  previous: ReadonlyMap<string, Marker> | null,
-  markersByUri: ReadonlyMap<string, Marker>,
+/* 이전에 보낸 사진과 비교해 바뀐 사진(새 사진·위치/날짜/썸네일 변경)과 빠진 사진만 지도에 전달 */
+export function diffMapPhotos(
+  previous: ReadonlyMap<string, MapPhoto> | null,
+  photos: ReadonlyMap<string, MapPhoto>,
 ) {
   const removed: string[] = [];
   previous?.forEach((_, key) => {
-    if (!markersByUri.has(key)) removed.push(key);
+    if (!photos.has(key)) removed.push(key);
   });
-  const changed: {
-    sourceUri: string;
-    latitude: number;
-    longitude: number;
-    markerUri: string;
-    count: number;
-  }[] = [];
-  for (const [sourceUri, marker] of markersByUri) {
+  const changed: MapPhoto[] = [];
+  for (const [sourceUri, photo] of photos) {
     const old = previous?.get(sourceUri);
-    const { latitude, longitude, markerUri, count } = marker;
     if (
       old &&
-      old.latitude === latitude &&
-      old.longitude === longitude &&
-      old.markerUri === markerUri &&
-      old.count === count
+      old.latitude === photo.latitude &&
+      old.longitude === photo.longitude &&
+      old.takenAt === photo.takenAt &&
+      old.markerUri === photo.markerUri
     )
       continue;
-    changed.push({ sourceUri, latitude, longitude, markerUri, count });
+    changed.push(photo);
   }
   return { changed, removed };
 }

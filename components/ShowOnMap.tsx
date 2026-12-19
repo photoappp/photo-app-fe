@@ -3,13 +3,13 @@ import { useSlideshowTime } from "@/components/context/SlideshowTimeContext";
 /* 2026.10.25 CARTO 베이스맵 키 — 키가 없으면 타일이 'API KEY REQUIRED' 이미지로 온다 by Claude */
 import { CARTO_API_KEY } from "@/constants/env";
 import { createMapSource } from "@/lib/geo/mapWebView";
+/* 2026.12.18 화면 기준 격자(getMapBounds/buildMapMarkers/pickMapThumbnails) 대신 거리 기반 묶음
+   (Leaflet.markercluster, mapWebView 안에서 계산)으로 변경 — 앱은 사진 목록과 썸네일만 전달 by yen */
 import {
   FALLBACK_MARKER_URI,
-  type ViewportBounds,
-  getMapBounds,
-  buildMapMarkers,
-  pickMapThumbnails,
-  diffMapMarkers,
+  buildMapPhotos,
+  diffMapPhotos,
+  type MapPhoto,
 } from "@/lib/geo/photoMarkers";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
 /* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩 by yen */
@@ -106,8 +106,8 @@ export default function MapView({
   /* 2026.05.28 지도 좌표 로딩과 마커 썸네일 변환 상태를 분리해 썸네일 준비 중 안내가 누락되지 않도록 추가 by June */
   const [thumbnailLoading, setThumbnailLoading] = useState(false);
   const [coordinatesReady, setCoordinatesReady] = useState(false);
-  const [viewportBounds, setViewportBounds] = useState<ViewportBounds>(null);
-  const [mapZoom, setMapZoom] = useState(0);
+  /* 2026.12.18 화면 범위/줌 상태 대신 지도가 요청한(화면에 보이는 묶음 대표) 사진 주소 목록 by yen */
+  const [thumbnailRequest, setThumbnailRequest] = useState<string[]>([]);
   const [webViewLoaded, setWebViewLoaded] = useState(false);
   /* 2026.04.15 동일 이미지 입력에서 좌표 재계산/재설정 루프를 막기 위해 마지막 처리 시그니처를 저장 by June */
   const lastImagesSigRef = useRef<string>("");
@@ -116,8 +116,6 @@ export default function MapView({
   const viewportRequestTokenRef = useRef(0);
   const webViewRef = useRef<WebView | null>(null);
   const hasAutoFitMapRef = useRef(false);
-  const lastViewportBoundsRef = useRef<ViewportBounds>(null);
-  const lastViewportZoomRef = useRef<number>(0);
   const slideshowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const slideshowRunTokenRef = useRef(0);
   const slideshowDelayMs = useMemo(() => {
@@ -214,30 +212,24 @@ export default function MapView({
     }
   };
 
-  const effectiveBounds = useMemo(
-    () => getMapBounds(coordinates, viewportBounds),
-    [coordinates, viewportBounds],
-  );
-  const displayMarkers = useMemo(
-    () => buildMapMarkers(coordinates, mapZoom, effectiveBounds),
-    [coordinates, mapZoom, effectiveBounds],
-  );
-
   const imageByUri = useMemo(
     () => new Map(images.map((img) => [String(img.uri ?? ""), img])),
     [images],
   );
 
-  const thumbnailCandidates = useMemo(
+  /* 2026.12.18 마커를 누르면 지도는 사진 주소만 보내므로 날짜·도시 등은 좌표 목록에서 찾음 by yen */
+  const coordinateByUri = useMemo(
     () =>
-      pickMapThumbnails(
-        displayMarkers,
-        mapZoom,
-        effectiveBounds,
-        coordinatesReady,
+      new Map(
+        coordinates.map((coord) => [String(coord.sourceUri), coord] as const),
       ),
-    [effectiveBounds, coordinatesReady, displayMarkers, mapZoom],
+    [coordinates],
   );
+  /* 썸네일이 생길 때마다 진행 중인 썸네일 생성이 다시 시작되지 않도록 최신 목록은 ref로 읽음 */
+  const coordinateByUriRef = useRef(coordinateByUri);
+  useEffect(() => {
+    coordinateByUriRef.current = coordinateByUri;
+  }, [coordinateByUri]);
 
   const updateCoordinatesIfChanged = useCallback((next: any[]) => {
     setCoordinates((prev) => {
@@ -426,12 +418,8 @@ export default function MapView({
   ]);
 
   useEffect(() => {
-    if (
-      !visible ||
-      !coordinatesReady ||
-      displayMarkers.length === 0 ||
-      !viewportBounds
-    ) {
+    /* 2026.12.18 지도가 요청한 사진(화면에 보이는 묶음 대표, 화면 중앙부터)의 썸네일만 생성 by yen */
+    if (!visible || !coordinatesReady || thumbnailRequest.length === 0) {
       return;
     }
 
@@ -442,9 +430,12 @@ export default function MapView({
       const runToken = viewportRequestTokenRef.current + 1;
       viewportRequestTokenRef.current = runToken;
 
-      const targetMarkers = thumbnailCandidates.filter(
-        (marker) => marker.markerUri === FALLBACK_MARKER_URI,
-      );
+      const targetMarkers = thumbnailRequest
+        .filter(
+          (sourceUri) =>
+            !coordinateByUriRef.current.get(sourceUri)?.thumbnailUri,
+        )
+        .map((sourceUri) => ({ sourceUri }));
 
       if (targetMarkers.length === 0) {
         setThumbnailLoading(false);
@@ -530,21 +521,11 @@ export default function MapView({
       cancelled = true;
       clearTimeout(startTimer);
     };
-  }, [
-    coordinatesReady,
-    imageByUri,
-    thumbnailCandidates,
-    visible,
-    displayMarkers.length,
-    viewportBounds,
-  ]);
+  }, [coordinatesReady, imageByUri, thumbnailRequest, visible]);
 
-  // Keep full cluster membership on the native side. Only visual changes cross the bridge.
-  const markersByUri = useMemo(
-    () => new Map(displayMarkers.map((m) => [String(m.sourceUri), m] as const)),
-    [displayMarkers],
-  );
-  const sentMarkers = useRef<typeof markersByUri | null>(null);
+  /* 2026.12.18 사진마다 마커 하나 — 묶음은 지도(markercluster)가 계산하고, 앱은 바뀐 사진/빠진 사진만 전달 by yen */
+  const mapPhotos = useMemo(() => buildMapPhotos(coordinates), [coordinates]);
+  const sentMarkers = useRef<ReadonlyMap<string, MapPhoto> | null>(null);
   useEffect(() => {
     const webView = webViewRef.current;
     if (!visible || !coordinatesReady || !webView || !webViewLoaded) {
@@ -552,14 +533,14 @@ export default function MapView({
       return;
     }
     const previous = sentMarkers.current;
-    const { changed, removed } = diffMapMarkers(previous, markersByUri);
+    const { changed, removed } = diffMapPhotos(previous, mapPhotos);
     if (previous && !changed.length && !removed.length) return;
-    const fit = !hasAutoFitMapRef.current && markersByUri.size > 0;
+    const fit = !hasAutoFitMapRef.current && mapPhotos.size > 0;
     const payload = JSON.stringify({ changed, removed, reset: !previous, fit });
     webView.injectJavaScript(`window.setCoordinates(${payload}); true;`);
-    sentMarkers.current = markersByUri;
+    sentMarkers.current = mapPhotos;
     if (fit) hasAutoFitMapRef.current = true;
-  }, [coordinatesReady, markersByUri, visible, webViewLoaded]);
+  }, [coordinatesReady, mapPhotos, visible, webViewLoaded]);
 
   const highlightedCountryCodes = useMemo(() => {
     const codes = new Set<string>();
@@ -606,45 +587,25 @@ export default function MapView({
   const handleMessage = (event: WebViewMessageEvent) => {
     try {
       const data = JSON.parse(event.nativeEvent.data);
-      if (data.type === "viewport_change") {
-        if (
-          Number.isFinite(Number(data.north)) &&
-          Number.isFinite(Number(data.south)) &&
-          Number.isFinite(Number(data.east)) &&
-          Number.isFinite(Number(data.west))
-        ) {
-          const nextBounds = {
-            north: Number(data.north),
-            south: Number(data.south),
-            east: Number(data.east),
-            west: Number(data.west),
-          } satisfies NonNullable<ViewportBounds>;
-          const nextZoom = Number.isFinite(Number(data.zoom))
-            ? Number(data.zoom)
-            : lastViewportZoomRef.current;
-          const prevBounds = lastViewportBoundsRef.current;
-          const prevZoom = lastViewportZoomRef.current;
-          const boundsChanged =
-            !prevBounds ||
-            Math.abs(prevBounds.north - nextBounds.north) > 0.00001 ||
-            Math.abs(prevBounds.south - nextBounds.south) > 0.00001 ||
-            Math.abs(prevBounds.east - nextBounds.east) > 0.00001 ||
-            Math.abs(prevBounds.west - nextBounds.west) > 0.00001;
-          const zoomChanged = Math.abs(prevZoom - nextZoom) > 0.01;
-          if (boundsChanged) {
-            lastViewportBoundsRef.current = nextBounds;
-            setViewportBounds(nextBounds);
-          }
-          if (zoomChanged) {
-            lastViewportZoomRef.current = nextZoom;
-            setMapZoom(nextZoom);
-          }
+      /* 2026.12.18 화면 범위(viewport_change) 대신 지도가 화면에 보이는 묶음 대표 사진의 썸네일을 직접 요청 by yen */
+      if (data.type === "thumbnail_request") {
+        if (Array.isArray(data.sourceUris)) {
+          setThumbnailRequest(
+            data.sourceUris
+              .map((uri: unknown) => String(uri ?? ""))
+              .filter(Boolean),
+          );
         }
         return;
       }
       if (data.type === "marker_click") {
-        const sourcePhotos = markersByUri.get(data.sourceUri)?.sourcePhotos;
-        if (!sourcePhotos) return;
+        /* 2026.12.18 지도는 누른 마커/묶음의 사진 주소를 최신순으로 보냄 — 정보는 좌표 목록에서 찾음 by yen */
+        const sourcePhotos = (
+          Array.isArray(data.sourceUris) ? data.sourceUris : []
+        )
+          .map((uri: unknown) => coordinateByUri.get(String(uri ?? "")))
+          .filter(Boolean);
+        if (sourcePhotos.length === 0) return;
         void recordAnalyticsEvent("Location_Clicked");
         const sourceUris = sourcePhotos
           .map((item: any) => String(item?.sourceUri ?? ""))
@@ -727,11 +688,9 @@ export default function MapView({
     ? () => onDeletePhoto(detailAssetId, () => setDetailVisible(false))
     : undefined;
 
+  /* 2026.12.18 화면 범위/줌 상태를 없애고 썸네일 요청만 초기화 by yen */
   const resetMapViewportState = useCallback(() => {
-    setViewportBounds(null);
-    setMapZoom(0);
-    lastViewportBoundsRef.current = null;
-    lastViewportZoomRef.current = 0;
+    setThumbnailRequest([]);
   }, []);
 
   const performOpenMap = useCallback(() => {
@@ -814,7 +773,8 @@ export default function MapView({
             />
           )}
           {thumbnailLoading && coordinatesReady && coordinates.length > 0 ? (
-            <View style={styles.mapThumbnailOverlay} pointerEvents="auto">
+            /* 2026.12.18 썸네일 불러오는 중에도 지도를 움직일 수 있게 터치를 통과시킴 by yen */
+            <View style={styles.mapThumbnailOverlay} pointerEvents="none">
               <View style={styles.mapThumbnailBox}>
                 <ActivityIndicator size="small" color="#6366F1" />
                 <Text style={styles.mapThumbnailText}>
@@ -990,12 +950,14 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
   },
+  /* 2026.12.18 화면 전체를 어둡게 가리던 안내를 화면 아래 작은 상자로 변경 by yen */
   mapThumbnailOverlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 8,
     alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(15,23,42,0.18)",
+    justifyContent: "flex-end",
+    paddingBottom: 48,
+    backgroundColor: "transparent",
   },
   mapThumbnailBox: {
     minWidth: 220,

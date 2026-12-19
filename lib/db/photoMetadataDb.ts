@@ -784,10 +784,34 @@ export const updatePhotoPlacesByAssetIds = async (
   });
 };
 
-/* 2026.10.19 위치 정보가 없는 사진이 하나라도 있는지 — 'Others' 항목 노출 여부 판단 by Claude */
-export const hasPhotosWithoutLocation = async () => {
+/* 2026.12.18 위치 목록을 선택한 날짜/시간 범위의 사진으로만 구성하기 위한 범위 조건.
+   사진 검색과 같은 규칙(날짜 범위 + buildTimeClause, 자정을 넘는 시간대 포함)을 써서 목록과 검색 결과가 일치.
+   taken_at 범위는 idx_photo_metadata_taken_at_minute 인덱스를 타므로 범위가 좁을수록 기존(전체 스캔)보다 빠름 by yen */
+export type PlaceDateTimeRange = {
+  dateStartMs: number;
+  dateEndNextMs: number;
+  timeStart: number;
+  timeEnd: number;
+};
+function buildPlaceRangeClause(range?: PlaceDateTimeRange) {
+  if (!range) return { sql: "", args: [] as number[] };
+  const timeFilter = buildTimeClause(range);
+  return {
+    sql: `
+      AND taken_at IS NOT NULL
+      AND taken_at >= ?
+      AND taken_at < ?
+      AND ${timeFilter.sql}`,
+    args: [range.dateStartMs, range.dateEndNextMs, ...timeFilter.args],
+  };
+}
+
+/* 2026.10.19 위치 정보가 없는 사진이 하나라도 있는지 — 'Others' 항목 노출 여부 판단 by Claude
+   2026.12.18 범위를 주면 그 날짜/시간 범위 안에서만 확인 by yen */
+export const hasPhotosWithoutLocation = async (range?: PlaceDateTimeRange) => {
   await initPhotoMetadataDb();
   const db = await getDb();
+  const rangeClause = buildPlaceRangeClause(range);
   const row = await db.getFirstAsync<{ id: string }>(
     `
     SELECT asset_id as id
@@ -795,16 +819,20 @@ export const hasPhotosWithoutLocation = async () => {
     WHERE is_deleted = 0
       AND country_code IS NULL
       AND (latitude IS NULL OR (latitude = 0 AND longitude = 0))
+      ${rangeClause.sql}
     LIMIT 1
     `,
+    rangeClause.args,
   );
   return !!row;
 };
 
-/* 2026.10.18 현재 보유한 장소 목록을 SQL로 집계 — 선택기 목록을 메모리 사진 배열이 아닌 DB에서 구성 by Claude */
-export const getDistinctPlaces = async () => {
+/* 2026.10.18 현재 보유한 장소 목록을 SQL로 집계 — 선택기 목록을 메모리 사진 배열이 아닌 DB에서 구성 by Claude
+   2026.12.18 범위를 주면 그 날짜/시간 범위에 사진이 있는 장소만 — 사진이 하나도 없는 나라/도시는 목록에서 제외 by yen */
+export const getDistinctPlaces = async (range?: PlaceDateTimeRange) => {
   await initPhotoMetadataDb();
   const db = await getDb();
+  const rangeClause = buildPlaceRangeClause(range);
   return db.getAllAsync<{
     countryCode: string | null;
     city: string | null;
@@ -815,7 +843,9 @@ export const getDistinctPlaces = async () => {
     FROM photo_metadata
     WHERE is_deleted = 0
       AND country_code IS NOT NULL
+      ${rangeClause.sql}
     `,
+    rangeClause.args,
   );
 };
 
