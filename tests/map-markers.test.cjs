@@ -207,6 +207,35 @@ test("the map applies photo changes, shows the newest photo per group and opens 
   assert.equal(cluster.layers.size, 0);
 });
 
+/* 2026.12.18 찍은 시각이 같은 사진들: 사진 보기 첫 장 = 묶음 썸네일 사진(같은 정렬 규칙) by yen */
+test("photos taken at the same time open with the group's thumbnail photo first", () => {
+  const { window, cluster, clusterParent, messages, handlers } = loadMap();
+  const photo = (sourceUri, markerUri = null) => ({
+    sourceUri,
+    latitude: 1,
+    longitude: 1,
+    takenAt: 7,
+    markerUri,
+  });
+  window.setCoordinates({
+    reset: true,
+    changed: [
+      photo("ph://a", "thumb-a"),
+      photo("ph://c"),
+      photo("ph://b", "thumb-b"),
+    ],
+    removed: [],
+  });
+  [...cluster.layers].forEach((m) => cluster.grouped.add(m));
+  /* 같은 시각이면 썸네일 있는 사진, 그중 주소가 큰 사진이 대표 */
+  assert.match(cluster.options.iconCreateFunction(clusterParent), /thumb-b/);
+  messages.length = 0;
+  handlers["cluster:clusterclick"]({ layer: clusterParent });
+  assert.deepEqual(messages, [
+    { type: "marker_click", sourceUris: ["ph://b", "ph://a", "ph://c"] },
+  ]);
+});
+
 test("only new, moved or re-thumbnailed photos cross the bridge", () => {
   const photos = markers.buildMapPhotos([
     { sourceUri: "a", latitude: 1, longitude: 2, takenAt: 3 },

@@ -264,10 +264,9 @@ export function createMapSource(cartoApiKey: string | undefined) {
           function postPhotos(markers) {
             const sourceUris = markers
               .map((marker) => marker.options.photo)
-              .sort((a, b) => {
-                if (takenValue(a) !== takenValue(b)) return takenValue(b) - takenValue(a);
-                return String(a.sourceUri).localeCompare(String(b.sourceUri));
-              })
+              /* 2026.12.18 찍은 시각이 같은 사진이 있으면 묶음 썸네일(Busan 3)과 사진 보기 첫 장(Seoul 10)이 달랐음 —
+                 묶음 대표 사진과 같은 규칙(isNewer: 최신 → 썸네일 있는 사진 → 주소 순)으로 정렬해 첫 장 = 썸네일 사진 by yen */
+              .sort((a, b) => (isNewer(a, b) ? -1 : isNewer(b, a) ? 1 : 0))
               .map((photo) => photo.sourceUri);
             window.ReactNativeWebView.postMessage(JSON.stringify({
               type: 'marker_click',
