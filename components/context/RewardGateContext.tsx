@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { AppState, Platform, StyleSheet, View } from "react-native";
+import { Animated, AppState, Easing, Platform, StyleSheet } from "react-native";
 import {
   createContext,
   type ReactNode,
@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import RewardPopup, { rewardBackdropColor } from "@/components/RewardPopup";
+import RewardPopup from "@/components/RewardPopup";
 import { usePro } from "@/components/usePro";
 import {
   codexSideRewardPreview,
@@ -70,6 +70,37 @@ function afterDismissal(callback: () => void) {
     subscription.remove();
     if (frame !== undefined) cancelAnimationFrame(frame);
   };
+}
+
+// An entry animation can pause behind AdActivity and resume on its first
+// return frame. Mount a stable dim gallery and animate only after dismissal.
+function AndroidAdBackdrop({ presenting }: { presenting: boolean }) {
+  const [opacity] = useState(() => new Animated.Value(0.8));
+  const [visible, setVisible] = useState(presenting);
+  useLayoutEffect(() => {
+    if (presenting || !visible) return;
+    const transition = Animated.timing(opacity, {
+      toValue: 0,
+      duration: 360,
+      easing: Easing.inOut(Easing.quad),
+      useNativeDriver: true,
+      isInteraction: false,
+    });
+    transition.start(({ finished }) => {
+      if (finished) setVisible(false);
+    });
+    return () => transition.stop();
+  }, [opacity, presenting, visible]);
+
+  return visible ? (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFillObject,
+        { backgroundColor: "#000", opacity },
+      ]}
+    />
+  ) : null;
 }
 
 export function RewardGateProvider({ children }: { children: ReactNode }) {
@@ -335,15 +366,8 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   return (
     <RewardGateContext.Provider value={value}>
       {children}
-      {/* Keep the host dim under AdActivity. A fade can resume on ad exit. */}
-      {Platform.OS === "android" && feature !== null && !popupVisible && (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFillObject,
-            { backgroundColor: rewardBackdropColor },
-          ]}
-        />
+      {Platform.OS === "android" && !popupVisible && (
+        <AndroidAdBackdrop presenting={feature !== null} />
       )}
       <RewardPopup
         visible={popupVisible}

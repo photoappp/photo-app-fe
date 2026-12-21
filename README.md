@@ -214,11 +214,17 @@ The QA build showed Google test ads. The 60-second reward hid the Settings banne
 
 On Galaxy Jump2 (SM-M336K, Android 16, three-button navigation), two recordings of the QA build above showed the undimmed gallery for 180 and 150 ms between popup removal and Google AdActivity. The nearly black frames that followed already contained Google's Test Ad label (399 and 224 ms before creative content). An experimental fade resumed on dismissal and was removed.
 
-Android now keeps the popup's existing dim color on the host while a feature request is pending without its popup. This non-interactive view sits behind the SDK window. Popup removal, the single next-frame show request, consent, rewards and dismissal callbacks are unchanged.
+The first Android fix kept the popup's dim color on the host while a feature request was pending without its popup. The current transition uses a fixed 80% black backdrop on the gallery during handoff and fades it out over 360 ms on return. An entry animation can pause behind AdActivity and resume as a flash on dismissal. The backdrop accepts no input and stays behind the SDK window. Popup removal, the single next-frame show request, consent, rewards and dismissal callbacks are unchanged.
 
 The signed QA update (SHA-256 `4422b82e60928a43faa42a4537d45b1315070586943ca5a551b8fbfebfbb4fde`) kept the gallery dim through map ad entry. Mean RGB channel value on the same gallery changed from 205 to 112 on a 0–255 scale. SDK startup still showed a dark surface for 373 ms. One black frame (~9 ms) was recorded at dismissal. The map opened after one earned callback. These observations cover test inventory only and do not establish a reduction in SDK startup time.
 
 Location search also held at 112 before the SDK window appeared. It displayed the Test Ad label on black for 141 ms. Dismissal had no black frame, though the normal gallery appeared briefly before the location sheet slid up. Both flows logged one show, open, reward and close each. Popup cancellation restored the gallery. TypeScript, Expo lint, Prettier and 38 Node tests passed. The original release APK was restored and its hash verified.
+
+### Android 1.0.7 (43) rewarded handoff follow-up
+
+Galaxy Jump2 (Android 16, three-button navigation), QA APK SHA-256 `4e3a169a78c1700dd64d11ec8a92ea37b06d85f6a41583717ae0649b010edc72`. In one map and one location-search recording, the gallery stayed near 41/255 before and after the SDK window. Neither recording showed a full-brightness gallery flash. Each flow logged one show, open, reward and close and opened the requested feature. The SDK Test Ad label appeared over dark content for approximately 266 ms and 161 ms respectively. Each dismissal still had two black frames (about 16 ms and 19 ms). The transition is not flash-free. The original release APK was restored and its hash matched. These measurements cover the QA build only.
+
+The remaining 16–19 ms black interval on dismissal was accepted for this version. This decision applies only to the measured dismissal interval, not to SDK startup time.
 
 ### Android 1.0.6 (42), December 19, 2026
 
