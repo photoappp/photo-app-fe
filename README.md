@@ -174,7 +174,9 @@ The December 9, 2026 first-review build from `6e50741` produced `PicQlyV100.apk`
 
 Build 36 (1.0.1) from `49df593` passed signing, test-ad and packaged UMP checks. Its APK and AAB omit the CARTO key and are unsuitable for submission. The Android source version following build 36 is 1.0.2 (37). The configured local key returned distinct PNG tiles for two coordinates. Verify roads and place labels on a device with the rebuilt APK before submission.
 
-The local Android version in `app.json` is 1.0.6 (42). The December 19, 2026 Google Play submission included only bundle 42 for full rollout to 178 countries and regions, eight localized store listing changes and the Data safety update. Release notes were present in all eight store languages. The submission entered review with managed publishing off. Bundle 41 was inactive. Check the current track status and highest uploaded code before the next release.
+The Android release candidate in `app.json` is 1.0.7 (43). The local release wrapper reads both values from `expo.android`. At preflight, Google Play showed 1.0.6 (42) available in all 178 regions, 42 as the highest uploaded code, and 41 inactive. The December 19 submission included eight localized store listing changes, release notes in all eight store languages and the Data safety update. Managed publishing was off.
+
+Build 43 includes the updated Sunny catalog, programmer credits and yellow Search outlines. The release profile uses live AdMob units, Google UMP, a two-hour reward and the one-time `picqly_pro_lifetime` product. The Play purchase option was active in 174 regions at preflight. Verify purchases and restoration on the new build separately from the build 42 QA results.
 
 The December 12, 2026 APK and AAB from `b93cb45` passed local checks for signing, target SDK 36, native alignment, live Android AdMob IDs and packaged UMP. The embedded AAB mapping matched the saved R8 mapping. These files predate the generated font cleanup. Android's first review was still pending and AdMob showed limited serving while the store listing was unlinked. Verify live delivery and the consent flow separately.
 
