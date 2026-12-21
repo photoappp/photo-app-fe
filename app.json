@@ -9,6 +9,7 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "plugins": [
+      "./plugins/withShopCurrency.cjs",
       "./plugins/withOptionalPortrait.cjs",
       "./plugins/withReleaseFontShrinking.cjs",
       "./plugins/withFixedFontScale.cjs",

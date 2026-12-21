@@ -100,8 +100,12 @@ test("Shop qualifies dollar currencies and keeps the store amount", () => {
     ["$1.99", "AUD", "AU$1.99"],
     ["$1.99", undefined, "$1.99"],
     ["€2,99", "EUR", "€2,99"],
-  ])
+  ]) {
     assert.equal(api.displayPrice({ price, currency }), expected);
+    if (process.env.SHOP_CURRENCY_PROOF === "1" && price === "$1.99") {
+      process.stdout.write("SHOP_PRICE_OK:" + currency + ":" + expected + "\n");
+    }
+  }
   assert.match(source("components/ProShop.tsx"), /displayPrice\(quote\)/);
   const android = source(
     "modules/pro/android/src/main/java/expo/modules/picqlypro/PicQlyProModule.kt",

@@ -150,6 +150,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 13B07F931A680F5B00A75B9A /* Build configuration list for PBXNativeTarget "PicQly" */;
 			buildPhases = (
+				53484F5043555252454E4359 /* Verify Shop currency */,
 				08A4A3CD28434E44B6B9DE2E /* [CP] Check Pods Manifest.lock */,
 				4D10C67F920B2332B085AAAE /* [Expo] Configure project */,
 				13B07F871A680F5B00A75B9A /* Sources */,
@@ -240,6 +241,16 @@
 /* End PBXVariantGroup section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		53484F5043555252454E4359 /* Verify Shop currency */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Verify Shop currency";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\ncd \"$SRCROOT/..\"\nif [ -f ios/Flutter/Generated.xcconfig ]; then\n  export PATH=\"$(sed -n 's/^FLUTTER_ROOT=//p' ios/Flutter/Generated.xcconfig)/bin:$PATH\"\nfi\nif [ -f ios/.xcode.env ]; then . ios/.xcode.env; fi\n\"${NODE_BINARY:-node}\" scripts/verify-shop-currency.cjs\n";
+		};
 		00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;

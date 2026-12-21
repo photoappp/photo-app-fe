@@ -3,6 +3,7 @@
   "main": "expo-router/entry",
   "version": "1.0.0",
   "scripts": {
+    "eas-build-post-install": "node scripts/verify-shop-currency.cjs",
     "start": "expo start",
     "web": "expo start --web",
     "lint": "expo lint",

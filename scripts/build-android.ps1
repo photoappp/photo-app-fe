@@ -8,6 +8,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+& node (Join-Path $PSScriptRoot 'verify-shop-currency.cjs')
+if ($LASTEXITCODE -ne 0) { throw 'Shop currency preflight failed. Build stopped.' }
 Set-StrictMode -Version Latest
 $PSNativeCommandUseErrorActionPreference = $false
 

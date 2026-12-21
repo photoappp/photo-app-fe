@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "formatter": "lib/proStore.ts",
+  "displays": [
+    [
+      "components/ProShop.tsx",
+      "displayPrice(quote)",
+      1
+    ]
+  ],
+  "test": "tests/pro-store.test.cjs",
+  "runner": "node",
+  "android": [
+    [
+      "app.json",
+      "./plugins/withShopCurrency.cjs"
+    ],
+    [
+      "plugins/withShopCurrency.cjs",
+      "scripts/verify-shop-currency.cjs"
+    ],
+    [
+      "scripts/build-android.ps1",
+      "verify-shop-currency.cjs"
+    ]
+  ],
+  "ios": [
+    [
+      "package.json",
+      "node scripts/verify-shop-currency.cjs"
+    ],
+    [
+      "ios/PicQly.xcodeproj/project.pbxproj",
+      "scripts/verify-shop-currency.cjs"
+    ]
+  ]
+}
