@@ -196,7 +196,25 @@ The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loop
 
 The localized iOS permission prompt, updated Sunny catalog, credits and Search outlines postdate both iOS 1.0.5 (44) and Android 1.0.6 (42). Use a new iOS build for resubmission and check the permission prompt before sending it to Apple.
 
-Expo lint, Prettier, TypeScript with unused checks and all 38 Node tests passed. A separate local check parsed the Xcode project and plist, verified the seven localized photo prompts in the Resources phase and checked that the add-only permission was disabled. The catalog contains 16 icons at 256 × 256. The new permission prompt, catalog, credits and Search outlines still need device verification.
+Before the map loading change, Expo lint, Prettier, TypeScript with unused checks and all 38 Node tests passed. A separate local check parsed the Xcode project and plist, verified the seven localized photo prompts in the Resources phase and checked that the add-only permission was disabled. The catalog contains 16 icons at 256 × 256.
+
+### Android 1.0.7 (43) device checks, December 21, 2026
+
+Galaxy Jump2 (SM-M336K, Android 16) ran the sideloaded release from `f82d98c` (SHA-256 `c11fbf255150de1e0b7881187cdca6a8afbd0775f6671f3a03a2776332e01b3c`). The Sunny catalog, R.S. credit, Search outlines, selection counts and main filter layouts were checked across the release and QA sessions. The seven-language checks sampled key screens. They did not exercise every external link or transaction state.
+
+Two release map openings each showed four nearly white frames. The map now keeps the existing loading indicator visible while the WebView initializes. The same-signed QA update (SHA-256 `35a4b19076919ddcb837e34afc4f727d3fffe8f9d80d25b49d5de411c5999f75`) showed the indicator and no blank frames in a 200-frame repeat. The original APK and AAB exclude this change.
+
+The QA build showed Google test ads. The 60-second reward hid the Settings banner and unlocked map and location search. The banner returned after expiry. The follow-up measurements below distinguish the gallery flash from the dark frames in the Google ad window. Filtering by Paris isolated the three test images. Deleting them returned both MediaStore and User Data to 1,151 photos. Google Play confirmed a no-charge test purchase at ₩7,500 after the prior entitlement was revoked. The restored release APK retained Pro after a cold start and Restore Purchases. This did not exercise a clean-install restore, fresh UMP choices, production ad serving or the full two-hour timer.
+
+### Android rewarded ad transition, December 21, 2026
+
+On Galaxy Jump2 (SM-M336K, Android 16, three-button navigation), two recordings of the QA build above showed the undimmed gallery for 180 and 150 ms between popup removal and Google AdActivity. The nearly black frames that followed already contained Google's Test Ad label (399 and 224 ms before creative content). An experimental fade resumed on dismissal and was removed.
+
+Android now keeps the popup's existing dim color on the host while a feature request is pending without its popup. This non-interactive view sits behind the SDK window. Popup removal, the single next-frame show request, consent, rewards and dismissal callbacks are unchanged.
+
+The signed QA update (SHA-256 `4422b82e60928a43faa42a4537d45b1315070586943ca5a551b8fbfebfbb4fde`) kept the gallery dim through map ad entry. Mean RGB channel value on the same gallery changed from 205 to 112 on a 0–255 scale. SDK startup still showed a dark surface for 373 ms. One black frame (~9 ms) was recorded at dismissal. The map opened after one earned callback. These observations cover test inventory only and do not establish a reduction in SDK startup time.
+
+Location search also held at 112 before the SDK window appeared. It displayed the Test Ad label on black for 141 ms. Dismissal had no black frame, though the normal gallery appeared briefly before the location sheet slid up. Both flows logged one show, open, reward and close each. Popup cancellation restored the gallery. TypeScript, Expo lint, Prettier and 38 Node tests passed. The original release APK was restored and its hash verified. Neither the original APK nor AAB includes the transition fix.
 
 ### Android 1.0.6 (42), December 19, 2026
 

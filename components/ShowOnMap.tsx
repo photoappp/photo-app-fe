@@ -763,6 +763,21 @@ export default function MapView({
               originWhitelist={["*"]}
               source={mapSource}
               style={styles.webview}
+              startInLoadingState
+              renderLoading={() => (
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.mapStatusOverlay,
+                    StyleSheet.absoluteFillObject,
+                  ]}
+                >
+                  <ActivityIndicator size="large" color="#6366F1" />
+                  <Text style={styles.mapStatusText}>
+                    {t("loadingMapLocations")}
+                  </Text>
+                </View>
+              )}
               onMessage={handleMessage}
               onLoadStart={() => {
                 sentMarkers.current = null;

@@ -18,6 +18,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useI18n } from "@/components/context/useI18n";
 import type { RewardedAdStatus } from "@/lib/ads/rewardedAd";
 
+export const rewardBackdropColor = "rgba(0,0,0,0.45)";
+
 type RewardBenefit = {
   icon: keyof typeof Ionicons.glyphMap;
   color: string;
@@ -217,7 +219,7 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.45)",
+    backgroundColor: rewardBackdropColor,
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 24,

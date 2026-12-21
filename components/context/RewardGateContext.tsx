@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { AppState } from "react-native";
+import { AppState, Platform, StyleSheet, View } from "react-native";
 import {
   createContext,
   type ReactNode,
@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import RewardPopup from "@/components/RewardPopup";
+import RewardPopup, { rewardBackdropColor } from "@/components/RewardPopup";
 import { usePro } from "@/components/usePro";
 import {
   codexSideRewardPreview,
@@ -335,6 +335,16 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   return (
     <RewardGateContext.Provider value={value}>
       {children}
+      {/* Keep the host dim under AdActivity. A fade can resume on ad exit. */}
+      {Platform.OS === "android" && feature !== null && !popupVisible && (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFillObject,
+            { backgroundColor: rewardBackdropColor },
+          ]}
+        />
+      )}
       <RewardPopup
         visible={popupVisible}
         isLocation={feature === "location"}
