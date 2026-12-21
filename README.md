@@ -122,7 +122,7 @@ Removing the date-range restriction also removed its delayed reward popup, the o
 - The `android-qa-apk` profile builds a signed APK with official test ad units, normal UMP behavior, and a separate 60-second earned grant. It keeps the standard popup copy and declares Wi-Fi hardware optional for that APK. Run `eas build --platform android --profile android-qa-apk` with access to the configured EAS project and its existing signing credentials. Check actual ad playback and reward expiry on the device.
 - The separate `production` and `store` profiles require live ad units from the build environment. For Android, set `EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID` and `EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID`. For iOS, set `EXPO_PUBLIC_ADMOB_IOS_BANNER_ID` and `EXPO_PUBLIC_ADMOB_IOS_REWARDED_ID`. The build preflight rejects missing or sample live values.
 
-The rewarded controller checks consent, foreground state, and connectivity before requesting an ad. **Watch Ad** closes the popup and dispatches a single show request on the next frame after the overlay is removed. The controller prepares the next ad on `OPENED` when eligible and promotes that slot on `CLOSED` with its request state and retry deadline intact. The popup displays localized preparation and load failure messages. After the third failed load, manual retry starts a new load cycle. Watching the reloaded ad requires a new **Watch Ad** tap.
+The rewarded controller checks consent, foreground state, and connectivity before requesting an ad. **Watch Ad** closes the popup and dispatches a single show request on the next frame after the overlay is removed. On Android, the gallery stays dim behind the SDK window during the transition. The controller prepares the next ad on `OPENED` when eligible and promotes that slot on `CLOSED` with its request state and retry deadline intact. The popup displays localized preparation and load failure messages. After the third failed load, manual retry starts a new load cycle. Watching the reloaded ad requires a new **Watch Ad** tap.
 
 The Android bridge patch for `react-native-google-mobile-ads` 16.3.3 forwards confirmed show failures. The patch and the `expo-network` dependency require a new native build on the applicable platforms.
 
@@ -176,7 +176,7 @@ Build 36 (1.0.1) from `49df593` passed signing, test-ad and packaged UMP checks.
 
 The Android release candidate in `app.json` is 1.0.7 (43). The local release wrapper reads both values from `expo.android`. At preflight, Google Play showed 1.0.6 (42) available in all 178 regions, 42 as the highest uploaded code, and 41 inactive. The December 19 submission included eight localized store listing changes, release notes in all eight store languages and the Data safety update. Managed publishing was off.
 
-Build 43 includes the updated Sunny catalog, programmer credits and yellow Search outlines. The release profile uses live AdMob units, Google UMP, a two-hour reward and the one-time `picqly_pro_lifetime` product. The Play purchase option was active in 174 regions at preflight. Verify purchases and restoration on the new build separately from the build 42 QA results.
+Build 43 includes the updated Sunny catalog, programmer credits and yellow Search outlines. The release profile uses live AdMob units, Google UMP, a two-hour reward and the one-time `picqly_pro_lifetime` product. The Play purchase option was active in 174 regions at preflight. The [build 43 device checks](#android-107-43-device-checks-december-21-2026) covered a test purchase on the QA APK and retained ownership on the restored release APK. A clean Play Store installation and restore remain unverified.
 
 The December 12, 2026 APK and AAB from `b93cb45` passed local checks for signing, target SDK 36, native alignment, live Android AdMob IDs and packaged UMP. The embedded AAB mapping matched the saved R8 mapping. These files predate the generated font cleanup. Android's first review was still pending and AdMob showed limited serving while the store listing was unlinked. Verify live delivery and the consent flow separately.
 
@@ -192,6 +192,10 @@ The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loop
 
 ## Checks
 
+### Maintenance review after `9f65a0f`
+
+The review found references to all 32 tracked assets, all 133 translation keys in each of seven languages, and all eight native photo sync and purchase methods. Expo lint, Prettier, TypeScript with unused checks and all 38 Node tests passed during that review.
+
 ### December 21, 2026 maintenance
 
 The localized iOS permission prompt, updated Sunny catalog, credits and Search outlines postdate both iOS 1.0.5 (44) and Android 1.0.6 (42). Use a new iOS build for resubmission and check the permission prompt before sending it to Apple.
@@ -202,7 +206,7 @@ Before the map loading change, Expo lint, Prettier, TypeScript with unused check
 
 Galaxy Jump2 (SM-M336K, Android 16) ran the sideloaded release from `f82d98c` (SHA-256 `c11fbf255150de1e0b7881187cdca6a8afbd0775f6671f3a03a2776332e01b3c`). The Sunny catalog, R.S. credit, Search outlines, selection counts and main filter layouts were checked across the release and QA sessions. The seven-language checks sampled key screens. They did not exercise every external link or transaction state.
 
-Two release map openings each showed four nearly white frames. The map now keeps the existing loading indicator visible while the WebView initializes. The same-signed QA update (SHA-256 `35a4b19076919ddcb837e34afc4f727d3fffe8f9d80d25b49d5de411c5999f75`) showed the indicator and no blank frames in a 200-frame repeat. The original APK and AAB exclude this change.
+Two release map openings each showed four nearly white frames. The map now keeps the existing loading indicator visible while the WebView initializes. The same-signed QA update (SHA-256 `35a4b19076919ddcb837e34afc4f727d3fffe8f9d80d25b49d5de411c5999f75`) showed the indicator and no blank frames in a 200-frame repeat. The original APK and AAB from `f82d98c` predate both the map and rewarded transition fixes in `9f65a0f`.
 
 The QA build showed Google test ads. The 60-second reward hid the Settings banner and unlocked map and location search. The banner returned after expiry. The follow-up measurements below distinguish the gallery flash from the dark frames in the Google ad window. Filtering by Paris isolated the three test images. Deleting them returned both MediaStore and User Data to 1,151 photos. Google Play confirmed a no-charge test purchase at ₩7,500 after the prior entitlement was revoked. The restored release APK retained Pro after a cold start and Restore Purchases. This did not exercise a clean-install restore, fresh UMP choices, production ad serving or the full two-hour timer.
 
@@ -214,7 +218,7 @@ Android now keeps the popup's existing dim color on the host while a feature req
 
 The signed QA update (SHA-256 `4422b82e60928a43faa42a4537d45b1315070586943ca5a551b8fbfebfbb4fde`) kept the gallery dim through map ad entry. Mean RGB channel value on the same gallery changed from 205 to 112 on a 0–255 scale. SDK startup still showed a dark surface for 373 ms. One black frame (~9 ms) was recorded at dismissal. The map opened after one earned callback. These observations cover test inventory only and do not establish a reduction in SDK startup time.
 
-Location search also held at 112 before the SDK window appeared. It displayed the Test Ad label on black for 141 ms. Dismissal had no black frame, though the normal gallery appeared briefly before the location sheet slid up. Both flows logged one show, open, reward and close each. Popup cancellation restored the gallery. TypeScript, Expo lint, Prettier and 38 Node tests passed. The original release APK was restored and its hash verified. Neither the original APK nor AAB includes the transition fix.
+Location search also held at 112 before the SDK window appeared. It displayed the Test Ad label on black for 141 ms. Dismissal had no black frame, though the normal gallery appeared briefly before the location sheet slid up. Both flows logged one show, open, reward and close each. Popup cancellation restored the gallery. TypeScript, Expo lint, Prettier and 38 Node tests passed. The original release APK was restored and its hash verified.
 
 ### Android 1.0.6 (42), December 19, 2026
 
