@@ -65,10 +65,8 @@
     <string>Allow $(PRODUCT_NAME) to access your location</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>Allow $(PRODUCT_NAME) to access your location</string>
-    <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>Allow photo-app-fe to save photos to your device.</string>
     <key>NSPhotoLibraryUsageDescription</key>
-    <string>Allow photo-app-fe to access your photos.</string>
+    <string>PicQly uses your photo library to find and organize photos by date, time, and location. For example, you can find photos from a trip, view them on a map, or select multiple photos to delete.</string>
     <key>NSUserActivityTypes</key>
     <array>
       <string>$(PRODUCT_BUNDLE_IDENTIFIER).expo.index_route</string>

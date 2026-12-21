@@ -35,7 +35,7 @@ npm test
 
 ## Configuration
 
-- The 15 optimized images in `assets/images/` for Sunny Games & Apps total 4,898,261 bytes, down from 6,234,838 bytes. These figures measure source assets. APK, AAB and App Store download sizes must be measured separately.
+- Settings → Sunny Games & Apps uses the 16 English names and OneLinks in [slide order](https://docs.google.com/presentation/d/1U2X6FZf-85n6luVOKaCyY6iDb2QHXO02X9silHPmQ0w/edit#slide=id.g3841d5727fa_0_0), from Triple Sum to decibella. Update `APPS_LIST` in `constants/settings.ts` and use the [Drive icon originals](https://drive.google.com/drive/folders/1u48gs0Wku4t1NsBNv1kgzKWEvODJJiHO) for 256 × 256 copies in `assets/images/`. Triple Sum uses the Triple Sum 2 icon. The 16 bundled images total 482,854 bytes, down from 4,898,261 bytes for the previous 15. These are asset sizes, not store download sizes.
 - Import date calculations from individual `date-fns` entry points. The Android source map listed 15 date-fns modules in build 40, down from 304 in build 38.
 - Android prebuild adds a release-only discard rule for Expo dev-menu's four Inter fonts. All four were still present in the build 40 AAB. Revisit the rule before using Inter in the app.
 
@@ -86,7 +86,11 @@ npm test
 
 Deleting one photo can replace several rows in the five-column grid. When photos remain after a confirmed deletion, the active Android app updates a revision alongside the rows. If the grid is visible and the window has focus, `PhotoGridCommitView` defers drawing for one frame so cached thumbnails can appear together. It does not wait for storage or network access. iOS retains the 100 ms fade for outgoing views. The Android change requires a native rebuild.
 
+- The **Search** buttons in the date, time and location sheets have a 2-unit yellow outline (`#FFEB3B`), including while pressed or disabled. The outline ignores touches and does not change button dimensions. The All buttons use yellow text only when selected.
+
 ## Settings and accessibility
+
+- **Credits → Programmers** lists Yen Han, June Chun and R.S. The separate Producer credit remains R.S.
 
 - **User Data → Total Photos** queries the photo library when the native screen gains focus. It counts photos the app can access, including only the permitted subset under limited access. A dash appears while the count is pending or unavailable. Home uses the count returned by each search and never writes that value to **Total Photos**.
 - The seven-language picker expands within the Settings list. Each option is 48 layout units high. The slideshow interval accepts whole seconds from 1 to 60. Leaving an empty field restores the last valid value.
@@ -99,7 +103,7 @@ Deleting one photo can replace several rows in the five-column grid. When photos
 - Both stores use `picqly_pro_lifetime` at **US$4.99** in the United States. There is no subscription, consumption or cross-store account sync.
 - On December 17, 2026, Google Play showed the backward-compatible `lifetime` Buy option as active in 174 countries and regions. The Galaxy Jump2 could not retrieve the price during the [build 40 internal test](#google-play-internal-testing-december-17-2026). On December 19, the [sideloaded build 41](#android-105-41-december-19-2026) displayed ₩7,500 and completed a Google Play test purchase. A fresh Play Store installation still needs verification.
 - On the same date, [App Store Connect](https://appstoreconnect.apple.com/apps/6747699314/distribution/iaps/6848736958) showed PicQly Pro as a non-consumable in **Prepare for Submission**. The US price and automatic pricing for 174 other storefronts were saved. All 175 current territories were selected, with automatic inclusion of future territories off. The display name and description were verified in English (US), Korean, Japanese, Simplified Chinese, Traditional Chinese, French (France) and Spanish (Spain).
-- The Paid Apps Agreement was active at the time of setup. German was later added as the eighth IAP localization. The review draft for iOS 1.0.5 (44) included PicQly Pro, the Shop review screenshot and review notes for both the app and the purchase. Final submission was left to the account owner. The iPhone test screenshots show CA$6.99, a successful test purchase and the Purchased state. Purchase restoration still needs separate verification.
+- The Paid Apps Agreement was active at setup. German was later added as the eighth IAP localization. Apple reviewed iOS 1.0.5 (44) with PicQly Pro in the same submission. On December 21, 2026, the app was rejected for its photo library permission text. PicQly Pro remained ready for review. The iPhone screenshots show CA$6.99, a successful test purchase and the Purchased state. iOS purchase restoration still needs separate verification.
 - Play initially required an uploaded build with `com.android.vending.BILLING` before product creation. The local Android 1.0.4 (40) artifacts from `ebaf705` predate the UI and photo-count fixes. The internal release uses the later build from `3be6b42` with Play Billing 9.2.1, live AdMob units, UMP and a two-hour reward.
 - Closing the Shop clears its quote and status message. The purchase button keeps its localized accessibility label when disabled. Android balances line breaks in the caption and benefits, and French keeps short phrases together.
 - The Shop displays the store's localized price, labels bare US and Canadian dollars, and disables checkout without a price or confirmed ownership status. A confirmed price change requires a new tap. **Restore Purchases** checks the current store account, even when the price is unavailable.
@@ -170,13 +174,15 @@ The December 9, 2026 first-review build from `6e50741` produced `PicQlyV100.apk`
 
 Build 36 (1.0.1) from `49df593` passed signing, test-ad and packaged UMP checks. Its APK and AAB omit the CARTO key and are unsuitable for submission. The Android source version following build 36 is 1.0.2 (37). The configured local key returned distinct PNG tiles for two coordinates. Verify roads and place labels on a device with the rebuilt APK before submission.
 
-The local Android release candidate is 1.0.5 (code 41) in `app.json`. Google Play listed 1.0.3 (38) in production and 1.0.4 (40) in internal testing at preflight. Code 39 was used for package verification. Recheck the highest uploaded code before the next release.
+The local Android version in `app.json` is 1.0.6 (42). The December 19, 2026 Google Play submission included only bundle 42 for full rollout to 178 countries and regions, eight localized store listing changes and the Data safety update. Release notes were present in all eight store languages. The submission entered review with managed publishing off. Bundle 41 was inactive. Check the current track status and highest uploaded code before the next release.
 
 The December 12, 2026 APK and AAB from `b93cb45` passed local checks for signing, target SDK 36, native alignment, live Android AdMob IDs and packaged UMP. The embedded AAB mapping matched the saved R8 mapping. These files predate the generated font cleanup. Android's first review was still pending and AdMob showed limited serving while the store listing was unlinked. Verify live delivery and the consent flow separately.
 
 EAS uses the remote version source in `eas.json`. The production profile enables automatic increments, inherited by TestFlight and store builds. The preview and Android QA profiles disable automatic increments. Local Android builds continue to use the version and code from `app.json`.
 
-The Xcode project and `ios/PicQly/Info.plist` specify marketing version 1.0.5. The App Store Connect review draft used build 44. Check the remote build number before the next upload. EAS increments the build number independently of the marketing version.
+The Xcode project and `ios/PicQly/Info.plist` specify marketing version 1.0.5. Apple rejected build 44 under Guideline 5.1.1(ii) because the photo library prompt lacked a specific example. Check the remote build number before the next upload. EAS increments the build number independently of the marketing version.
+
+The iOS photo library prompt explains date, time and location searches, map viewing and deletion of selected photos. Keep the English `NSPhotoLibraryUsageDescription` in sync across `app.json`, the native plist and the English translation. Xcode bundles `ios/PicQly/<locale>.lproj/InfoPlist.strings` for en, ko, ja, fr, es, zh-Hans and zh-Hant. iOS selects the system prompt language. Keep Expo's `savePhotosPermission` set to `false` to prevent regeneration of the unused add-only key. PicQly uses read/write library access for browsing and deleting originals. Before resubmission, verify the new build's first permission prompt on iPhone and iPad with undetermined photo access.
 
 The EAS pre-install hook runs `scripts/check-store-ads.cjs`. The unused local version migration script and its pending flag were removed. Registering a TestFlight build does not change the Android version in `app.json`.
 
@@ -184,9 +190,19 @@ The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loop
 
 ## Checks
 
+### December 21, 2026 maintenance
+
+The localized iOS permission prompt, updated Sunny catalog, credits and Search outlines postdate both iOS 1.0.5 (44) and Android 1.0.6 (42). Use a new iOS build for resubmission and check the permission prompt before sending it to Apple.
+
+Expo lint, Prettier, TypeScript with unused checks and all 38 Node tests passed. A separate local check parsed the Xcode project and plist, verified the seven localized photo prompts in the Resources phase and checked that the add-only permission was disabled. The catalog contains 16 icons at 256 × 256. The new permission prompt, catalog, credits and Search outlines still need device verification.
+
+### Android 1.0.6 (42), December 19, 2026
+
+On Galaxy Jump2, the QA APK hid the Settings banner after a test ad and enabled map and location search. The banner request resumed 60 seconds after the reward, and both features required an ad again. The QA prompt retained the production two-hour wording. A Google Play test repurchase succeeded at ₩7,500 without a charge. Restore Purchases preserved ownership, including after restart. Restoring from a clean installation and waiting out the full two-hour production reward were not tested. The original release APK was restored and its SHA-256 matched the pre-test file.
+
 ### Settings banner during rewarded access
 
-This change follows the Android 1.0.5 (41) rebuild from `4ce24e3`. TypeScript with unused checks, Expo lint, Prettier and all 38 Node tests passed. A separate in-memory check of the reward provider simulated storage, ad callbacks, the clock and foreground return. The banner stayed hidden during restoration and active rewards, became eligible at expiry for free users and stayed hidden for Pro owners. Verify the actual banner on a new device build before release.
+This change follows the Android 1.0.5 (41) rebuild from `4ce24e3`. TypeScript with unused checks, Expo lint, Prettier and all 38 Node tests passed. A separate in-memory check of the reward provider simulated storage, ad callbacks, the clock and foreground return. The banner stayed hidden during restoration and active rewards, became eligible at expiry for free users and stayed hidden for Pro owners. See the build 42 device checks above.
 
 ### Android 1.0.5 (41) release rebuild, December 19, 2026
 

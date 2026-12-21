@@ -71,7 +71,7 @@ export const CREDITS_ITEMS = [
   {
     id: "programmers",
     title: "Programmers",
-    value: "Yen Han, June Chun",
+    value: "Yen Han, June Chun, R.S.",
     align: "right",
   },
   {
@@ -148,11 +148,13 @@ export const OPEN_SOURCE_ITEMS = [
 ];
 
 // 2026-05-12 add more apps by yen
-/* 2026.10.25 Sunny 앱 목록을 제공받은 순서 그대로 재구성 (총 15개).
-   Subway Master / Watermelon Checker / LED POP / decibella2 추가.
-   watermelon_checker만 jpg인데, png로 바꾸면 596KB로 거의 두 배가 되어 그대로 둔다
-   (아이콘은 borderRadius 없이 contain으로 그려서 알파가 필요 없음) by Claude */
+// Keep the order and OneLinks from the Sunny’s Apps and Games slide linked in README.
 export const APPS_LIST = [
+  {
+    name: "Triple Sum",
+    image: require("@/assets/images/triple_sum.png"),
+    url: "https://triplesum2.onelink.me/PbA7/qp9p2cf2",
+  },
   {
     name: "Subway Master",
     image: require("@/assets/images/subway_master.png"),

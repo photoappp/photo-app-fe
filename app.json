@@ -63,8 +63,8 @@
       [
         "expo-media-library",
         {
-          "photosPermission": "Allow photo-app-fe to access your photos.",
-          "savePhotosPermission": "Allow photo-app-fe to save photos to your device.",
+          "photosPermission": "PicQly uses your photo library to find and organize photos by date, time, and location. For example, you can find photos from a trip, view them on a map, or select multiple photos to delete.",
+          "savePhotosPermission": false,
           "isAccessMediaLocationEnabled": true,
           "granularPermissions": ["photo"]
         }
@@ -75,8 +75,7 @@
       "supportsTablet": true,
       "googleServicesFile": "./ios/PicQly/GoogleService-Info.plist",
       "infoPlist": {
-        "NSPhotoLibraryUsageDescription": "Allow photo-app-fe to access your photos.",
-        "NSPhotoLibraryAddUsageDescription": "Allow photo-app-fe to save photos to your device.",
+        "NSPhotoLibraryUsageDescription": "PicQly uses your photo library to find and organize photos by date, time, and location. For example, you can find photos from a trip, view them on a map, or select multiple photos to delete.",
         "ITSAppUsesNonExemptEncryption": false
       },
       "bundleIdentifier": "com.sunnyinnolab.phoview",

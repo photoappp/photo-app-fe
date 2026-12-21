@@ -561,6 +561,7 @@ export default function LocationSelector(props: Props) {
             />
             <FilterActionButton
               label={t(searching ? "searching" : "search")}
+              outlined
               disabled={searching}
               onPress={() => runGated(applyCurrentSelection)}
             />

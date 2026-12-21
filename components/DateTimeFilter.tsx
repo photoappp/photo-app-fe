@@ -992,6 +992,7 @@ export default function DateTimeFilter({
             />
             <FilterActionButton
               label={t(searching ? "searching" : "search")}
+              outlined
               disabled={isSearchDisabled}
               temporarilyBlocked={datePresetPending}
               onPress={runDateSearch}
@@ -1059,6 +1060,7 @@ export default function DateTimeFilter({
             />
             <FilterActionButton
               label={t(searching ? "searching" : "search")}
+              outlined
               disabled={isSearchDisabled}
               onPress={runTimeSearch}
             />

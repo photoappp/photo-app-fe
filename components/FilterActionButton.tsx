@@ -1,17 +1,20 @@
 import { Text } from "@/components/FixedText";
 import { LinearGradient } from "expo-linear-gradient";
-import { Pressable, StyleSheet } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 const normalColors = ["#064AD9", "#713CDD"] as const;
 const pressedColors = ["#0439A8", "#5729B5"] as const;
 const lightColors = ["#205DDD", "#804FE0"] as const;
 const lightPressedColors = ["#1D4DB1", "#683EBC"] as const;
 const disabledColors = ["#E7ECF5", "#E7ECF5"] as const;
+const buttonRadius = 15;
+const accentYellow = "#FFEB3B";
 
 export function FilterActionButton({
   label,
   onPress,
   selected,
+  outlined = false,
   lighter = false,
   disabled = false,
   temporarilyBlocked = false,
@@ -19,6 +22,7 @@ export function FilterActionButton({
   label: string;
   onPress: () => void;
   selected?: boolean;
+  outlined?: boolean;
   lighter?: boolean;
   disabled?: boolean;
   temporarilyBlocked?: boolean;
@@ -55,6 +59,7 @@ export function FilterActionButton({
           >
             {label}
           </Text>
+          {outlined && <View pointerEvents="none" style={styles.outline} />}
         </LinearGradient>
       )}
     </Pressable>
@@ -67,7 +72,13 @@ const styles = StyleSheet.create({
     padding: 8,
     justifyContent: "center",
     alignItems: "center",
-    borderRadius: 15,
+    borderRadius: buttonRadius,
+  },
+  outline: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: buttonRadius,
+    borderWidth: 2,
+    borderColor: accentYellow,
   },
   label: {
     fontSize: 15,
@@ -76,6 +87,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   pressedLabel: { color: "#DCEAFF", fontWeight: "700" },
-  selectedLabel: { color: "#FFEB3B" },
+  selectedLabel: { color: accentYellow },
   disabledLabel: { color: "#475569" },
 });
