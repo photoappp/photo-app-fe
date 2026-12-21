@@ -158,7 +158,9 @@ Use PowerShell 7, the locked npm dependencies, a JDK compatible with the project
 
 The local Android wrapper checks the effective Expo production environment for a client CARTO key before compiling. A missing key or the template value stops the build. On a device, verify the basemap shows roads or place names as well as photo markers. The local build uses the Android version name and code recorded under `expo.android` in `app.json`. EAS uses remote build numbers and version codes. For Android EAS builds, `app.config.js` sets the top-level version from `expo.android.version`. By default, local QA packages use the same test ads, normal UMP flow, and one-minute grant as the EAS QA profile. Local release modes require clean `main` matching `origin/main` and the app’s Android AdMob app ID in `app.json`. The production profile also requires the two live Android ad unit IDs in the PowerShell process environment. For AAB or combined builds, download [bundletool](https://github.com/google/bundletool/releases/tag/1.18.3) and pass its local JAR path. `-Mode Both` produces both release artifacts in one Gradle invocation.
 
-The wrapper runs the dependency patch step before Expo prebuild, including when reusing `node_modules`. It then checks the package, certificate, SDK, hardware declarations, and native ABI alignment. UMP verification checks for the SDK class in the packaged DEX. For an obfuscated release, it resolves the class through the same-build R8 mapping. The wrapper saves signed artifacts, build evidence, the Hermes source map, and applicable native symbols and R8 mappings in a separate `dist/picqly-android-local-*` directory per run. Neither APK nor AAB generation increments the source version. Google Play upload and store eligibility are separate.
+The wrapper runs the dependency patch step before Expo prebuild, including when reusing `node_modules`. It then checks the package, certificate, SDK, hardware declarations, and native ABI alignment. The wrapper saves signed artifacts, build evidence, the Hermes source map, and applicable native symbols and R8 mappings in a separate `dist/picqly-android-local-*` directory per run. Neither APK nor AAB generation increments the source version. Google Play upload and store eligibility are separate.
+
+The UMP check uses the same-build R8 mapping to locate the React Native consent bridge and `ConsentInformation` in the packaged DEX. It also checks for `UserMessagingPlatform`. If R8 removed that class, the mapping must show both `getConsentInformation` and `loadAndShowConsentFormIfRequired` inlined into the bridge. This verifies packaging only. Test consent behavior separately on a device.
 
 ### Android optimization and window compatibility
 
@@ -184,7 +186,15 @@ The December 9, 2026 first-review build from `6e50741` produced `PicQlyV100.apk`
 
 Build 36 (1.0.1) from `49df593` passed signing, test-ad and packaged UMP checks. Its APK and AAB omit the CARTO key and are unsuitable for submission. The Android source version following build 36 is 1.0.2 (37). The configured local key returned distinct PNG tiles for two coordinates. Verify roads and place labels on a device with the rebuilt APK before submission.
 
-The Android release candidate in `app.json` is 1.0.7 (43). The local release wrapper reads both values from `expo.android`. At preflight, Google Play showed 1.0.6 (42) available in all 178 regions, 42 as the highest uploaded code, and 41 inactive. The December 19 submission included eight localized store listing changes, release notes in all eight store languages and the Data safety update. Managed publishing was off.
+The local release wrapper reads the Android version and code from `expo.android` in `app.json`. The December 19 submission included eight localized store listing changes, release notes in all eight store languages and the Data safety update. Before the next upload, 1.0.6 (42) was available in all 178 regions and 41 was inactive.
+
+Google Play has received 1.0.7 (43) from `6d29028`. Code 43 is already used. Check the highest uploaded code before the next release build.
+
+On December 21, 2026, Play reported High DEX optimization, R8 Full Mode, optimized resource shrinking and 12 MB of uncompressed DEX for build 43. The R8 and edge-to-edge recommendations still named 1.0.6 (42). Check for recommendations specific to 43 after rollout.
+
+Play's automated checks finished with nine changes ready for review, covering one full production rollout and eight localized full descriptions. All 12 app content declarations were complete. Managed publishing was off. This check did not establish submission or approval.
+
+Release notes and descriptions cover en-US, de-DE, es-ES, fr-FR, ja-JP, ko-KR, zh-CN and zh-TW. German is a store listing language only. The descriptions explain date and time searches, location filters, map groups, selection of visible photos, deletion of originals, the two-hour banner-free reward and permanent Pro access with purchase restoration. All eight descriptions were verified after saving. App names and short descriptions were unchanged.
 
 Build 43 includes the updated Sunny catalog, programmer credits and yellow Search outlines. The release profile uses live AdMob units, Google UMP, a two-hour reward and the one-time `picqly_pro_lifetime` product. The Play purchase option was active in 174 regions at preflight. The [build 43 device checks](#android-107-43-device-checks-december-21-2026) covered a test purchase on the QA APK and retained ownership on the restored release APK. A clean Play Store installation and restore remain unverified.
 
@@ -201,6 +211,10 @@ The EAS pre-install hook runs `scripts/check-store-ads.cjs`. The unused local ve
 The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loopback address. In a compatible development preview it simulates ad completion in the visible tab and keeps the unlock in memory until expiry or reload. This flag does not resolve the native imports described under Local development.
 
 ## Checks
+
+### Android build 43 maintenance after Play upload
+
+Expo lint, Prettier, TypeScript with unused checks and all 38 Node tests passed. The audit found references for the 32 tracked assets, 133 translation keys across seven app languages and eight native photo sync and purchase methods. Three intermediate local ad-transition QA APKs were removed. The comparison builds, SQLite reproduction APK, latest optimized QA APK, release artifacts and verification records were retained.
 
 ### Maintenance review after `9f65a0f`
 
