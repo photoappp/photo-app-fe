@@ -11,6 +11,7 @@
     "plugins": [
       "./plugins/withShopCurrency.cjs",
       "./plugins/withOptionalPortrait.cjs",
+      "./plugins/withAndroidReleaseOptimization.cjs",
       "./plugins/withReleaseFontShrinking.cjs",
       "./plugins/withFixedFontScale.cjs",
       "expo-router",
@@ -35,6 +36,11 @@
       [
         "expo-build-properties",
         {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "extraProguardRules": "# Expo reads record field keys and service annotations through runtime proxies.\n-keep @interface expo.modules.** { *; }"
+          },
           "ios": {
             "useFrameworks": "static"
           }

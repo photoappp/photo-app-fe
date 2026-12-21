@@ -1,0 +1,20 @@
+diff --git a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenWindowTraits.kt b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenWindowTraits.kt
+--- a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenWindowTraits.kt
++++ b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenWindowTraits.kt
+@@ -95,7 +95,7 @@
+         activity: Activity?,
+         context: ReactContext?,
+     ) {
+-        if (activity == null || context == null) {
++        if (Build.VERSION.SDK_INT >= 35 || activity == null || context == null) {
+             return
+         }
+         if (defaultStatusBarColor == null) {
+@@ -208,6 +208,6 @@
+         screen: Screen,
+         activity: Activity?,
+     ) {
+-        if (activity == null) {
++        if (Build.VERSION.SDK_INT >= 35 || activity == null) {
+             return
+         }

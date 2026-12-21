@@ -133,14 +133,12 @@ try {
     $tasks = @()
     if ($apk) { $tasks += ':app:assembleRelease' }
     if ($aab) { $tasks += ':app:bundleRelease' }
-    $minify = (-not $qa).ToString().ToLowerInvariant()
     $timer.Restart()
     Push-Location android
     try {
         Invoke-Logged '.\gradlew.bat' ($tasks + @(
             '--init-script', "$PSScriptRoot/picqly-android-local.init.gradle", '--no-configuration-cache', '--console=plain',
-            '-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=768m',
-            "-Pandroid.enableMinifyInReleaseBuilds=$minify", "-Pandroid.enableShrinkResourcesInReleaseBuilds=$minify"
+            '-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=768m'
         )) (Join-Path $run gradle.log)
     } finally { Pop-Location }
     $record.compileSeconds = [math]::Round($timer.Elapsed.TotalSeconds, 2)

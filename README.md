@@ -146,6 +146,8 @@ On December 12, 2026 both PicQly banner units showed **Google optimized** refres
 
 ### Windows local Android builds
 
+Before building, run `node scripts/verify-shop-currency.cjs` from the repository root. It checks the Shop display path and executes the price regression tests for 22 dollar currencies. The Windows wrapper, Expo-generated Gradle preBuild task, EAS post-install hook and iOS Xcode target invoke the project verifier. Keep it synchronized with the shared verifier. These checks do not place an order.
+
 Use PowerShell 7, the locked npm dependencies, a JDK compatible with the project's Gradle version, Android SDK Platform and Build Tools 36, Android command-line tools under `cmdline-tools/latest`, and NDK 27.1.12297006. Set `ANDROID_HOME` to the SDK. The build uses the existing `com.photoapp.fe` upload key in `C:/AndroidSigning/com.photoapp.fe`. The wrapper checks the key, alias, and public certificate before generating Android files. Keep the key and signing properties outside the checkout.
 
 ```powershell
@@ -157,6 +159,14 @@ Use PowerShell 7, the locked npm dependencies, a JDK compatible with the project
 The local Android wrapper checks the effective Expo production environment for a client CARTO key before compiling. A missing key or the template value stops the build. On a device, verify the basemap shows roads or place names as well as photo markers. The local build uses the Android version name and code recorded under `expo.android` in `app.json`. EAS uses remote build numbers and version codes. For Android EAS builds, `app.config.js` sets the top-level version from `expo.android.version`. By default, local QA packages use the same test ads, normal UMP flow, and one-minute grant as the EAS QA profile. Local release modes require clean `main` matching `origin/main` and the app’s Android AdMob app ID in `app.json`. The production profile also requires the two live Android ad unit IDs in the PowerShell process environment. For AAB or combined builds, download [bundletool](https://github.com/google/bundletool/releases/tag/1.18.3) and pass its local JAR path. `-Mode Both` produces both release artifacts in one Gradle invocation.
 
 The wrapper runs the dependency patch step before Expo prebuild, including when reusing `node_modules`. It then checks the package, certificate, SDK, hardware declarations, and native ABI alignment. UMP verification checks for the SDK class in the packaged DEX. For an obfuscated release, it resolves the class through the same-build R8 mapping. The wrapper saves signed artifacts, build evidence, the Hermes source map, and applicable native symbols and R8 mappings in a separate `dist/picqly-android-local-*` directory per run. Neither APK nor AAB generation increments the source version. Google Play upload and store eligibility are separate.
+
+### Android optimization and window compatibility
+
+Expo enables minification and resource shrinking for Android release variants, including the signed QA APK. The config plugin replaces the template's non-optimizing defaults with `proguard-android-optimize.txt`. The local wrapper checks the merged rules, archives `configuration.txt` and the matching mapping, and reads the AAB's R8 options, optimization, shrinking and obfuscation percentages and uncompressed DEX bytes into `build-verification.json`. A mapping alone does not prove that optimization ran. Play Console analysis is separate.
+
+On Android 15 and later, the app window uses the platform edge-to-edge behavior and allows display cutouts. The older status bar color theme and slideshow translucency request are limited to older Android versions. The versioned React Native Screens patch skips legacy bar color operations on API 35+. Recheck the patch on dependency updates. AndroidX, React Native and Material can still include legacy API calls in the packaged DEX. Check the actual Play report after upload and inspect startup, photo details, dialogs and ad transitions on a device.
+
+Keep Expo annotation interfaces available at runtime. An optimized QA build lost SQLite option metadata and could not load the library. With the annotation rule in place, the Galaxy Jump2 (Android 16, three-button navigation) loaded photos and opened photo details without the SQLite conversion error. The test banner loaded, Shop showed ₩7,500 and restore reported no purchases after the refund. One rewarded test ad unlocked the map and showed a photo cluster. Two dark frames (~19 ms total) remained on ad exit. This check did not cover a new purchase or iOS.
 
 ### Store reviews and releases
 

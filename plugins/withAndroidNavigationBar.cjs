@@ -1,4 +1,52 @@
-const { withMainActivity } = require("expo/config-plugins");
+const {
+  withAndroidStyles,
+  withDangerousMod,
+  withMainActivity,
+} = require("expo/config-plugins");
+const { mkdir, writeFile } = require("node:fs/promises");
+const path = require("node:path");
+
+// Android 15+ draws behind the status bar. Keep Expo's color only on older OS versions.
+const windowTheme = "PicQlyWindow";
+const baseTheme = "Theme.AppCompat.DayNight.NoActionBar";
+function withWindowTheme(config) {
+  config = withAndroidStyles(config, (mod) => {
+    const styles = mod.modResults.resources.style;
+    const app = styles.find((style) => style.$.name === "AppTheme");
+    if (!app || ![baseTheme, windowTheme].includes(app.$.parent)) {
+      throw new Error("Unexpected PicQly Android theme parent");
+    }
+    const color = app.item.find(
+      (item) => item.$.name === "android:statusBarColor",
+    );
+    let legacy = styles.find((style) => style.$.name === windowTheme);
+    if (!legacy) {
+      legacy = { $: { name: windowTheme, parent: baseTheme } };
+      styles.push(legacy);
+    }
+    if (color) {
+      legacy.item = [color];
+      app.item = app.item.filter((item) => item !== color);
+    }
+    app.$.parent = windowTheme;
+    return mod;
+  });
+  return withDangerousMod(config, [
+    "android",
+    async (mod) => {
+      const dir = path.join(
+        mod.modRequest.platformProjectRoot,
+        "app/src/main/res/values-v35",
+      );
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        path.join(dir, "picqly_window.xml"),
+        `<resources><style name="${windowTheme}" parent="${baseTheme}"><item name="android:windowLayoutInDisplayCutoutMode">always</item></style></resources>\n`,
+      );
+      return mod;
+    },
+  ]);
+}
 
 const CLASS_DECLARATION = /class MainActivity\s*:\s*ReactActivity\(\)\s*\{/;
 const INITIALIZE = "super.onCreate(null)";
@@ -64,7 +112,7 @@ const NAVIGATION_BAR_METHODS = `
 `;
 
 module.exports = function withAndroidNavigationBar(config) {
-  return withMainActivity(config, (mod) => {
+  return withMainActivity(withWindowTheme(config), (mod) => {
     const { language, contents } = mod.modResults;
     const source = contents.replace(/\r\n/g, "\n");
     if (language !== "kt") {

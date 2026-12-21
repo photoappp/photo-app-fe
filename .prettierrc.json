@@ -5,5 +5,11 @@
   "semi": true,
   "singleQuote": false,
   "trailingComma": "all",
-  "endOfLine": "auto"
+  "endOfLine": "auto",
+  "overrides": [
+    {
+      "files": "scripts/verify-shop-currency.cjs",
+      "options": { "singleQuote": true, "arrowParens": "avoid" }
+    }
+  ]
 }

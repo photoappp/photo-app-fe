@@ -72,9 +72,10 @@ function Get-Bytes($Entry) {
     }
 }
 
-function Assert-Payload($Zip, [string]$UmpClass) {
+function Assert-Payload($Zip, [string[]]$UmpClasses) {
     $abiCounts = [ordered]@{}
-    $consent = $false
+    $missingConsent = $UmpClasses
+    $missingRecords = @('Lexpo/modules/kotlin/records/Field;', 'Lexpo/modules/sqlite/OpenDatabaseOptions;')
     $proProduct = $false
     foreach ($entry in $Zip.Entries) {
         if ($entry.FullName -match '^(?:[^/]+/)?lib/(arm64-v8a|armeabi-v7a|x86_64|x86)/[^/]+\.so$') {
@@ -104,7 +105,8 @@ function Assert-Payload($Zip, [string]$UmpClass) {
             }
         } elseif ($entry.FullName -match '^(?:[^/]+/dex/)?classes\d*\.dex$') {
             $dex = [Text.Encoding]::ASCII.GetString((Get-Bytes $entry))
-            if ($dex.Contains($UmpClass)) { $consent = $true }
+            $missingConsent = @($missingConsent | Where-Object { !$dex.Contains($_) })
+            $missingRecords = @($missingRecords | Where-Object { !$dex.Contains($_) })
             if ($dex.Contains('picqly_pro_lifetime')) { $proProduct = $true }
         }
     }
@@ -112,7 +114,9 @@ function Assert-Payload($Zip, [string]$UmpClass) {
         if (-not $abiCounts[$abi]) { throw "Required ABI missing: $abi" }
     }
     $bundle = $Zip.GetEntry('assets/index.android.bundle') ?? $Zip.GetEntry('base/assets/index.android.bundle')
-    if (-not $bundle -or -not $consent) { throw 'Missing Android JavaScript bundle or UMP SDK.' }
+    if (!$bundle) { throw 'Missing Android JavaScript bundle.' }
+    if ($missingConsent.Count) { throw "Missing packaged UMP evidence: $missingConsent" }
+    if ($missingRecords.Count) { throw "Missing Expo record metadata types: $missingRecords" }
     if (-not $proProduct) { throw 'Missing PicQly Pro native product ID.' }
     $jsBundle = [Text.Encoding]::ASCII.GetString((Get-Bytes $bundle))
     $hasQaGrant = $jsBundle.Contains('earnedLocationUnlockedUntil.androidQaApk')
@@ -125,11 +129,29 @@ function Assert-Payload($Zip, [string]$UmpClass) {
     return $abiCounts
 }
 
+function Read-R8Metrics($Zip) {
+    $entry = $Zip.GetEntry('BUNDLE-METADATA/com.android.tools/r8.json')
+    if (-not $entry) { throw 'Missing AAB R8 metadata.' }
+    $r8 = [Text.Encoding]::UTF8.GetString((Get-Bytes $entry)) | ConvertFrom-Json
+    $metrics = [ordered]@{
+        dexBytes = ($Zip.Entries | Where-Object FullName -Match '^[^/]+/dex/classes\d*\.dex$' | Measure-Object Length -Sum).Sum
+    }
+    foreach ($category in 'Optimization','Shrinking','Obfuscation') {
+        $flag = if ($category -eq 'Optimization') { 'isOptimizationsEnabled' } else { "is${category}Enabled" }
+        $excluded = $r8.stats."no${category}Percentage"
+        if ($r8.options.$flag -isnot [bool] -or !$r8.options.$flag -or
+            $excluded -isnot [ValueType] -or $excluded -is [bool] -or $excluded -lt 0 -or $excluded -gt 100) {
+            throw "Disabled or invalid R8 $category metadata ($excluded)."
+        }
+        $metrics["${category}Percent"] = [math]::Round(100.0 - $excluded, 2)
+    }
+    return $metrics
+}
+
 $artifacts = [ordered]@{}
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $mapping = 'android/app/build/outputs/mapping/release/mapping.txt'
 $archivedMapping = Join-Path $OutputDir 'mapping.txt'
-$umpClass = 'Lcom/google/android/ump/UserMessagingPlatform;'
 $baseName = 'PicQlyV' + $Record.versionName.Replace('.', '')
 if ($qa) { $baseName += '-QA' }
 $sourceMap = 'android/app/build/generated/sourcemaps/react/release/index.android.bundle.map'
@@ -143,18 +165,50 @@ if (Test-Path -LiteralPath $symbols -PathType Leaf) {
     Copy-Item -LiteralPath $symbols -Destination $savedSymbols
     $Record.nativeDebugSymbolsSha256 = (Get-FileHash -LiteralPath $savedSymbols -Algorithm SHA256).Hash
 }
-if (-not $qa) {
-    if (-not (Select-String -LiteralPath $mapping -Pattern '^\S+ -> \S+:$' -Quiet)) {
-        throw 'The release mapping is missing class records.'
+$configuration = 'android/app/build/outputs/mapping/release/configuration.txt'
+if (!(Select-String -LiteralPath $configuration -SimpleMatch 'proguard-android-optimize.txt' -Quiet) -or
+    (Select-String -LiteralPath $configuration -Pattern '^\s*-(dontoptimize|dontshrink|dontobfuscate)\b' -Quiet)) {
+    throw 'Unexpected merged R8 rules for the release variant.'
+}
+Copy-Item -LiteralPath $configuration -Destination (Join-Path $OutputDir 'configuration.txt')
+if (-not (Select-String -LiteralPath $mapping -Pattern '^\S+ -> \S+:$' -Quiet)) {
+    throw 'The release mapping is missing class records.'
+}
+Copy-Item -LiteralPath $mapping -Destination $archivedMapping
+$Record.mappingSha256 = (Get-FileHash -LiteralPath $archivedMapping -Algorithm SHA256).Hash
+# R8 can inline the two UMP calls into the RN bridge and remove the facade.
+# Require the mapped bridge and consent type in DEX, plus proof of the call sites.
+$bridge = 'io.invertase.googlemobileads.ReactNativeGoogleMobileAdsConsentModule'
+$facade = 'com.google.android.ump.UserMessagingPlatform'
+$info = 'com.google.android.ump.ConsentInformation'
+$mapped = @{}
+$inBridge = $false
+$getInfo = $showForm = $false
+foreach ($line in [IO.File]::ReadLines($archivedMapping)) {
+    if ($line.StartsWith(' ')) {
+        if ($inBridge) {
+            if ($line.Contains("$facade.getConsentInformation(")) { $getInfo = $true }
+            if ($line.Contains("$facade.loadAndShowConsentFormIfRequired(")) { $showForm = $true }
+        }
+    } elseif (!$line.StartsWith('#')) {
+        $inBridge = $line.StartsWith("$bridge -> ")
+        if ($inBridge -or $line.StartsWith("$info -> ") -or $line.StartsWith("$facade -> ")) {
+            $from, $to = $line.TrimEnd(':') -split ' -> '
+            $mapped[$from] = $to
+        }
     }
-    Copy-Item -LiteralPath $mapping -Destination $archivedMapping
-    $Record.mappingSha256 = (Get-FileHash -LiteralPath $archivedMapping -Algorithm SHA256).Hash
-    $umpMapping = Select-String -LiteralPath $archivedMapping -Pattern '^com\.google\.android\.ump\.UserMessagingPlatform -> (\S+):$' | Select-Object -First 1
-    if ($umpMapping) {
-        $umpClass = 'L' + $umpMapping.Matches[0].Groups[1].Value.Replace('.', '/') + ';'
-    }
+}
+$required = @($bridge, $info)
+if ($mapped[$facade] -like 'R8$$REMOVED$$CLASS*') {
+    if (!$getInfo -or !$showForm) { throw 'Missing inlined UMP consent calls in the RN bridge.' }
+    $Record.umpEvidence = 'inlined consent information and form calls'
 } else {
-    $Record.mapping = 'Not applicable: QA release variant has minification disabled.'
+    $required += $facade
+    $Record.umpEvidence = 'retained UMP facade'
+}
+$umpClasses = foreach ($name in $required) {
+    if (!$mapped[$name]) { throw "Missing UMP mapping for $name" }
+    'L' + $mapped[$name].Replace('.', '/') + ';'
 }
 
 foreach ($format in 'apk', 'aab') {
@@ -196,9 +250,10 @@ foreach ($format in 'apk', 'aab') {
                 }
             }
             & "$PSScriptRoot/verify-aab-mapping.ps1" -AabPath $native -MappingPath $archivedMapping
+            $Record.r8 = Read-R8Metrics $zip
         }
         if ($certificate -ine $Record.signerSha256) { throw "Unexpected $format signer certificate." }
-        $abiCounts = Assert-Payload $zip $umpClass
+        $abiCounts = Assert-Payload $zip $umpClasses
     } finally { $zip.Dispose() }
     $destination = Join-Path $OutputDir "$baseName.$format"
     Copy-Item -LiteralPath $native -Destination $destination

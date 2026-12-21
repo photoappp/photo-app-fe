@@ -356,7 +356,9 @@ export default function PhotoDetailViewer({
             );
           }}
           onRequestClose={onRequestClose}
-          statusBarTranslucent
+          statusBarTranslucent={
+            Platform.OS === "android" && Platform.Version < 35
+          }
           supportedOrientations={["portrait"]}
           hardwareAccelerated
         >

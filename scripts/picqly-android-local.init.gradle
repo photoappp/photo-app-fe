@@ -19,8 +19,10 @@ gradle.beforeProject { project ->
                 keyPassword = signing.getProperty('keyPassword')
             }
             android.buildTypes.release.signingConfig = upload
-            if (android.buildTypes.release.minifyEnabled == qa) {
-                throw new GradleException('Unexpected PicQly release minification for the selected profile.')
+            def release = android.buildTypes.release
+            if (!release.minifyEnabled || !release.shrinkResources ||
+                project.findProperty('android.enableR8.fullMode')?.toString() == 'false') {
+                throw new GradleException('PicQly requires R8 full mode and resource shrinking for release and QA.')
             }
             project.logger.lifecycle("PicQly Android compileSdk=" + android.compileSdk +
                 " targetSdk=" + android.defaultConfig.targetSdk + " ndk=" + android.ndkVersion)
