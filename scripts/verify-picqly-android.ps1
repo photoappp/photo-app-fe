@@ -121,6 +121,16 @@ function Assert-Payload($Zip, [string[]]$UmpClasses) {
     $jsBundle = [Text.Encoding]::ASCII.GetString((Get-Bytes $bundle))
     $hasQaGrant = $jsBundle.Contains('earnedLocationUnlockedUntil.androidQaApk')
     if ($hasQaGrant -ne $qa) { throw 'Android bundle has the wrong reward profile.' }
+    $liveUnits = @([regex]::Matches($jsBundle, 'ca-app-pub-(?!3940256099942544/)[0-9]{16}/[0-9]{10}') |
+        ForEach-Object { $_.Value } | Sort-Object -Unique)
+    if ($qa) {
+        if ($liveUnits.Count) { throw 'QA bundle contains production ad units.' }
+    } elseif ($liveUnits.Count -ne 2 -or
+        $env:EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID -eq $env:EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID -or
+        $liveUnits -cnotcontains $env:EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID -or
+        $liveUnits -cnotcontains $env:EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID) {
+        throw 'Android bundle must contain the configured live banner and rewarded ad units.'
+    }
     if ($Record.testAds -and (
         -not $jsBundle.Contains('ca-app-pub-3940256099942544') -or
         -not $jsBundle.Contains('6300978111') -or -not $jsBundle.Contains('5224354917'))) {

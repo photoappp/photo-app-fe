@@ -35,6 +35,10 @@ $environment = @{
     EXPO_PUBLIC_PICQLY_QA_APK = $(if ($qa) { 'true' } else { 'false' })
     PICQLY_ANDROID_SIGNING_PROPERTIES = "$signingDir/key.properties"
 }
+if ($qa) {
+    $environment.EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID = $null
+    $environment.EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID = $null
+}
 Push-Location $root
 try {
     $config = (Get-Content -LiteralPath app.json -Raw | ConvertFrom-Json).expo

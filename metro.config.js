@@ -1,7 +1,18 @@
 const { getDefaultConfig } = require("expo/metro-config");
+const { createHash } = require("node:crypto");
 
 module.exports = (() => {
   const config = getDefaultConfig(__dirname);
+
+  // Expo inlines public values. A Gradle rerun can still reuse Metro transforms.
+  const publicEnv = Object.keys(process.env)
+    .filter((name) => name.startsWith("EXPO_PUBLIC_"))
+    .sort()
+    .map((name) => [name, process.env[name]]);
+  const profile = createHash("sha256")
+    .update(JSON.stringify(publicEnv))
+    .digest("hex");
+  config.cacheVersion = `${config.cacheVersion}:${profile}`;
 
   config.transformer.babelTransformerPath = require.resolve(
     "react-native-svg-transformer",

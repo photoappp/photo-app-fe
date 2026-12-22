@@ -677,6 +677,11 @@ export default function MapView({
     performOpenMap();
   };
 
+  const closeMap = () => {
+    closeDetailSlideshow();
+    setVisible(false);
+  };
+
   useEffect(() => {
     if (!openToken) return;
     performOpenMap();
@@ -701,7 +706,7 @@ export default function MapView({
       >
         <IconMapPin width={18} height={18} />
       </TouchableOpacity>
-      <Modal visible={visible} animationType="slide">
+      <Modal visible={visible} animationType="slide" onRequestClose={closeMap}>
         <View style={styles.container}>
           {(!coordinatesReady || coordinates.length > 0) && (
             <WebView
@@ -763,12 +768,7 @@ export default function MapView({
               accessibilityLabel={t("filterClose")}
               accessibilityRole="button"
               hitSlop={3}
-              onPress={() => {
-                slideshowRunTokenRef.current += 1;
-                clearSlideshowTimer();
-                setSlideshowOn(false);
-                setVisible(false);
-              }}
+              onPress={closeMap}
               style={{
                 width: 44,
                 height: 44,
@@ -821,12 +821,7 @@ export default function MapView({
               );
               setDetailIndex(safeIndex);
             }}
-            onRequestClose={() => {
-              slideshowRunTokenRef.current += 1;
-              clearSlideshowTimer();
-              setSlideshowOn(false);
-              setDetailVisible(false);
-            }}
+            onRequestClose={closeDetailSlideshow}
             primaryButtonMode={slideshowOn ? "pause" : "play"}
             onPressPrimary={
               slideshowOn ? pauseDetailSlideshow : startDetailSlideshow
