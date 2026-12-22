@@ -34,6 +34,7 @@ import { DateFilterWheels, TimeFilterWheels } from "./DateTimeFilterWheels";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import LocationSelector from "./LocationSelector";
 
+import { useUserData } from "@/components/context/UserDataContext";
 import { useI18n } from "@/components/context/useI18n";
 
 import ICON_CLOSE from "@/assets/icons/ic_close.svg";
@@ -72,7 +73,7 @@ type DateTimeFilterProps = {
   resolveOldestPhotoDate?: () => Promise<Date | null>;
   /* 2026.05.28 위치 목록이 아직 인덱싱/지오코딩 중일 때 바텀시트 안에서 명확한 안내를 보여주기 위한 상태 by June */
   locationPreparing?: boolean;
-  locationPreparingMessage?: string;
+  updatingPlaces?: boolean;
   /* 2026.10.19 DB 전체에서 구성한 장소 목록 by Claude */
   availablePlaces?: { country: string; city: string | null }[];
   onOpenLocationRequest?: () => boolean | Promise<boolean>;
@@ -401,7 +402,7 @@ export default function DateTimeFilter({
   photos,
   resolveOldestPhotoDate,
   locationPreparing = false,
-  locationPreparingMessage,
+  updatingPlaces,
   availablePlaces,
   onOpenLocationRequest,
   locationOpenToken = 0,
@@ -841,6 +842,7 @@ export default function DateTimeFilter({
   const timeLabel = `${fmtTime(timeSnapshot?.timeStart ?? timeStart)} – ${fmtTime(timeSnapshot?.timeEnd ?? timeEnd)}`;
   /* 2026.04.22 번역 처리 재구현을 위해 컴포넌트에서 TRANSLATIONS 직접 접근 대신 공용 i18n 훅을 사용하도록 변경 by June */
   const { t } = useI18n();
+  const { incrementDateFilter, incrementTimeFilter } = useUserData();
   /* 2026.04.22 위치 라벨 기본값도 다국어로 노출되도록 빈 상태를 두고 렌더 시 번역 fallback을 사용하도록 변경 by June */
   const [locationLabel, setLocationLabel] = useState("");
 
@@ -927,6 +929,7 @@ export default function DateTimeFilter({
         ? shiftLocalDay(sortedEnd, 1)
         : sortedEnd;
     console.log("[FilterSheet] search", { type: "date" });
+    incrementDateFilter();
     /* 닫기와 같은 전환 잠금 — 닫히는 애니메이션 중 재오픈으로 시트가 꼬이지 않게 by Claude */
     transition.close("date");
     /* 되돌릴 대상이 없어지므로 스냅샷을 비운다 — 이후 닫기에서 복원되지 않도록 */
@@ -959,6 +962,7 @@ export default function DateTimeFilter({
     const appliedEnd =
       endDayOffset === 0 ? dateEnd : shiftLocalDay(dateEnd, endDayOffset);
     console.log("[FilterSheet] search", { type: "time" });
+    incrementTimeFilter();
     transition.close("time");
     timeDraftSnapshotRef.current = null;
     closingTimeRef.current = { start: timeStart, end: timeEnd };
@@ -1139,7 +1143,7 @@ export default function DateTimeFilter({
         }}
         photos={photos}
         isPreparing={locationPreparing}
-        preparingMessage={locationPreparingMessage}
+        updatingPlaces={updatingPlaces}
         availablePlaces={availablePlaces}
         searching={searching}
         onGate={onLocationGate}

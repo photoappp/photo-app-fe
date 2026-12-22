@@ -9,7 +9,11 @@ const DB_NAME = "picqly_metadata.db";
 /* 2026.11.04 is_screenshot 컬럼 추가로 9로 올림 by yen */
 /* 2026.11.08 Android 스크린샷 파일명 규칙 추가에 따른 1회 재판별로 10으로 올림 by yen */
 /* 2026.11.15 카메라 EXIF 여부(camera_exif) 컬럼 추가로 11로 올림 by yen */
-const DB_SCHEMA_VERSION = 11;
+const DB_SCHEMA_VERSION = 12;
+const MAP_COORDINATES =
+  "latitude IS NOT NULL AND longitude IS NOT NULL AND NOT (latitude = 0 AND longitude = 0)";
+const PENDING_PLACE = `${MAP_COORDINATES} AND place_checked = 0 AND
+  (country_code IS NULL OR country_code = 'XX' OR (city IS NULL AND city_approx IS NULL))`;
 
 /* 2026.04.15 DB 핸들을 싱글톤으로 재사용해 중복 open 비용과 상태 불일치를 줄이기 위해 추가 by June */
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -373,7 +377,22 @@ export const initPhotoMetadataDb = async () => {
         `ALTER TABLE photo_metadata ADD COLUMN camera_exif INTEGER;`,
       );
     }
+    if (!hasColumn("place_checked")) {
+      await db.execAsync(
+        "ALTER TABLE photo_metadata ADD COLUMN place_checked INTEGER NOT NULL DEFAULT 0",
+      );
+    }
     await db.execAsync(`
+      CREATE INDEX IF NOT EXISTS idx_photo_pending_places
+        ON photo_metadata(taken_at DESC, asset_id DESC)
+        WHERE is_deleted = 0 AND ${PENDING_PLACE};
+      CREATE TRIGGER IF NOT EXISTS photo_place_changed
+        AFTER UPDATE OF latitude, longitude ON photo_metadata
+        WHEN OLD.latitude IS NOT NEW.latitude OR OLD.longitude IS NOT NEW.longitude
+        BEGIN
+          UPDATE photo_metadata SET country_code=NULL,city=NULL,city_approx=NULL,place_checked=0
+          WHERE asset_id=NEW.asset_id;
+        END;
       CREATE INDEX IF NOT EXISTS idx_photo_metadata_country_taken
         ON photo_metadata (is_deleted, country_code, taken_at DESC);
       CREATE INDEX IF NOT EXISTS idx_photo_metadata_place_backlog
@@ -733,26 +752,29 @@ const buildMediaKindClause = (mediaKinds?: readonly MediaKind[]) => {
 };
 
 /* 2026.10.18 장소 판별이 아직 안 된(좌표는 있고 country가 비어있는) 사진을 백그라운드 보강 대상으로 조회 by Claude */
-export const getPhotosMissingPlace = async (limit: number) => {
+export const getPhotosMissingPlace = async (
+  limit: number,
+  range?: PlaceDateTimeRange,
+) => {
+  const scope = buildPlaceRangeClause(range);
   await initPhotoMetadataDb();
   const db = await getDb();
   return db.getAllAsync<{
     assetId: string;
+    countryCode: string | null;
     latitude: number;
     longitude: number;
   }>(
     `
-    SELECT asset_id as assetId, latitude, longitude
+    SELECT asset_id as assetId, country_code as countryCode, latitude, longitude
     FROM photo_metadata
     WHERE is_deleted = 0
-      AND country_code IS NULL
-      AND latitude IS NOT NULL
-      AND longitude IS NOT NULL
-      AND NOT (latitude = 0 AND longitude = 0)
-    ORDER BY taken_at DESC
+      AND ${PENDING_PLACE}
+      ${scope.sql}
+    ORDER BY taken_at DESC, asset_id DESC
     LIMIT ?
     `,
-    limit,
+    [...scope.args, limit],
   );
 };
 
@@ -760,6 +782,8 @@ export const getPhotosMissingPlace = async (limit: number) => {
 export const updatePhotoPlacesByAssetIds = async (
   rows: {
     assetId: string;
+    latitude: number;
+    longitude: number;
     countryCode: string | null;
     city: string | null;
     cityApprox: string | null;
@@ -773,11 +797,15 @@ export const updatePhotoPlacesByAssetIds = async (
     await db.runAsync(
       `
       UPDATE photo_metadata SET
+        place_checked = 1,
         country_code = COALESCE(json_extract(r.value, '$.countryCode'), photo_metadata.country_code),
         city = COALESCE(json_extract(r.value, '$.city'), photo_metadata.city),
         city_approx = COALESCE(json_extract(r.value, '$.cityApprox'), photo_metadata.city_approx)
       FROM json_each(?) AS r
       WHERE photo_metadata.asset_id = json_extract(r.value, '$.assetId')
+        AND is_deleted = 0
+        AND latitude = json_extract(r.value, '$.latitude')
+        AND longitude = json_extract(r.value, '$.longitude')
       `,
       JSON.stringify(rows),
     );
@@ -974,9 +1002,7 @@ export const queryPhotoMapPointsByDateTime = async (params: {
       AND taken_at < ?
       AND ${timeFilter.sql}
       /* 0/0은 'GPS 없음 확인' 표시이므로 제외 */
-      AND latitude IS NOT NULL
-      AND longitude IS NOT NULL
-      AND NOT (latitude = 0 AND longitude = 0)
+      AND ${MAP_COORDINATES}
       ${placeFilter.sql}
       ${buildMediaKindClause(params.mediaKinds)}
     ORDER BY taken_at DESC, asset_id DESC
@@ -1085,7 +1111,11 @@ export const markPhotoMetadataDeletedByAssetIds = async (
 };
 
 /* 2026.10.12 좌표 미보유 사진을 백그라운드에서 일괄 back-fill 하기 위해 최신순으로 조회 by Claude */
-export const getPhotosMissingCoords = async (limit: number) => {
+export const getPhotosMissingCoords = async (
+  limit: number,
+  range?: PlaceDateTimeRange,
+) => {
+  const scope = buildPlaceRangeClause(range);
   await initPhotoMetadataDb();
   const db = await getDb();
   const rows = await db.getAllAsync<{ assetId: string }>(
@@ -1099,10 +1129,11 @@ export const getPhotosMissingCoords = async (limit: number) => {
         OR (latitude = 0 AND longitude = 0 AND camera_exif IS NULL)
       )
       AND taken_at IS NOT NULL
+      ${scope.sql}
     ORDER BY taken_at DESC
     LIMIT ?
     `,
-    limit,
+    [...scope.args, limit],
   );
   return rows.map((row) => row.assetId);
 };

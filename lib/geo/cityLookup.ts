@@ -109,3 +109,28 @@ export function approxCityForCoords(
 
   return nearest ? nearest[1] : null;
 }
+
+export function resolveIndexedPlace({
+  assetId,
+  latitude,
+  longitude,
+  countryCode,
+}: {
+  assetId: string;
+  latitude: number;
+  longitude: number;
+  countryCode?: string | null;
+}) {
+  const code =
+    countryCode && countryCode !== "XX"
+      ? countryCode
+      : lookupCountryCode(latitude, longitude);
+  return {
+    assetId,
+    latitude,
+    longitude,
+    countryCode: code ?? "XX",
+    city: null,
+    cityApprox: code ? approxCityForCoords(latitude, longitude, code) : null,
+  };
+}

@@ -17,6 +17,7 @@ import {
 } from "react-native";
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
 import { Text } from "@/components/FixedText";
+import { useUserData } from "@/components/context/UserDataContext";
 import { useI18n } from "@/components/context/useI18n";
 /* 2026.06.23 [포인트3] 메뉴 내부 버튼 게이트 팝업을 이 Modal 안에서 직접 렌더하기 위해 추가 by yen */
 /* 2026.11.25 CSV 번역 제거로 SUPPORTED_LANGUAGES 미사용 — 타입만 사용 by yen */
@@ -42,7 +43,7 @@ type Props = {
   photos: Photo[];
   /* 2026.05.28 위치 후보 목록이 아직 준비 중이면 선택 UI 위에 안내 오버레이를 띄워 중복 입력을 막기 위해 추가 by June */
   isPreparing?: boolean;
-  preparingMessage?: string;
+  updatingPlaces?: boolean;
   /* 2026.10.19 DB 전체(DISTINCT)에서 만든 장소 목록 — 로드된 사진에만 의존하지 않도록 by Claude */
   availablePlaces?: { country: string; city: string | null }[];
   /* 2026.10.19 검색 진행 중이면 Search 버튼을 비활성화하고 'Searching…'으로 표시 by Claude */
@@ -63,7 +64,7 @@ export default function LocationSelector(props: Props) {
     onDismiss,
     onClose,
     isPreparing = false,
-    preparingMessage,
+    updatingPlaces,
     availablePlaces,
     searching = false,
     onSelectionChange,
@@ -78,9 +79,11 @@ export default function LocationSelector(props: Props) {
 
   const [tempCountries, setTempCountries] = useState<string[]>([]);
   const [tempCities, setTempCities] = useState<string[]>([]);
+  const draftEdited = useRef<"subset" | "all" | null>(null);
   const hasCommittedSelectionRef = useRef(false);
   /* 2026.04.22 TRANSLATIONS 직접 접근을 제거하고 공용 i18n 훅을 사용해 번역 처리 방식을 통일하기 위해 변경 by June */
   const { language, t } = useI18n();
+  const { incrementLocationFilter } = useUserData();
   const noLocationLabel = t("othersNoLocation");
   const countryRows = useMemo(() => {
     const rows = [
@@ -167,7 +170,16 @@ export default function LocationSelector(props: Props) {
   );
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      draftEdited.current = null;
+      return;
+    }
+    if (draftEdited.current === "subset") return;
+    if (draftEdited.current === "all") {
+      setTempCountries(allCountries);
+      setTempCities(allCities);
+      return;
+    }
     const nextCountries =
       selectedCountries.length > 0 ? selectedCountries : allCountries;
     /* 2026.10.19 저장된 cities가 비어 있으면 '도시 조건 없음(= 전체 선택)'이라는 뜻이다.
@@ -234,6 +246,7 @@ export default function LocationSelector(props: Props) {
     areListsEqual(tempCities, allCities);
 
   const toggleCountry = (item: string) => {
+    draftEdited.current = "subset";
     if (item === "All") {
       if (areAllCountriesSelected) {
         setTempCountries([]);
@@ -241,6 +254,7 @@ export default function LocationSelector(props: Props) {
         return;
       }
 
+      draftEdited.current = "all";
       setTempCountries(allCountries);
       setTempCities(allCities);
       return;
@@ -268,6 +282,7 @@ export default function LocationSelector(props: Props) {
   };
 
   const toggleCity = (item: string) => {
+    draftEdited.current = "subset";
     if (item === "All") {
       if (areAllVisibleCitiesSelected) {
         const visibleCitySet = new Set(visibleCities);
@@ -359,11 +374,13 @@ export default function LocationSelector(props: Props) {
   /* 2026.10.19 'All Locations' 버튼용 — 초안(temp)만 전체 선택으로 바꾼다.
        applyCurrentSelection이 '전체 선택'을 필터 해제(빈 배열)로 환산한다 by Claude */
   const selectAllPlacesDraft = () => {
+    draftEdited.current = "all";
     setTempCountries(allCountries);
     setTempCities(allCities);
   };
 
   const applyCurrentSelection = () => {
+    incrementLocationFilter();
     hasCommittedSelectionRef.current = true;
     const appliedCountries = [...tempCountries].sort();
 
@@ -429,7 +446,7 @@ export default function LocationSelector(props: Props) {
               <View style={styles.preparingBox}>
                 <ActivityIndicator size="large" color="#6366F1" />
                 <Text style={styles.preparingText}>
-                  {preparingMessage ?? t("preparingLocationList")}
+                  {t("preparingLocationList")}
                 </Text>
               </View>
             </View>
@@ -454,6 +471,13 @@ export default function LocationSelector(props: Props) {
                   gap: 10,
                 }}
               >
+                {updatingPlaces && !isPreparing ? (
+                  <ActivityIndicator
+                    size="small"
+                    color="#6366F1"
+                    accessibilityLabel={t("preparingLocationList")}
+                  />
+                ) : null}
                 {/* 2026.10.19 닫기는 아무것도 적용하지 않는다 — 이전에는 이 X가 선택을 확정하고
                       검색까지 시작했다. 적용은 하단 Search 버튼에서만 (PicQly-T와 동일) by Claude */}
                 <TouchableOpacity
@@ -607,6 +631,7 @@ const styles = StyleSheet.create({
   },
   preparingOverlay: {
     ...StyleSheet.absoluteFillObject,
+    top: 70,
     zIndex: 20,
     elevation: 20,
     alignItems: "center",

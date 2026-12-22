@@ -20,7 +20,6 @@ interface UserData {
 
 interface UserDataContextType {
   userData: UserData;
-  updateUserData: (data: Partial<UserData>) => void;
   incrementDateFilter: () => void;
   incrementTimeFilter: () => void;
   incrementLocationFilter: () => void;
@@ -45,34 +44,49 @@ export const UserDataProvider = ({ children }: { children: ReactNode }) => {
   const [userData, setUserData] = useState<UserData>(defaultUserData);
 
   useEffect(() => {
-    loadUserData();
-  }, []);
-
-  const loadUserData = async () => {
-    try {
-      const stored = await AsyncStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (!parsed.startDate || parsed.startDate === "-") {
-          parsed.startDate = new Date().toISOString().split("T")[0];
-          await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
-        }
-        setUserData(parsed);
-      } else {
-        const today = new Date().toISOString().split("T")[0];
-        const initialData = { ...defaultUserData, startDate: today };
-        setUserData(initialData);
-        await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(initialData));
+    let disposed = false;
+    async function loadUserData() {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        if (disposed) return;
+        const saved: Partial<UserData> = raw ? JSON.parse(raw) : {};
+        const startDate =
+          saved.startDate && saved.startDate !== "-"
+            ? saved.startDate
+            : new Date().toISOString().split("T")[0];
+        // Include any searches applied while the initial read was pending.
+        setUserData((prev) => ({
+          ...prev,
+          startDate,
+          dateSearchCount: (saved.dateSearchCount ?? 0) + prev.dateSearchCount,
+          timeSearchCount: (saved.timeSearchCount ?? 0) + prev.timeSearchCount,
+          locationSearchCount:
+            (saved.locationSearchCount ?? 0) + prev.locationSearchCount,
+        }));
+      } catch (error) {
+        console.error("Failed to load user data:", error);
       }
-    } catch (error) {
-      console.error("Failed to load user data:", error);
     }
-  };
-
-  /* 2026.04.15 Context 함수 참조를 고정해 소비 컴포넌트 useEffect 의존성 루프를 방지하기 위해 useCallback 적용 by June */
-  const updateUserData = useCallback((partial: Partial<UserData>) => {
-    setUserData((prev) => ({ ...prev, ...partial }));
+    void loadUserData();
+    return () => {
+      disposed = true;
+    };
   }, []);
+
+  const { startDate, dateSearchCount, timeSearchCount, locationSearchCount } =
+    userData;
+  useEffect(() => {
+    if (startDate === "-") return;
+    void AsyncStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        startDate,
+        dateSearchCount,
+        timeSearchCount,
+        locationSearchCount,
+      }),
+    ).catch((error) => console.error("Failed to save user data:", error));
+  }, [startDate, dateSearchCount, timeSearchCount, locationSearchCount]);
 
   /* 2026.04.15 날짜 필터 카운트 함수의 참조 안정성을 보장해 Maximum update depth 루프를 방지하기 위해 useCallback 적용 by June */
   const incrementDateFilter = useCallback(() => {
@@ -107,7 +121,6 @@ export const UserDataProvider = ({ children }: { children: ReactNode }) => {
   const contextValue = useMemo(
     () => ({
       userData,
-      updateUserData,
       incrementDateFilter,
       incrementTimeFilter,
       incrementLocationFilter,
@@ -115,7 +128,6 @@ export const UserDataProvider = ({ children }: { children: ReactNode }) => {
     }),
     [
       userData,
-      updateUserData,
       incrementDateFilter,
       incrementTimeFilter,
       incrementLocationFilter,

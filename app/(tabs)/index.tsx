@@ -78,7 +78,6 @@ import { sharePhoto } from "@/lib/share/sharePhoto";
 
 import { useRewardGate } from "@/components/context/RewardGateContext";
 import { useI18n } from "@/components/context/useI18n";
-import { useUserData } from "@/components/context/UserDataContext";
 import { TranslationKey } from "@/constants/Translations";
 
 import IconPlay from "@/assets/icons/ic_play.svg"; //2026.03.18 Change button UI by June
@@ -143,7 +142,7 @@ import {
   setCountryDisplayLanguage,
 } from "@/lib/geo/countryNames";
 /* 2026.10.12 좌표→근사 도시(영문) 플레이스홀더 — 정밀 도시 캐시 전까지 즉시 표시/필터용 by Claude */
-import { approxCityForCoords } from "@/lib/geo/cityLookup";
+import { approxCityForCoords, resolveIndexedPlace } from "@/lib/geo/cityLookup";
 
 /* 2026.09.02 백그라운드 인덱싱 폴라이트 드레인 루프 운영값 by Claude */
 const BACKGROUND_SYNC_INITIAL_DELAY_MS = 3000;
@@ -198,6 +197,14 @@ const COORD_BACKFILL_MAX_ERROR_STREAK = 3;
 
 /* 2026.10.18 장소 보강은 전부 로컬 연산이라 배치를 크게 잡아도 네이티브 경합이 없음 by Claude */
 const PLACE_BACKFILL_BATCH = 300;
+const ACTIVE_PLACE_BATCH = 64;
+const activePlaceRange = (current: FilterState) => ({
+  dateStartMs: dayStartMs(current.dateStart),
+  dateEndNextMs: dayEndNextMs(current.dateEnd),
+  timeStart: current.timeStart,
+  timeEnd: current.timeEnd,
+});
+
 /* 2026.11.11 PicQly-T와 동일하게 배치 사이 대기 없이 연속 처리 by yen */
 const PLACE_BACKFILL_IDLE_DELAY_MS = 0;
 const PLACE_BACKFILL_BUSY_RETRY_MS = 200;
@@ -469,15 +476,10 @@ export default function HomeScreen() {
   /* 2026.04.22 홈 화면의 하드코딩 문구를 다국어로 전환하기 위해 공용 i18n 훅을 사용하도록 변경 by June */
   const { t, language } = useI18n();
 
-  const { incrementDateFilter, incrementTimeFilter, incrementLocationFilter } =
-    useUserData();
-
   useEffect(() => {
     navigation.setOptions({ headerShown: false });
   }, [navigation]);
 
-  const [error] = useState<string | null>(null);
-  const [isScanning] = useState(false);
   const [matchingPhotoCount, setMatchingPhotoCount] =
     useState<MatchingPhotoCount | null>(null);
   const matchingPhotoCountRef = useRef<MatchingPhotoCount | null>(null);
@@ -659,19 +661,6 @@ export default function HomeScreen() {
   const [filter, setFilter] = useState<FilterState>({
     dateStart: defaultRangeStart,
     /* 2026.04.15 초기 필터 종료일을 고정 기준 날짜로 맞춰 첫 렌더마다 값이 흔들리는 것을 방지하기 위해 수정 by June */
-    dateEnd: today,
-    timeStart: 0,
-    timeEnd: 1439,
-    countries: [],
-    cities: [],
-    /* 2026.11.04 기본 선택은 All by yen */
-    /* 2026.11.15 기본은 셋 다 선택 by yen */
-    mediaKinds: [...ALL_MEDIA_KINDS],
-  });
-  /* 2026.04.15 필터 기본값 대비 변경 여부를 안정적으로 판정해 카운트/재조회 루프를 방지하기 위해 초기 필터 스냅샷을 보관 by June */
-  const initialFilterRef = useRef<FilterState>({
-    dateStart: defaultRangeStart,
-    /* 2026.04.15 초기 스냅샷 비교 기준도 동일한 고정 날짜를 사용해 usedDate 판정 오차를 방지하기 위해 수정 by June */
     dateEnd: today,
     timeStart: 0,
     timeEnd: 1439,
@@ -1680,9 +1669,11 @@ export default function HomeScreen() {
 
       if (recoveredCoordRows.length > 0) {
         /* 검색을 막지 않도록 fire-and-forget — 실패해도 다음 검색에서 재복구됨 */
-        void updatePhotoCoordinatesByAssetIds(recoveredCoordRows).catch(
-          () => {},
-        );
+        void updatePhotoCoordinatesByAssetIds(recoveredCoordRows)
+          .then(() => refreshDbPlaceOptionsRef.current())
+          .catch((error) =>
+            console.log("location coordinate write error:", error),
+          );
       }
     }
 
@@ -2377,84 +2368,140 @@ export default function HomeScreen() {
      좌표/국가는 백그라운드 보강이 채운다. 이전엔 준비 중(preparing)이면 탭을 버리고, 준비가 끝나도
      시트를 열지 않아 '아무 반응 없음'으로 보였음 by yen */
   const prepareLocationPicker = useCallback(() => {
+    if (!hasIndexedCountries) setPreparingRange(placeRangeKey);
     refreshDbPlaceOptionsRef.current();
     // The indexed list already covers this range. Leave GPS backfill to the sync loop.
     if (!hasIndexedCountries) void ensureVisiblePhotosLocationReady();
-  }, [ensureVisiblePhotosLocationReady, hasIndexedCountries]);
+  }, [ensureVisiblePhotosLocationReady, hasIndexedCountries, placeRangeKey]);
 
-  /* 2026.12.18 범위를 빠르게 바꿀 때 늦게 끝난 이전 조회가 새 목록을 덮어쓰지 않도록 요청 번호로 구분 by yen */
-  const placeOptionsRequestRef = useRef(0);
-  const refreshDbPlaceOptions = useCallback(async () => {
-    const requestId = ++placeOptionsRequestRef.current;
-    try {
-      /* 2026.12.18 선택한 날짜/시간 범위에 사진이 하나도 없는 나라/도시는 위치 목록에서 제외 by yen */
-      const currentFilter = filterRef.current;
-      const placeRange = {
-        dateStartMs: dayStartMs(currentFilter.dateStart),
-        dateEndNextMs: dayEndNextMs(currentFilter.dateEnd),
-        timeStart: currentFilter.timeStart,
-        timeEnd: currentFilter.timeEnd,
-      };
-      const rows = await getDistinctPlaces(placeRange);
-      if (requestId !== placeOptionsRequestRef.current) return;
+  // Each publication belongs to the same date/time and language snapshot as its batch.
+  type PlaceJob = {
+    key: string;
+    range: ReturnType<typeof activePlaceRange>;
+    dirty: boolean;
+  };
+  const activePlaceJob = useRef<PlaceJob | null>(null);
+  const publishPlaceOptions = useCallback(
+    async (job: PlaceJob) => {
+      try {
+        /* 2026.12.18 선택한 날짜/시간 범위에 사진이 하나도 없는 나라/도시는 위치 목록에서 제외 by yen */
+        const placeRange = job.range;
+        const rows = await getDistinctPlaces(placeRange);
+        if (job !== activePlaceJob.current) return;
 
-      /* 2026.10.19 같은 장소가 보강 전후로 다른 이름(근사 'Suwon' / 정밀 '수원시')을 갖는 동안
+        /* 2026.10.19 같은 장소가 보강 전후로 다른 이름(근사 'Suwon' / 정밀 '수원시')을 갖는 동안
          목록에 두 번 나오지 않도록, 근사 이름을 묶음 기준으로 삼고 표시만 정밀 이름을 쓴다.
          선택값(라벨)은 아래 cityAliases로 확장해 양쪽 이름 모두와 매칭된다 by Claude */
-      const groups = new Map<
-        string,
-        { country: string; label: string | null; names: Set<string> }
-      >();
-      for (const row of rows) {
-        if (!row.countryCode || row.countryCode === "XX") continue;
-        const country = countryDisplayName(row.countryCode);
-        if (!country) continue;
-        const groupKey = `${country}__${row.cityApprox ?? row.city ?? ""}`;
-        const group = groups.get(groupKey) ?? {
-          country,
-          label: null,
-          names: new Set<string>(),
-        };
-        if (row.city) group.names.add(row.city);
-        if (row.cityApprox) group.names.add(row.cityApprox);
-        /* 정밀 이름이 있으면 그것을 라벨로, 없으면 근사 이름 */
-        group.label = row.city ?? group.label ?? row.cityApprox ?? null;
-        groups.set(groupKey, group);
-      }
+        const groups = new Map<
+          string,
+          { country: string; label: string | null; names: Set<string> }
+        >();
+        for (const row of rows) {
+          if (!row.countryCode || row.countryCode === "XX") continue;
+          const country = countryDisplayName(row.countryCode);
+          if (!country) continue;
+          const groupKey = `${country}__${row.cityApprox ?? row.city ?? ""}`;
+          const group = groups.get(groupKey) ?? {
+            country,
+            label: null,
+            names: new Set<string>(),
+          };
+          if (row.city) group.names.add(row.city);
+          if (row.cityApprox) group.names.add(row.cityApprox);
+          /* 정밀 이름이 있으면 그것을 라벨로, 없으면 근사 이름 */
+          group.label = row.city ?? group.label ?? row.cityApprox ?? null;
+          groups.set(groupKey, group);
+        }
 
-      const options: { country: string; city: string | null }[] = [];
-      const aliases: Record<string, string[]> = {};
-      for (const group of groups.values()) {
-        options.push({ country: group.country, city: group.label });
-        if (group.label) aliases[group.label] = [...group.names];
-      }
+        const options: { country: string; city: string | null }[] = [];
+        const aliases: Record<string, string[]> = {};
+        for (const group of groups.values()) {
+          options.push({ country: group.country, city: group.label });
+          if (group.label) aliases[group.label] = [...group.names];
+        }
 
-      /* 2026.10.19 위치 정보가 없는 사진 묶음 — PicQly-T의 Others 항목과 동일 by Claude */
-      if (await hasPhotosWithoutLocation(placeRange)) {
-        options.push({ country: t("othersNoLocation"), city: null });
-      }
-      if (requestId !== placeOptionsRequestRef.current) return;
+        /* 2026.10.19 위치 정보가 없는 사진 묶음 — PicQly-T의 Others 항목과 동일 by Claude */
+        if (await hasPhotosWithoutLocation(placeRange)) {
+          options.push({ country: t("othersNoLocation"), city: null });
+        }
+        if (job !== activePlaceJob.current) return;
 
-      cityAliasesRef.current = aliases;
-      const key = placeOptionsKey(currentFilter, language);
-      setPlaceIndex((prev) =>
-        updatePlaceOptions(prev, key, options, groups.size > 0),
-      );
-    } catch (err) {
-      console.log("place options load error:", err);
+        cityAliasesRef.current = aliases;
+        const key = job.key;
+        setPlaceIndex((prev) =>
+          updatePlaceOptions(prev, key, options, groups.size > 0),
+        );
+      } catch (err) {
+        console.log("place options load error:", err);
+      }
+    },
+    [t],
+  );
+
+  const [preparingRange, setPreparingRange] = useState<string | null>(null);
+  const refreshDbPlaceOptions = useCallback(async () => {
+    if (hasPhotoAccess !== true) return;
+    const current = filterRef.current;
+    const key = placeOptionsKey(current, language);
+    if (activePlaceJob.current?.key === key) {
+      activePlaceJob.current.dirty = true;
+      return;
     }
-  }, [language, t]);
+    const range = activePlaceRange(current);
+    const job = { key, range, dirty: false };
+    activePlaceJob.current = job;
+    try {
+      await publishPlaceOptions(job);
+      let lastPublished = 0;
+      let changed = false;
+      while (activePlaceJob.current === job) {
+        changed ||= job.dirty;
+        job.dirty = false;
+        const rows = await getPhotosMissingPlace(ACTIVE_PLACE_BATCH, range);
+        if (activePlaceJob.current !== job) return;
+        if (!rows.length) {
+          if (changed || job.dirty) {
+            await publishPlaceOptions(job);
+            changed = false;
+          }
+          if (!job.dirty) break;
+          continue;
+        }
+        setPreparingRange(key);
+        await updatePhotoPlacesByAssetIds(rows.map(resolveIndexedPlace));
+        if (activePlaceJob.current !== job) return;
+        changed = true;
+        if (Date.now() - lastPublished >= 200) {
+          await publishPlaceOptions(job);
+          lastPublished = Date.now();
+          changed = false;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 32));
+      }
+    } catch (error) {
+      console.log("active place indexing error:", error);
+    } finally {
+      if (activePlaceJob.current === job) {
+        activePlaceJob.current = null;
+        setPreparingRange(null);
+      }
+    }
+  }, [hasPhotoAccess, language, publishPlaceOptions]);
 
   useEffect(() => {
     refreshDbPlaceOptionsRef.current = () => {
       void refreshDbPlaceOptions();
+    };
+    return () => {
+      refreshDbPlaceOptionsRef.current = () => {};
+      activePlaceJob.current = null;
     };
   }, [refreshDbPlaceOptions]);
 
   /* 2026.12.18 날짜/시간 범위가 바뀌면 위치 시트를 열기 전에 목록을 미리 갱신 by yen */
   useEffect(() => {
     void refreshDbPlaceOptions();
-  }, [placeRangeKey, refreshDbPlaceOptions]);
+  }, [placeRangeKey, refreshDbPlaceOptions, locationFilterOpenToken]);
 
   /* 2026.10.11 첫 페인트 직후 첫 페이지(최대 100장)의 도시를 즉시 해소 — 상한 없이 실측해
      [FirstPageCity] 로그/metric으로 소요 시간을 확인한 뒤 예산(cutoff) 도입 여부를 결정 by Claude */
@@ -3044,7 +3091,18 @@ export default function HomeScreen() {
           place,
           mediaKinds: currentFilter.mediaKinds,
         });
-        if (current()) setMapPhotos(mapDbRowsToPhotos(rows));
+        if (current()) {
+          setMapPhotos(mapDbRowsToPhotos(rows));
+          if (
+            rows.some(
+              (row) =>
+                !row.countryCode ||
+                row.countryCode === "XX" ||
+                (!row.city && !row.cityApprox),
+            )
+          )
+            refreshDbPlaceOptionsRef.current();
+        }
       } catch (error) {
         console.log("[Map] marker query failed", String(error));
         if (current()) setMapPhotos(photosAllRef.current);
@@ -4395,6 +4453,7 @@ export default function HomeScreen() {
       void (async () => {
         let errorStreak = 0;
         let batchCount = 0;
+        let exhaustedRange = "";
         try {
           while (!backgroundMetadataSyncCancelledRef.current) {
             if (requestInFlightRef.current || recentHomeInteraction()) {
@@ -4403,7 +4462,17 @@ export default function HomeScreen() {
             }
             let assetIds: string[] = [];
             try {
-              assetIds = await getPhotosMissingCoords(COORD_BACKFILL_BATCH);
+              const range = activePlaceRange(filterRef.current);
+              const rangeKey = JSON.stringify(range);
+              if (rangeKey !== exhaustedRange) {
+                assetIds = await getPhotosMissingCoords(
+                  COORD_BACKFILL_BATCH,
+                  range,
+                );
+                if (!assetIds.length) exhaustedRange = rangeKey;
+              }
+              if (!assetIds.length)
+                assetIds = await getPhotosMissingCoords(COORD_BACKFILL_BATCH);
             } catch (err) {
               errorStreak += 1;
               console.log("coord backfill query error:", err);
@@ -4481,24 +4550,7 @@ export default function HomeScreen() {
                    위치 목록이 비어 있지 않도록 최신 사진부터 국가가 채워짐 by yen */
                 if (resolved.length > 0) {
                   await updatePhotoPlacesByAssetIds(
-                    resolved.map((row) => {
-                      const code = lookupCountryCode(
-                        row.latitude,
-                        row.longitude,
-                      );
-                      return {
-                        assetId: row.assetId,
-                        countryCode: code ?? "XX",
-                        city: null,
-                        cityApprox: code
-                          ? approxCityForCoords(
-                              row.latitude,
-                              row.longitude,
-                              code,
-                            )
-                          : null,
-                      };
-                    }),
+                    resolved.map(resolveIndexedPlace),
                   );
                 }
               } catch (err) {
@@ -4517,8 +4569,8 @@ export default function HomeScreen() {
             if (batchCount % 10 === 0) {
               void refreshSearchWorkEstimate(filterRef.current);
             }
-            /* 2026.11.11 새로 채워진 국가가 위치 시트 목록에 보이도록 5배치마다 갱신 by yen */
-            if (batchCount % 5 === 0) {
+            // Publish newly resolved places without waiting for the entire GPS pass.
+            if (resolved.length > 0 || batchCount % 5 === 0) {
               refreshDbPlaceOptionsRef.current();
             }
             await sleep(COORD_BACKFILL_IDLE_DELAY_MS);
@@ -4567,15 +4619,15 @@ export default function HomeScreen() {
         let errorStreak = 0;
         try {
           while (!backgroundMetadataSyncCancelledRef.current) {
-            if (requestInFlightRef.current || recentHomeInteraction()) {
+            if (
+              activePlaceJob.current ||
+              requestInFlightRef.current ||
+              recentHomeInteraction()
+            ) {
               await sleep(PLACE_BACKFILL_BUSY_RETRY_MS);
               continue;
             }
-            let pending: {
-              assetId: string;
-              latitude: number;
-              longitude: number;
-            }[] = [];
+            let pending: Awaited<ReturnType<typeof getPhotosMissingPlace>>;
             try {
               pending = await getPhotosMissingPlace(PLACE_BACKFILL_BATCH);
             } catch (err) {
@@ -4589,18 +4641,7 @@ export default function HomeScreen() {
 
             /* 2026.10.19 좌표 → 국가코드/도시를 모두 오프라인 데이터로만 채운다
              (지오코드 캐시 조회 제거 — 정밀/근사 이름이 섞이지 않게 함) by Claude */
-            const writes = pending.map((row) => {
-              const code = lookupCountryCode(row.latitude, row.longitude);
-              return {
-                assetId: row.assetId,
-                /* 판별 불가(경계/해상) 좌표는 'XX'로 확정해 매 배치마다 재시도되지 않게 함 by Claude */
-                countryCode: code ?? "XX",
-                city: null,
-                cityApprox: code
-                  ? approxCityForCoords(row.latitude, row.longitude, code)
-                  : null,
-              };
-            });
+            const writes = pending.map(resolveIndexedPlace);
 
             try {
               await updatePhotoPlacesByAssetIds(writes);
@@ -4687,6 +4728,7 @@ export default function HomeScreen() {
         }
         if (indexCompleted && !backgroundMetadataSyncCancelledRef.current) {
           refreshMediaKindAfterIndexRef.current();
+          refreshDbPlaceOptionsRef.current();
         }
       } finally {
         backgroundMetadataSyncActiveRef.current = false;
@@ -4836,27 +4878,6 @@ export default function HomeScreen() {
   }, [reloadPhotos]);
   /** 2026.03.03 사진 삭제 등으로 데이터 갱신 발생 시 새로고침 관련 추가 By June END */
 
-  /** 2026.03.26 By June */
-  const didMountFilterEffectRef = useRef(false);
-  /* 2026.04.15 reload 함수 참조 변경으로 effect가 재발화되는 문제를 막기 위해 최신 함수를 ref로 유지 by June */
-  const lastHandledDateTimeSigRef = useRef<string>("");
-  const lastHandledLocationSigRef = useRef<string>("");
-
-  const dateTimeFilterSignature = useMemo(() => {
-    return [
-      filter.dateStart.getTime(),
-      filter.dateEnd.getTime(),
-      filter.timeStart,
-      filter.timeEnd,
-    ].join("|");
-  }, [filter.dateStart, filter.dateEnd, filter.timeStart, filter.timeEnd]);
-
-  const locationFilterSignature = useMemo(() => {
-    const countriesSig = [...filter.countries].sort().join(",");
-    const citiesSig = [...filter.cities].sort().join(",");
-    return [countriesSig, citiesSig].join("|");
-  }, [filter.countries, filter.cities]);
-
   /* 2026.04.15 reloadPhotosForFilter의 최신 구현을 ref에 동기화해 effect 의존성 루프 없이 최신 로직을 호출하기 위해 추가 by June */
   useEffect(() => {
     reloadPhotosForFilterRef.current = reloadPhotosForFilter;
@@ -4874,51 +4895,6 @@ export default function HomeScreen() {
   useEffect(() => {
     lastAutoAppendPageRef.current = null;
   }, [activeMatchingFilterKey]);
-
-  useEffect(() => {
-    if (!didMountFilterEffectRef.current) {
-      didMountFilterEffectRef.current = true;
-      lastHandledDateTimeSigRef.current = dateTimeFilterSignature;
-      lastHandledLocationSigRef.current = locationFilterSignature;
-      return;
-    }
-
-    const dateTimeChanged =
-      lastHandledDateTimeSigRef.current !== dateTimeFilterSignature;
-    const locationChanged =
-      lastHandledLocationSigRef.current !== locationFilterSignature;
-
-    if (!dateTimeChanged && !locationChanged) return;
-
-    lastHandledDateTimeSigRef.current = dateTimeFilterSignature;
-    lastHandledLocationSigRef.current = locationFilterSignature;
-
-    /* 2026.04.15 날짜 사용 여부를 truthy 체크 대신 초기값 비교로 판정해 항상 true가 되는 버그를 수정하기 위해 변경 by June */
-    const usedDate =
-      filter.dateStart.getTime() !==
-        initialFilterRef.current.dateStart.getTime() ||
-      filter.dateEnd.getTime() !== initialFilterRef.current.dateEnd.getTime();
-    const usedTime = filter.timeStart !== 0 || filter.timeEnd !== 1439;
-    const usedLocation =
-      filter.countries.length > 0 || filter.cities.length > 0;
-
-    if (usedDate) incrementDateFilter();
-    if (usedTime) incrementTimeFilter();
-    if (usedLocation) incrementLocationFilter();
-  }, [
-    dateTimeFilterSignature,
-    filter.dateEnd,
-    filter.dateStart,
-    filter.timeEnd,
-    filter.timeStart,
-    locationFilterSignature,
-    filter.cities,
-    filter.countries,
-    incrementDateFilter,
-    incrementTimeFilter,
-    incrementLocationFilter,
-  ]);
-  /** 2026.03.26 By June */
 
   // 썸네일 그리드에 사진 데이터 렌더링
   /* 2026.10.12 셀 렌더를 memo 컴포넌트(PhotoGridCell)로 분리하고, 탭 핸들러를 안정 참조로 유지해
@@ -5889,9 +5865,8 @@ export default function HomeScreen() {
     !didInitialLoad ||
     initialLoading ||
     filterLoading ||
-    isScanning ||
-    (visibleLocationPreparing && !hasIndexedCountries);
-  const locationPreparingMessage = t("preparingLocationList");
+    ((visibleLocationPreparing || preparingRange === placeRangeKey) &&
+      !hasIndexedCountries);
   /* 2026.10.19 Start/Later 프롬프트는 렌더하지 않고, 지연 후의 진행 모달만 표시 by Claude */
   /* 2026.10.19 검색 관련 모달(예상 시간 프롬프트/진행 모달)을 모두 노출하지 않음.
      검색은 즉시 실행되고 결과가 스트리밍으로 채워지므로 그리드 자체가 피드백 역할을 한다 by Claude */
@@ -5978,7 +5953,6 @@ export default function HomeScreen() {
       thumbnailResolving: false,
       hasPendingDisplayThumbnails,
       hasPendingVisibleThumbnailPaint,
-      isScanning,
       mainInteractionBlockReason,
     });
   }, [
@@ -5990,7 +5964,6 @@ export default function HomeScreen() {
     hasPendingVisibleThumbnailPaint,
     initialLoading,
     isMainInteractionBlocked,
-    isScanning,
     mainInteractionBlockReason,
   ]);
 
@@ -6430,11 +6403,7 @@ export default function HomeScreen() {
                             : t("mediaKindFindingPhotos")}
                       </Text>
                     </View>
-                  ) : !initialLoading &&
-                    !filterLoading &&
-                    !appendLoading &&
-                    !isScanning &&
-                    !error ? (
+                  ) : !initialLoading && !filterLoading && !appendLoading ? (
                     <View style={styles.emptyWrap}>
                       <Text style={styles.emptyTitle}>
                         {t(emptyMessage ?? EMPTY_DEFAULT_MESSAGE)}
@@ -6532,14 +6501,6 @@ export default function HomeScreen() {
                 </TouchableOpacity>
               ) : null}
               {/* 썸네일 그리드 END */}
-              {/** 2026.10.19 로딩 오버레이 제거 — 로딩/필터/썸네일 상태로 전체 화면을 덮고
-                   입력을 막던 팝업을 더 이상 띄우지 않는다. 사진은 준비되는 대로 그리드에 나타난다 by Claude */}
-              {error && !photoPermissionDenied ? (
-                <View style={styles.centerContainer}>
-                  <Text style={styles.errorText}>{error}</Text>
-                </View>
-              ) : null}
-              {/** Progress bar END */}
             </View>
           </View>
           <View style={styles.bottomArea} onTouchStart={markHomeInteraction}>
@@ -6579,7 +6540,9 @@ export default function HomeScreen() {
                   earnedLocationUnlockedUntil > Date.now()
                 }
                 locationPreparing={isLocationListPreparing}
-                locationPreparingMessage={locationPreparingMessage}
+                updatingPlaces={
+                  preparingRange === placeRangeKey && hasIndexedCountries
+                }
                 availablePlaces={
                   placeIndex.key === placeRangeKey ? dbPlaceOptions : undefined
                 }
@@ -6863,11 +6826,6 @@ const styles = StyleSheet.create({
   // 메인 파란 버튼
   // 흰색 보조 버튼
 
-  centerContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
   selectionCheck: {
     position: "absolute",
     top: 3,
@@ -6953,11 +6911,6 @@ const styles = StyleSheet.create({
     width: "34%",
     backgroundColor: "rgba(255,255,255,0.48)",
     opacity: 0.9,
-  },
-  errorText: {
-    color: "red",
-    textAlign: "center",
-    fontSize: 16,
   },
   /* 2026.04.22 이미지 뷰어 헤더의 Play 버튼 영역을 메인 버튼과 유사한 비율로 노출하기 위해 전용 슬롯 스타일을 추가 by June */
   gridWrap: {

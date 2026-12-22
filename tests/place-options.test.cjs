@@ -11,22 +11,25 @@ const transpile = (path) =>
   ts.transpileModule(readFileSync(require.resolve(path), "utf8"), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
+      esModuleInterop: true,
       target: ts.ScriptTarget.ES2022,
     },
   }).outputText;
 
 const loadModule = (path, modules) => {
   const exports = {};
+  const localRequire = require("node:module").createRequire(
+    require.resolve(path),
+  );
   runInNewContext(transpile(path), {
     exports,
-    require: (name) => modules[name] ?? require(name),
+    require: (name) => modules[name] ?? localRequire(name),
     console,
   });
   return exports;
 };
 
-function openTestDb() {
-  const raw = new DatabaseSync(":memory:");
+function openTestDb(raw = new DatabaseSync(":memory:"), platform = "ios") {
   const params = (args) =>
     args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
   const adapter = {
@@ -39,7 +42,7 @@ function openTestDb() {
   const dateTime = loadModule("../lib/photoDateTime.ts", {});
   const db = loadModule("../lib/db/photoMetadataDb.ts", {
     "expo-sqlite": { openDatabaseAsync: async () => adapter },
-    "react-native": { Platform: { OS: "ios" } },
+    "react-native": { Platform: { OS: platform } },
     "../photoDateTime": dateTime,
   });
   return { raw, db };
@@ -141,3 +144,109 @@ test("the place list follows the selected time range, including overnight ranges
     ["KOR", "USA"],
   );
 });
+
+test("GPS map rows become searchable in the current range before the rest of the library", async () => {
+  const { raw, db } = openTestDb();
+  await db.initPhotoMetadataDb();
+  const loaders = loadModule("../lib/geo/countries/loaders.ts", {});
+  const countriesModule = loadModule("../lib/geo/countryLookup.ts", {
+    "./countries/loaders": loaders,
+    "./countryNames": {},
+  });
+  const { resolveIndexedPlace } = loadModule("../lib/geo/cityLookup.ts", {
+    "./countryLookup": countriesModule,
+  });
+  const period = range(
+    localMs(2026, 12, 1, 0),
+    localMs(2026, 12, 3, 0),
+    22 * 60,
+    6 * 60,
+  );
+  for (const [latitude, longitude, countryCode] of [
+    [43.6532, -79.3832, null],
+    [37.5665, 126.978, "XX"],
+    [35.6762, 139.6503, "JPN"],
+    [0, 0, null],
+    [0, -30, null],
+  ]) {
+    insertPhoto(raw, {
+      takenAt: localMs(2026, 12, 1, 23),
+      countryCode,
+      latitude,
+    });
+    raw
+      .prepare(
+        "UPDATE photo_metadata SET longitude=?,camera_exif=0 WHERE asset_id=?",
+      )
+      .run(longitude, "id" + nextId);
+    raw
+      .prepare("UPDATE photo_metadata SET country_code=? WHERE asset_id=?")
+      .run(countryCode, "id" + nextId);
+  }
+  insertPhoto(raw, { takenAt: localMs(2026, 12, 1, 23) });
+  const missing = "id" + nextId;
+  insertPhoto(raw, { takenAt: localMs(2026, 12, 2, 12), latitude: 37 });
+  insertPhoto(raw, { takenAt: localMs(2026, 12, 4, 23) });
+  assert.deepEqual(Array.from(await db.getPhotosMissingCoords(50, period)), [
+    missing,
+  ]);
+  const map = await db.queryPhotoMapPointsByDateTime({ ...period, limit: 100 });
+  assert.equal(map.length, 4);
+  const pending = await db.getPhotosMissingPlace(100, period);
+  assert.deepEqual(
+    Array.from(pending, (r) => r.assetId),
+    Array.from(map, (r) => r.assetId),
+  );
+  await db.updatePhotoPlacesByAssetIds(pending.map(resolveIndexedPlace));
+  const rows = await db.getDistinctPlaces(period);
+  assert.deepEqual(countries(rows), ["CAN", "JPN", "KOR", "XX"]);
+  for (const row of rows)
+    if (row.countryCode !== "XX") assert.ok(row.cityApprox, row.countryCode);
+  assert.equal((await db.getPhotosMissingPlace(10, period)).length, 0);
+  assert.equal((await db.getPhotosMissingPlace(10)).length, 1);
+  assert.ok(await db.hasPhotosWithoutLocation(period));
+  const old = pending.find((r) => r.latitude === 43.6532);
+  await db.updatePhotoCoordinatesByAssetIds([
+    { assetId: old.assetId, latitude: 37.5665, longitude: 126.978 },
+  ]);
+  await db.updatePhotoPlacesByAssetIds([resolveIndexedPlace(old)]);
+  assert.equal((await db.getPhotosMissingPlace(10, period)).length, 1);
+  assert.ok(!countries(await db.getDistinctPlaces(period)).includes("CAN"));
+  raw.close();
+});
+
+for (const platform of ["android", "ios"])
+  test(
+    platform + " upgrades a v11 photo index without losing existing places",
+    async () => {
+      const { raw, db } = openTestDb(undefined, platform);
+      await db.initPhotoMetadataDb();
+      raw.exec(
+        "DROP TRIGGER photo_place_changed; DROP INDEX idx_photo_pending_places; ALTER TABLE photo_metadata DROP COLUMN place_checked; PRAGMA user_version=11;",
+      );
+      const takenAt = localMs(2026, 12, 1);
+      insertPhoto(raw, {
+        takenAt,
+        latitude: 37,
+        countryCode: "KOR",
+        city: "Seoul",
+      });
+      insertPhoto(raw, { takenAt, latitude: 37 });
+      insertPhoto(raw, { takenAt, latitude: 37, countryCode: "XX" });
+      insertPhoto(raw, { takenAt, latitude: 37, countryCode: "KOR" });
+      insertPhoto(raw, { takenAt, latitude: 37 });
+      raw
+        .prepare("UPDATE photo_metadata SET is_deleted=1 WHERE asset_id=?")
+        .run("id" + nextId);
+      const upgraded = openTestDb(raw, platform).db;
+      await upgraded.initPhotoMetadataDb();
+      assert.equal(raw.prepare("PRAGMA user_version").get().user_version, 12);
+      assert.equal((await upgraded.getPhotosMissingPlace(10)).length, 3);
+      assert.equal(
+        (await upgraded.getDistinctPlaces()).find((r) => r.city === "Seoul")
+          .countryCode,
+        "KOR",
+      );
+      raw.close();
+    },
+  );
