@@ -17,7 +17,7 @@ import { Text, TextInput } from "@/components/FixedText";
 import { router } from "expo-router";
 import * as MediaLibrary from "expo-media-library";
 import DropDownPicker from "react-native-dropdown-picker";
-import { Edges, SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import TextRow from "@/components/TextRow";
 import ProShop from "@/components/ProShop";
@@ -65,6 +65,7 @@ interface CreditsItem {
 // ===== Main Component =====
 
 export default function SimplifiedSettings() {
+  const insets = useSafeAreaInsets();
   const { owned } = usePro();
   const { showSettingsBanner } = useRewardGate();
   useFocusEffect(
@@ -562,15 +563,21 @@ export default function SimplifiedSettings() {
   // 뒤로 가기 버튼 표시 여부 (메인이 아니면 표시)
   const showBack = screen !== "main";
 
-  // SafeAreaView에 적용할 엣지 (ios 상태바 영역 제외)
-  const edges: Edges = ["top", "left", "right"];
+  // Shop 전환 첫 프레임부터 기존 화면의 안전 영역을 사용합니다.
   if (screen === "pro") return <ProShop back={closeShop} />;
 
   // ===== Render =====
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       {/* 헤더 영역 (제목, 뒤로 가기 버튼) */}
-      <SafeAreaView style={{ backgroundColor: "#fff" }} edges={edges}>
+      <View
+        style={{
+          backgroundColor: "#fff",
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        }}
+      >
         <View style={[styles.header, { backgroundColor: "#fff" }]}>
           {/* 뒤로 가기 버튼 */}
           {showBack ? (
@@ -607,7 +614,7 @@ export default function SimplifiedSettings() {
           {/* 뒤로 가기 버튼 영역 (가운데 정렬용) */}
           <View style={styles.backBtn} />
         </View>
-      </SafeAreaView>
+      </View>
 
       {/* 메인 콘텐츠 영역 */}
       <View style={{ flex: 1 }}>{renderContent()}</View>

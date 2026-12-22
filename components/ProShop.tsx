@@ -11,7 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PRO_TEXT } from "@/constants/pro";
 import { displayPrice } from "@/lib/proStore";
 import { useLanguage } from "./context/LanguageContext";
@@ -25,6 +25,7 @@ export default function ProShop({ back }: { back: () => void }) {
   const t = PRO_TEXT[language];
   const { colors, isDarkTheme } = useTheme();
   const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const size = Math.min(96, width * 0.2, height * 0.1);
   const ink = { color: colors.text };
   const accent = isDarkTheme ? "#EADDFF" : "#6750A4";
@@ -47,7 +48,16 @@ export default function ProShop({ back }: { back: () => void }) {
   const purchaseLabel = owned ? t.owned : pending ? t.pending : t.buy;
   const retry = !known || (!quote && !owned) || notice === "failed";
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: colors.background,
+        paddingTop: insets.top,
+        paddingBottom: insets.bottom,
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
+    >
       <View style={[s.header, { borderColor }]}>
         <Pressable
           accessibilityRole="button"
@@ -154,7 +164,7 @@ export default function ProShop({ back }: { back: () => void }) {
         </View>
         {busy && quote && <ActivityIndicator color={accent} />}
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 const s = StyleSheet.create({
