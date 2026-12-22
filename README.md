@@ -192,7 +192,7 @@ Build 36 (1.0.1) from `49df593` passed signing, test-ad and packaged UMP checks.
 
 The local release wrapper reads the Android version and code from `expo.android` in `app.json`. The December 19 submission included eight localized store listing changes, release notes in all eight store languages and the Data safety update. Before the next upload, 1.0.6 (42) was available in all 178 regions and 41 was inactive.
 
-Google Play has received 1.0.7 (43) from `6d29028`. Code 43 is already used. Check the highest uploaded code before the next release build.
+Android 1.0.8 (44) is configured in `app.json`. At preflight, Play Console showed 1.0.7 (43) from `6d29028` fully rolled out in all 178 regions, with 43 the highest uploaded version code. The Android change leaves iOS versioning unchanged.
 
 On December 21, 2026, Play reported High DEX optimization, R8 Full Mode, optimized resource shrinking and 12 MB of uncompressed DEX for build 43. The R8 and edge-to-edge recommendations still named 1.0.6 (42). Check for recommendations specific to 43 after rollout.
 
