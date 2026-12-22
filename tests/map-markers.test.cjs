@@ -110,8 +110,8 @@ function loadMap() {
     },
   };
   let timerId = 0;
-  const setTimeout = (callback) => {
-    timers.set(++timerId, callback);
+  const setTimeout = (callback, delay) => {
+    timers.set(++timerId, { callback, delay });
     return timerId;
   };
   const clearTimeout = (id) => timers.delete(id);
@@ -119,7 +119,7 @@ function loadMap() {
   const flushTimers = () => {
     const pending = [...timers.values()];
     timers.clear();
-    pending.forEach((callback) => callback());
+    pending.forEach(({ callback }) => callback());
   };
   return {
     window,
@@ -129,8 +129,28 @@ function loadMap() {
     messages,
     handlers,
     flushTimers,
+    delays: () => [...timers.values()].map(({ delay }) => delay),
   };
 }
+
+test("initial fit requests photos without the pan delay and movement stays coalesced", () => {
+  const { window, handlers, delays, flushTimers, messages } = loadMap();
+  window.setCoordinates({
+    reset: true,
+    fit: true,
+    changed: [{ sourceUri: "first", latitude: 1, longitude: 2, takenAt: 1 }],
+    removed: [],
+  });
+  assert.deepEqual(delays(), [0]);
+  flushTimers();
+  assert.deepEqual(messages, [
+    { type: "thumbnail_request", sourceUris: ["first"] },
+  ]);
+  handlers["map:moveend"]({});
+  handlers["map:moveend"]({});
+  handlers["cluster:animationend"]({});
+  assert.deepEqual(delays(), [250]);
+});
 
 test("the map clusters by screen distance and splits at the detail zoom", () => {
   const { cluster } = loadMap();

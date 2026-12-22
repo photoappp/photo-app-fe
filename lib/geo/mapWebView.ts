@@ -327,9 +327,9 @@ export function createMapSource(cartoApiKey: string | undefined) {
               sourceUris,
             }));
           }
-          function scheduleThumbnailRequest() {
+          function scheduleThumbnailRequest(delay = 250) {
             if (thumbnailTimer) clearTimeout(thumbnailTimer);
-            thumbnailTimer = setTimeout(requestVisibleThumbnails, 250);
+            thumbnailTimer = setTimeout(requestVisibleThumbnails, delay);
           }
 
           /* 앱이 보낸 변경분만 반영: changed = 새 사진 또는 위치/날짜/썸네일이 바뀐 사진, removed = 빠진 사진 주소 */
@@ -377,11 +377,12 @@ export function createMapSource(cartoApiKey: string | undefined) {
                 maxZoom: 12.4,
               });
             }
-            scheduleThumbnailRequest();
+            // Initial fit has a known target. Coalesce user pans and cluster animations.
+            scheduleThumbnailRequest(fit ? 0 : 250);
           };
 
-          map.on('moveend', scheduleThumbnailRequest);
-          clusterLayer.on('animationend', scheduleThumbnailRequest);
+          map.on('moveend', () => scheduleThumbnailRequest());
+          clusterLayer.on('animationend', () => scheduleThumbnailRequest());
         </script>
       </body>
       </html>

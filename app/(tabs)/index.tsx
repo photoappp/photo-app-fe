@@ -17,6 +17,9 @@ import {
   inTimeWindow,
   dayStartMs,
   dayEndNextMs,
+  placeOptionsKey,
+  hasIndexedCountriesFor,
+  updatePlaceOptions,
   matchesDateTimeFilter,
   applyLocationFilter,
 } from "@/lib/photoFilters";
@@ -865,7 +868,7 @@ export default function HomeScreen() {
   > | null>(null);
   const reloadPhotosForFilterRef = useRef<() => Promise<void>>(async () => {});
   /* 2026.06.09 날짜 변경 후 팝업 응답 시점에 최신 재조회 함수를 안전하게 호출할 수 있도록 ref 선언을 앞당겨 TDZ를 제거 by June */
-  const locationSearchTargetCountRequestRef = useRef(0);
+  const pendingTargetFilter = useRef<FilterState | null>(null);
 
   const buildDateTimeFilterSignature = useCallback(
     (currentFilter: FilterState) =>
@@ -1075,7 +1078,7 @@ export default function HomeScreen() {
   );
 
   const refreshSearchWorkEstimate = useCallback(
-    async (f: FilterState) => {
+    async (f: FilterState, updateTarget = false) => {
       try {
         const params = {
           dateStartMs: dayStartMs(f.dateStart),
@@ -1083,8 +1086,25 @@ export default function HomeScreen() {
           timeStart: f.timeStart,
           timeEnd: f.timeEnd,
         };
+        const count = countPhotoMetadataByDateTime(params);
+        // The progress estimate and pending search need the same date-only total.
+        // The actual result count still applies location and media filters separately.
+        if (updateTarget) {
+          void count.then(
+            (total) => {
+              if (filterRef.current === f && !requestInFlightRef.current) {
+                setLocationSearchTargetTotalCount(total >= 0 ? total : null);
+              }
+            },
+            (error) =>
+              console.log(
+                "location search target count prefetch error:",
+                error,
+              ),
+          );
+        }
         const [totalRows, missingCoords, syncState] = await Promise.all([
-          countPhotoMetadataByDateTime(params),
+          count,
           countPhotosMissingCoordsByDateTime(params),
           getPhotoSyncState(),
         ]);
@@ -1134,6 +1154,7 @@ export default function HomeScreen() {
           );
         }
 
+        if (filterRef.current !== f) return;
         setSearchWorkEstimate({
           signature: searchEstimateSignature(f),
           seconds,
@@ -1142,7 +1163,7 @@ export default function HomeScreen() {
         });
       } catch {
         /* 조회 실패 시 기존 카운트 공식으로 폴백 */
-        setSearchWorkEstimate(null);
+        if (filterRef.current === f) setSearchWorkEstimate(null);
       }
     },
     [searchEstimateSignature],
@@ -1150,7 +1171,9 @@ export default function HomeScreen() {
 
   /* 필터가 바뀔 때마다 해당 범위의 작업량을 재조회 (COUNT 2건, ms 단위) */
   useEffect(() => {
-    void refreshSearchWorkEstimate(filter);
+    const updateTarget = pendingTargetFilter.current === filter;
+    if (updateTarget) pendingTargetFilter.current = null;
+    void refreshSearchWorkEstimate(filter, updateTarget);
   }, [filter, refreshSearchWorkEstimate]);
 
   /* 2026.10.19 Start/Later 프롬프트 제거로 '스킵 가능 여부' 판단이 더 이상 필요 없음.
@@ -1290,27 +1313,22 @@ export default function HomeScreen() {
     [],
   );
 
-  const armLocationSearchWorkflowForFilter = useCallback(
-    (nextFilter: FilterState) => {
-      /* 2026.10.04 팝업이 뜨는 시점의 실제 잔여 작업량으로 예상 시간이 표시되도록 갱신 by Claude */
-      void refreshSearchWorkEstimate(nextFilter);
-      refreshDbPlaceOptionsRef.current();
-      lastDeclinedLocationSearchSignatureRef.current = null;
-      lastPreparedLocationSearchSignatureRef.current = null;
-      locationSearchResumeSignatureRef.current = null;
-      pendingLocationSearchPromptSignatureRef.current = null;
-      /* 2026.10.19 자동 시작 가드도 함께 초기화 — 그러지 않으면 같은 필터로 재무장될 때
+  // The committed filter effects own the estimate and the indexed place query.
+  const armLocationSearchWorkflowForFilter = useCallback(() => {
+    lastDeclinedLocationSearchSignatureRef.current = null;
+    lastPreparedLocationSearchSignatureRef.current = null;
+    locationSearchResumeSignatureRef.current = null;
+    pendingLocationSearchPromptSignatureRef.current = null;
+    /* 2026.10.19 자동 시작 가드도 함께 초기화 — 그러지 않으면 같은 필터로 재무장될 때
          (앱 복귀/재진입 등) 자동 시작이 막혀 search-prompt 상태로 멈춘 채 아무 것도 진행되지 않음.
          무한 반복 방지는 실패 시 declined 표시가 담당하므로 안전 by Claude */
-      autoStartedSearchSignatureRef.current = null;
-      setLocationSearchEntryPoint(null);
-      setDeferredLocationFeatureOpen(null);
-      setLocationSearchWorkflowStatus("search-prompt");
-      /* 상태가 같은 값으로 재설정돼도 자동 시작 effect가 반드시 한 번 더 돌게 한다 by Claude */
-      setLocationSearchArmNonce((nonce) => nonce + 1);
-    },
-    [refreshSearchWorkEstimate],
-  );
+    autoStartedSearchSignatureRef.current = null;
+    setLocationSearchEntryPoint(null);
+    setDeferredLocationFeatureOpen(null);
+    setLocationSearchWorkflowStatus("search-prompt");
+    /* 상태가 같은 값으로 재설정돼도 자동 시작 effect가 반드시 한 번 더 돌게 한다 by Claude */
+    setLocationSearchArmNonce((nonce) => nonce + 1);
+  }, []);
 
   /* 2026.06.23 해금 상태 로드/만료 정리는 RewardGateProvider로 이동(통합) by yen */
 
@@ -1334,7 +1352,7 @@ export default function HomeScreen() {
       lastDeclinedLocationSearchSignatureRef.current = null;
       lastPreparedLocationSearchSignatureRef.current = null;
       locationSearchResumeSignatureRef.current = null;
-      armLocationSearchWorkflowForFilter(filterRef.current);
+      armLocationSearchWorkflowForFilter();
     }
     previousDateTimeFilterSignatureRef.current = currentDateTimeFilterSignature;
   }, [armLocationSearchWorkflowForFilter, currentDateTimeFilterSignature]);
@@ -1446,31 +1464,11 @@ export default function HomeScreen() {
     });
   }, []);
 
-  const prefetchLocationSearchTargetTotalCount = useCallback(
-    async (currentFilter: FilterState) => {
-      const requestId = ++locationSearchTargetCountRequestRef.current;
-      setLocationSearchTargetTotalCount(null);
-      try {
-        const totalCount = await countPhotoMetadataByDateTime({
-          dateStartMs: dayStartMs(currentFilter.dateStart),
-          dateEndNextMs: dayEndNextMs(currentFilter.dateEnd),
-          timeStart: currentFilter.timeStart,
-          timeEnd: currentFilter.timeEnd,
-        });
-        if (requestId !== locationSearchTargetCountRequestRef.current) {
-          return;
-        }
-        setLocationSearchTargetTotalCount(totalCount >= 0 ? totalCount : null);
-      } catch (error) {
-        if (requestId !== locationSearchTargetCountRequestRef.current) {
-          return;
-        }
-        console.log("location search target count prefetch error:", error);
-        setLocationSearchTargetTotalCount(null);
-      }
-    },
-    [],
-  );
+  const prepareFilterChange = useCallback((next: FilterState) => {
+    pendingTargetFilter.current = next;
+    setLocationSearchTargetTotalCount(null);
+    setFilter(next);
+  }, []);
 
   const pruneDisplayUriCacheForPhotos = useCallback((sourcePhotos: Photo[]) => {
     const keep = new Set(sourcePhotos.map((photo) => photo.uri));
@@ -1844,20 +1842,20 @@ export default function HomeScreen() {
     const currentPhotos = photosAllRef.current;
     if (currentPhotos.length === 0) return;
 
+    const needsWork = currentPhotos.some(
+      (photo) =>
+        !photo.location ||
+        !Number.isFinite(Number(photo.location.latitude)) ||
+        !Number.isFinite(Number(photo.location.longitude)) ||
+        !photo.city ||
+        !photo.country,
+    );
+
+    if (!needsWork) return;
+
     const work = (async () => {
       setVisibleLocationPreparing(true);
       try {
-        const needsWork = currentPhotos.some(
-          (photo) =>
-            !photo.location ||
-            !Number.isFinite(Number(photo.location.latitude)) ||
-            !Number.isFinite(Number(photo.location.longitude)) ||
-            !photo.city ||
-            !photo.country,
-        );
-
-        if (!needsWork) return;
-
         const withPlaces = await imagesWithLocation(currentPhotos);
 
         const nextByUri = new Map(
@@ -2076,21 +2074,6 @@ export default function HomeScreen() {
     setLocationSearchEntryPoint(null);
     resetLocationSearchProgress();
   }, [currentDateTimeFilterSignature, resetLocationSearchProgress]);
-
-  /* 2026.11.11 PicQly-T처럼 위치 시트/지도는 탭하면 바로 연다 — 목록은 DB에서 바로 구성되고
-     좌표/국가는 백그라운드 보강이 채운다. 이전엔 준비 중(preparing)이면 탭을 버리고, 준비가 끝나도
-     시트를 열지 않아 '아무 반응 없음'으로 보였음 by yen */
-  const requestLocationFeatureOpen = useCallback(
-    async (entryPoint: LocationSearchEntryPoint) => {
-      refreshDbPlaceOptionsRef.current();
-      /* 2026.11.11 지도는 DB 조회(loadMapPhotos)로 마커를 받으므로 사진별 GPS 보강은 위치 시트에서만 by yen */
-      if (entryPoint === "location-filter") {
-        void ensureVisiblePhotosLocationReady();
-      }
-      return true;
-    },
-    [ensureVisiblePhotosLocationReady],
-  );
 
   useEffect(() => {
     if (appStateStatus !== "active") return;
@@ -2379,9 +2362,25 @@ export default function HomeScreen() {
   /* 2026.10.19 위치 선택기 목록을 '현재 로드된 사진'이 아니라 DB 전체에서 구성한다.
      기존에는 화면에 올라온 사진에만 있는 국가/도시가 보여서, 보유 중인데도 목록에
      없는 장소가 생겼다(PicQly-T는 DISTINCT 쿼리로 라이브러리 전체를 사용) by Claude */
-  const [dbPlaceOptions, setDbPlaceOptions] = useState<
-    { country: string; city: string | null }[]
-  >([]);
+  const [placeIndex, setPlaceIndex] = useState<
+    ReturnType<typeof updatePlaceOptions>
+  >({
+    key: "",
+    options: [],
+    hasCountries: false,
+  });
+  const placeRangeKey = placeOptionsKey(filter, language);
+  const dbPlaceOptions = placeIndex.options;
+  const hasIndexedCountries = hasIndexedCountriesFor(placeIndex, placeRangeKey);
+
+  /* 2026.11.11 PicQly-T처럼 위치 시트/지도는 탭하면 바로 연다 — 목록은 DB에서 바로 구성되고
+     좌표/국가는 백그라운드 보강이 채운다. 이전엔 준비 중(preparing)이면 탭을 버리고, 준비가 끝나도
+     시트를 열지 않아 '아무 반응 없음'으로 보였음 by yen */
+  const prepareLocationPicker = useCallback(() => {
+    refreshDbPlaceOptionsRef.current();
+    // The indexed list already covers this range. Leave GPS backfill to the sync loop.
+    if (!hasIndexedCountries) void ensureVisiblePhotosLocationReady();
+  }, [ensureVisiblePhotosLocationReady, hasIndexedCountries]);
 
   /* 2026.12.18 범위를 빠르게 바꿀 때 늦게 끝난 이전 조회가 새 목록을 덮어쓰지 않도록 요청 번호로 구분 by yen */
   const placeOptionsRequestRef = useRef(0);
@@ -2397,6 +2396,7 @@ export default function HomeScreen() {
         timeEnd: currentFilter.timeEnd,
       };
       const rows = await getDistinctPlaces(placeRange);
+      if (requestId !== placeOptionsRequestRef.current) return;
 
       /* 2026.10.19 같은 장소가 보강 전후로 다른 이름(근사 'Suwon' / 정밀 '수원시')을 갖는 동안
          목록에 두 번 나오지 않도록, 근사 이름을 묶음 기준으로 삼고 표시만 정밀 이름을 쓴다.
@@ -2436,11 +2436,14 @@ export default function HomeScreen() {
       if (requestId !== placeOptionsRequestRef.current) return;
 
       cityAliasesRef.current = aliases;
-      setDbPlaceOptions(options);
+      const key = placeOptionsKey(currentFilter, language);
+      setPlaceIndex((prev) =>
+        updatePlaceOptions(prev, key, options, groups.size > 0),
+      );
     } catch (err) {
       console.log("place options load error:", err);
     }
-  }, [t]);
+  }, [language, t]);
 
   useEffect(() => {
     refreshDbPlaceOptionsRef.current = () => {
@@ -2449,7 +2452,6 @@ export default function HomeScreen() {
   }, [refreshDbPlaceOptions]);
 
   /* 2026.12.18 날짜/시간 범위가 바뀌면 위치 시트를 열기 전에 목록을 미리 갱신 by yen */
-  const placeRangeKey = `${dayStartMs(filter.dateStart)}|${dayEndNextMs(filter.dateEnd)}|${filter.timeStart}|${filter.timeEnd}`;
   useEffect(() => {
     void refreshDbPlaceOptions();
   }, [placeRangeKey, refreshDbPlaceOptions]);
@@ -3015,33 +3017,43 @@ export default function HomeScreen() {
 
   /* 2026.11.11 지도 마커는 DB에서 현재 필터에 맞는 좌표 보유 사진 전체를 바로 조회(사진 파일별 GPS 읽기 없음) by yen */
   const [mapPhotos, setMapPhotos] = useState<Photo[]>([]);
-  const loadMapPhotos = useCallback(async () => {
-    try {
-      /* Screenshots 선택 중에는 장소 조건을 걸지 않음(목록과 동일) */
-      const currentFilter = withLocationIgnoredForScreenshots(
-        filterRef.current,
-      );
-      const place = buildDbPlaceFilter(currentFilter);
-      if (!place) {
-        /* 장소 조건을 SQL로 못 바꾸는 예외 경우에는 그리드에 로드된 사진으로 대체 */
-        setMapPhotos(photosAllRef.current);
-        return;
+  const [loadingMapPhotos, setLoadingMapPhotos] = useState(false);
+  const mapRequest = useRef(0);
+  const loadMapPhotos = useCallback(
+    async (signal: AbortSignal) => {
+      const request = ++mapRequest.current;
+      const current = () => request === mapRequest.current && !signal.aborted;
+      setLoadingMapPhotos(true);
+      try {
+        /* Screenshots 선택 중에는 장소 조건을 걸지 않음(목록과 동일) */
+        const currentFilter = withLocationIgnoredForScreenshots(
+          filterRef.current,
+        );
+        const place = buildDbPlaceFilter(currentFilter);
+        if (!place) {
+          /* 장소 조건을 SQL로 못 바꾸는 예외 경우에는 그리드에 로드된 사진으로 대체 */
+          setMapPhotos(photosAllRef.current);
+          return;
+        }
+        const rows = await queryPhotoMapPointsByDateTime({
+          dateStartMs: dayStartMs(currentFilter.dateStart),
+          dateEndNextMs: dayEndNextMs(currentFilter.dateEnd),
+          timeStart: currentFilter.timeStart,
+          timeEnd: currentFilter.timeEnd,
+          limit: MAP_POINTS_LIMIT,
+          place,
+          mediaKinds: currentFilter.mediaKinds,
+        });
+        if (current()) setMapPhotos(mapDbRowsToPhotos(rows));
+      } catch (error) {
+        console.log("[Map] marker query failed", String(error));
+        if (current()) setMapPhotos(photosAllRef.current);
+      } finally {
+        if (request === mapRequest.current) setLoadingMapPhotos(false);
       }
-      const rows = await queryPhotoMapPointsByDateTime({
-        dateStartMs: dayStartMs(currentFilter.dateStart),
-        dateEndNextMs: dayEndNextMs(currentFilter.dateEnd),
-        timeStart: currentFilter.timeStart,
-        timeEnd: currentFilter.timeEnd,
-        limit: MAP_POINTS_LIMIT,
-        place,
-        mediaKinds: currentFilter.mediaKinds,
-      });
-      setMapPhotos(mapDbRowsToPhotos(rows));
-    } catch (error) {
-      console.log("[Map] marker query failed", String(error));
-      setMapPhotos(photosAllRef.current);
-    }
-  }, [buildDbPlaceFilter]);
+    },
+    [buildDbPlaceFilter],
+  );
 
   const loadAllPhotosFromDbForDateTime = useCallback(
     async (currentFilter: FilterState) => {
@@ -5095,9 +5107,8 @@ export default function HomeScreen() {
         locationLabel: nextLocationLabel,
       };
 
-      setFilter(nextFilter);
-
       if (valueUnchanged) {
+        setFilter(nextFilter);
         return;
       }
 
@@ -5107,14 +5118,14 @@ export default function HomeScreen() {
          날짜/시간 변경(handleDateTimeChange)과 똑같이 워크플로를 재무장해 실제 재조회를 돌린다 by Claude */
       /* 2026.11.11 PicQly-T처럼 위치 변경은 항상 DB 재조회 — 이전엔 목록이 폴백(MediaLibrary)으로 올라온 경우
          메모리에 있던 사진(첫 페이지)만 걸러서 다른 나라 사진이 빠지거나 같은 사진이 보였음 by yen */
-      void prefetchLocationSearchTargetTotalCount(nextFilter);
-      armLocationSearchWorkflowForFilter(nextFilter);
+      prepareFilterChange(nextFilter);
+      armLocationSearchWorkflowForFilter();
     },
     [
       areSelectionListsEqual,
       armLocationSearchWorkflowForFilter,
       normalizeEffectiveLocationSelection,
-      prefetchLocationSearchTargetTotalCount,
+      prepareFilterChange,
     ],
   );
 
@@ -5763,15 +5774,10 @@ export default function HomeScreen() {
         },
       });
 
-      setFilter(nextFilter);
-      void prefetchLocationSearchTargetTotalCount(nextFilter);
-      armLocationSearchWorkflowForFilter(nextFilter);
+      // The date/time signature effect arms the search once after this commit.
+      prepareFilterChange(nextFilter);
     },
-    [
-      armLocationSearchWorkflowForFilter,
-      normalizeDateOnly,
-      prefetchLocationSearchTargetTotalCount,
-    ],
+    [normalizeDateOnly, prepareFilterChange],
   );
 
   /* 2026.11.11 바쁠 때(검색/다른 로드 진행 중) 들어온 추가 로드 요청을 기억했다가 끝나면 실행 by yen */
@@ -5884,7 +5890,7 @@ export default function HomeScreen() {
     initialLoading ||
     filterLoading ||
     isScanning ||
-    visibleLocationPreparing;
+    (visibleLocationPreparing && !hasIndexedCountries);
   const locationPreparingMessage = t("preparingLocationList");
   /* 2026.10.19 Start/Later 프롬프트는 렌더하지 않고, 지연 후의 진행 모달만 표시 by Claude */
   /* 2026.10.19 검색 관련 모달(예상 시간 프롬프트/진행 모달)을 모두 노출하지 않음.
@@ -6285,13 +6291,12 @@ export default function HomeScreen() {
                     ) {
                       return false;
                     }
-                    await loadMapPhotos();
-                    return !signal.aborted && requestLocationFeatureOpen("map");
+                    markHomeInteraction();
+                    void loadMapPhotos(signal);
+                    return true;
                   }}
                   openToken={mapOpenToken}
-                  /* 2026.11.11 마커는 DB 조회로 바로 준비되므로 사진별 보강 대기 문구를 띄우지 않음 by yen */
-                  preparingLocations={false}
-                  preparingMessage={t("preparingMapMarkers")}
+                  preparingLocations={loadingMapPhotos}
                 />
 
                 {/* Settings 버튼 */}
@@ -6564,6 +6569,7 @@ export default function HomeScreen() {
                   timeEnd: filter.timeEnd,
                 }}
                 onChange={handleDateTimeChange}
+                onInteraction={markHomeInteraction}
                 photos={photosAll}
                 /* 2026.04.22 DateTimeFilter의 All Dates 프리셋이 DB 최소 날짜를 사용하도록 resolver prop을 연결하기 위해 추가 by June */
                 resolveOldestPhotoDate={resolveOldestPhotoDate}
@@ -6574,16 +6580,20 @@ export default function HomeScreen() {
                 }
                 locationPreparing={isLocationListPreparing}
                 locationPreparingMessage={locationPreparingMessage}
-                availablePlaces={dbPlaceOptions}
+                availablePlaces={
+                  placeIndex.key === placeRangeKey ? dbPlaceOptions : undefined
+                }
                 onOpenLocationRequest={async () => {
                   if (photoPermissionDenied) return false;
                   const signal = rewardRoute.current?.signal;
-                  return (
-                    !!signal &&
-                    (await requestRewardAccess("location", signal)) &&
-                    !signal.aborted &&
-                    requestLocationFeatureOpen("location-filter")
-                  );
+                  if (
+                    !signal ||
+                    !(await requestRewardAccess("location", signal)) ||
+                    signal.aborted
+                  )
+                    return false;
+                  prepareLocationPicker();
+                  return true;
                 }}
                 locationUnlockedUntil={earnedLocationUnlockedUntil}
                 locationOpenToken={locationFilterOpenToken}

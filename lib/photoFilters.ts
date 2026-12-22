@@ -91,6 +91,51 @@ export const dayEndNextMs = (d: Date) =>
     0,
     0,
   ).getTime();
+
+export const placeOptionsKey = (
+  filter: DateTimeFilterState,
+  language: string,
+) =>
+  [
+    language,
+    dayStartMs(filter.dateStart),
+    dayEndNextMs(filter.dateEnd),
+    filter.timeStart,
+    filter.timeEnd,
+  ].join("|");
+
+type PlaceOption = { country: string; city: string | null };
+type PlaceIndex = {
+  key: string;
+  options: PlaceOption[];
+  hasCountries: boolean;
+};
+
+export function hasIndexedCountriesFor(index: PlaceIndex, key: string) {
+  return index.key === key && index.hasCountries;
+}
+
+export function updatePlaceOptions(
+  previous: PlaceIndex,
+  key: string,
+  options: PlaceOption[],
+  hasCountries: boolean,
+) {
+  // Preserve the open selector's draft when a background refresh finds the same rows.
+  if (
+    previous.key === key &&
+    previous.hasCountries === hasCountries &&
+    previous.options.length === options.length &&
+    options.every(
+      (row, i) =>
+        row.country === previous.options[i].country &&
+        row.city === previous.options[i].city,
+    )
+  )
+    return previous;
+  return { key, options, hasCountries };
+}
+
 export const matchesDateTimeFilter = (
   asset: MediaLibrary.Asset,
   currentFilter: FilterState,

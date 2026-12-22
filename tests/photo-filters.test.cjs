@@ -22,6 +22,51 @@ function load(name) {
   return exports;
 }
 const filters = load("photoFilters");
+
+test("only indexed countries for the current date, time and language can skip GPS preparation", () => {
+  const range = {
+    dateStart: new Date(2026, 1, 1),
+    dateEnd: new Date(2026, 1, 8),
+    timeStart: 1320,
+    timeEnd: 300,
+  };
+  const key = filters.placeOptionsKey(range, "en");
+  const index = {
+    key,
+    options: [{ country: "Canada", city: null }],
+    hasCountries: true,
+  };
+  assert.equal(filters.hasIndexedCountriesFor(index, key), true);
+  for (const change of [
+    { dateStart: new Date(2026, 0, 31) },
+    { dateEnd: new Date(2026, 1, 9) },
+    { timeStart: 1300 },
+    { timeEnd: 310 },
+  ]) {
+    const other = filters.placeOptionsKey({ ...range, ...change }, "en");
+    assert.equal(filters.hasIndexedCountriesFor(index, other), false);
+  }
+  assert.equal(
+    filters.hasIndexedCountriesFor(index, filters.placeOptionsKey(range, "ko")),
+    false,
+  );
+  for (const rows of [[], [{ country: "No location", city: null }]]) {
+    const pending = filters.updatePlaceOptions(index, key, rows, false);
+    assert.equal(filters.hasIndexedCountriesFor(pending, key), false);
+  }
+});
+
+test("unchanged place rows preserve selection state but changed cities and removed countries refresh it", () => {
+  const row = { country: "Canada", city: "Toronto" };
+  const index = { key: "today", options: [row], hasCountries: true };
+  const refresh = (rows) =>
+    filters.updatePlaceOptions(index, index.key, rows, rows.length > 0);
+  assert.equal(refresh([{ ...row }]), index);
+  assert.notEqual(refresh([{ ...row, city: "Ottawa" }]), index);
+  assert.notEqual(refresh([{ ...row, country: "USA" }]), index);
+  assert.notEqual(refresh([]), index);
+});
+
 test("overnight searches keep only the evening and following morning, inclusively", () => {
   const f = {
     dateStart: new Date(2026, 0, 1),

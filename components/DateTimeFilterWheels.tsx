@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 import FilterWheel from "@/components/FilterWheel";
+import { monthLabels } from "@/lib/filterWheels";
 import { Text } from "@/components/FixedText";
 import { useI18n } from "@/components/context/useI18n";
 
@@ -8,7 +9,8 @@ const range = (start: number, end: number) =>
   Array.from({ length: end - start + 1 }, (_, index) => start + index);
 const HOURS = range(0, 23);
 const MINUTES = range(0, 59);
-const pad = (value: number) => String(value).padStart(2, "0");
+const padded = MINUTES.map((value) => String(value).padStart(2, "0"));
+const pad = (value: number) => padded[value];
 
 type Props<T> = {
   boundary: "start" | "end";
@@ -44,11 +46,10 @@ export function DateFilterWheels({
   );
   const months = useMemo(() => range(1, lastMonth), [lastMonth]);
   const days = useMemo(() => range(1, lastDay), [lastDay]);
-  const monthFormatter = useMemo(
-    () =>
-      new Intl.DateTimeFormat(language, { month: "short", timeZone: "UTC" }),
-    [language],
-  );
+  const formatMonth = useMemo(() => {
+    const labels = monthLabels(language);
+    return (next: number) => labels[next - 1];
+  }, [language]);
   const change = (
     nextYear: number,
     requestedMonth: number,
@@ -73,10 +74,7 @@ export function DateFilterWheels({
       values: months,
       value: month,
       change: (next: number) => change(year, next, day),
-      format: (next: number) =>
-        language === "ko"
-          ? String(next)
-          : monthFormatter.format(new Date(Date.UTC(2020, next - 1, 1))),
+      format: formatMonth,
     },
     {
       field: "day",

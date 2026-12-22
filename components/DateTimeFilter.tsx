@@ -1,10 +1,17 @@
 // DateTimeFilter.tsx
+import { useFocusEffect } from "@react-navigation/native";
+import {
+  createSheetTransition,
+  DISMISS_MS,
+  type SheetKind,
+} from "@/lib/filterSheetTransition";
 import { Photo } from "@/types/Photo";
 import { FilterActionButton } from "./FilterActionButton";
 import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -75,6 +82,7 @@ type DateTimeFilterProps = {
   /* 2026.10.19 검색 진행 중이면 시트의 Search 버튼을 비활성화하고 'Searching…'으로 표시 by Claude */
   searching?: boolean;
   /* 2026.11.04 Screenshots 선택 중에는 위치 조건을 쓰지 않으므로 Location 행을 비활성(회색) 처리 by yen */
+  onInteraction?: () => void;
   locationDisabled?: boolean;
   onLocationChange: (value: {
     countries: string[];
@@ -183,12 +191,16 @@ function FilterSheet({
   title,
   closeLabel,
   onClose,
+  onInteraction,
+  onDismiss,
   children,
   footer,
 }: {
   visible: boolean;
   title: string;
   closeLabel: string;
+  onInteraction?: () => void;
+  onDismiss: () => void;
   onClose: (source: string) => void;
   children: ReactNode;
   footer: ReactNode;
@@ -235,11 +247,13 @@ function FilterSheet({
   return (
     <Modal
       visible={visible}
+      onDismiss={onDismiss}
       transparent
       animationType="slide"
       onRequestClose={() => onClose("request")}
     >
       <View
+        onTouchStart={onInteraction}
         style={[styles.modalBackdrop, { paddingTop: Math.max(12, insets.top) }]}
       >
         <Pressable
@@ -395,6 +409,7 @@ export default function DateTimeFilter({
   interactionBlockedReason,
   searching = false,
   /* 2026.11.04 Location 행 비활성 여부 by yen */
+  onInteraction,
   locationDisabled = false,
   onLocationChange,
   onLocationGate,
@@ -445,6 +460,7 @@ export default function DateTimeFilter({
 
   const onWheelScrolling = useCallback(
     (field: string, active: boolean) => {
+      onInteraction?.();
       if (active) {
         scrollingFields.current.add(field);
         if (field.startsWith("date-")) cancelDatePreset();
@@ -453,7 +469,7 @@ export default function DateTimeFilter({
       }
       setWheelsScrolling(scrollingFields.current.size > 0);
     },
-    [cancelDatePreset],
+    [cancelDatePreset, onInteraction],
   );
 
   const resetWheels = () => {
@@ -481,28 +497,35 @@ export default function DateTimeFilter({
     presetKey?: DatePreset["key"];
   } | null>(null);
   const closingTimeRef = useRef<{ start: number; end: number } | null>(null);
-  const sheetTransitionLockUntilRef = useRef(0);
+  const openRef = useRef<(kind: SheetKind) => void>(() => {});
+  const [transition] = useState(() =>
+    createSheetTransition(
+      (kind) => openRef.current(kind),
+      Platform.OS === "ios",
+    ),
+  );
+  const requestingLocation = useRef(false);
   const locationSheetOpenRef = useRef(false);
   const locationClosingUntilRef = useRef(0);
 
-  const isSheetTransitionLocked = (type: string, action: string) => {
-    const now = Date.now();
-    if (now < sheetTransitionLockUntilRef.current) {
-      console.log("[FilterSheet] ignored transition", {
-        type,
-        action,
-        remainingMs: sheetTransitionLockUntilRef.current - now,
+  useEffect(() => () => transition.dispose(), [transition]);
+  useFocusEffect(
+    useCallback(() => {
+      const sub = AppState.addEventListener("change", (state) => {
+        if (state !== "active") transition.cancelPending();
       });
-      return true;
-    }
-    return false;
-  };
-
-  const lockSheetTransition = useCallback(() => {
-    const until = Date.now() + 350;
-    sheetTransitionLockUntilRef.current = until;
-    return until;
-  }, []);
+      return () => {
+        sub.remove();
+        transition.cancelPending();
+      };
+    }, [transition]),
+  );
+  const sheetActive = () =>
+    !!(
+      dateDraftSnapshotRef.current ||
+      timeDraftSnapshotRef.current ||
+      locationSheetOpenRef.current
+    );
 
   /* 2026.10.19 닫기는 아무것도 적용하지 않는다 — 시트를 열 때 찍어둔 스냅샷으로 값을 되돌리고 닫기만 한다.
      (이전에는 닫기가 flushPendingChange로 검색을 트리거했다) by Claude */
@@ -516,7 +539,7 @@ export default function DateTimeFilter({
       presetKey: chosenDatePresetRef.current,
     };
     chosenDatePresetRef.current = snapshot.presetKey;
-    lockSheetTransition();
+    transition.close("date");
     console.log("[FilterSheet] close", {
       type: "date",
       source,
@@ -534,7 +557,7 @@ export default function DateTimeFilter({
     if (!timeModalVisible || !snapshot) return;
     timeDraftSnapshotRef.current = null;
     closingTimeRef.current = { start: timeStart, end: timeEnd };
-    lockSheetTransition();
+    transition.close("time");
     console.log("[FilterSheet] close", {
       type: "time",
       source,
@@ -550,11 +573,12 @@ export default function DateTimeFilter({
     (source: string) => {
       if (!locationSheetOpenRef.current) return;
       locationSheetOpenRef.current = false;
-      locationClosingUntilRef.current = lockSheetTransition();
+      transition.close("location");
+      locationClosingUntilRef.current = Date.now() + DISMISS_MS;
       console.log("[FilterSheet] close", { type: "location", source });
       setLocationModalVisible(false);
     },
-    [lockSheetTransition],
+    [transition],
   );
 
   useEffect(() => {
@@ -581,15 +605,9 @@ export default function DateTimeFilter({
       dateModalVisible,
       timeModalVisible,
       locationModalVisible,
-      transitionLocked: Date.now() < sheetTransitionLockUntilRef.current,
-      remainingMs: Math.max(
-        0,
-        sheetTransitionLockUntilRef.current - Date.now(),
-      ),
+      transitionLocked: transition.isClosing(),
     });
     if (dateModalVisible) return;
-    if (isSheetTransitionLocked("date", "open")) return;
-    lockSheetTransition();
     console.log("[FilterSheet] open", { type: "date" });
     void recordAnalyticsEvent("tap_date_filter", { screen_name: "home" });
     /* 2026.10.19 되돌리기용 스냅샷 — 닫기로 빠져나가면 이 값으로 복원 by Claude */
@@ -608,15 +626,9 @@ export default function DateTimeFilter({
       dateModalVisible,
       timeModalVisible,
       locationModalVisible,
-      transitionLocked: Date.now() < sheetTransitionLockUntilRef.current,
-      remainingMs: Math.max(
-        0,
-        sheetTransitionLockUntilRef.current - Date.now(),
-      ),
+      transitionLocked: transition.isClosing(),
     });
     if (timeModalVisible) return;
-    if (isSheetTransitionLocked("time", "open")) return;
-    lockSheetTransition();
     console.log("[FilterSheet] open", { type: "time" });
     void recordAnalyticsEvent("tap_time_filter", { screen_name: "home" });
     /* 2026.10.19 되돌리기용 스냅샷 — 닫기로 빠져나가면 이 값으로 복원 by Claude */
@@ -625,9 +637,7 @@ export default function DateTimeFilter({
   };
 
   const performOpenLocationSheet = () => {
-    if (locationSheetOpenRef.current) return;
-    if (isSheetTransitionLocked("location", "open")) return;
-    lockSheetTransition();
+    if (sheetActive() || transition.isClosing()) return;
     console.log("[FilterSheet] open", { type: "location" });
     void recordAnalyticsEvent("tap_location_filter", { screen_name: "home" });
     locationSheetOpenRef.current = true;
@@ -642,18 +652,29 @@ export default function DateTimeFilter({
       dateModalVisible,
       timeModalVisible,
       locationModalVisible,
-      transitionLocked: Date.now() < sheetTransitionLockUntilRef.current,
-      remainingMs: Math.max(
-        0,
-        sheetTransitionLockUntilRef.current - Date.now(),
-      ),
+      transitionLocked: transition.isClosing(),
     });
-    const shouldOpen = onOpenLocationRequest
-      ? await onOpenLocationRequest()
-      : true;
-    if (!shouldOpen) return;
-    performOpenLocationSheet();
+    requestingLocation.current = true;
+    try {
+      const shouldOpen = onOpenLocationRequest
+        ? await onOpenLocationRequest()
+        : true;
+      if (!shouldOpen) return;
+      performOpenLocationSheet();
+    } finally {
+      requestingLocation.current = false;
+    }
   };
+
+  useLayoutEffect(() => {
+    openRef.current = (kind) => {
+      if (sheetActive() || requestingLocation.current) return;
+      onInteraction?.();
+      if (kind === "date") openDateSheet();
+      else if (kind === "time") openTimeSheet();
+      else if (!locationDisabled) void openLocationSheet();
+    };
+  });
 
   useEffect(() => {
     if (!locationOpenToken || locationUnlockedUntil <= Date.now()) return;
@@ -907,7 +928,7 @@ export default function DateTimeFilter({
         : sortedEnd;
     console.log("[FilterSheet] search", { type: "date" });
     /* 닫기와 같은 전환 잠금 — 닫히는 애니메이션 중 재오픈으로 시트가 꼬이지 않게 by Claude */
-    lockSheetTransition();
+    transition.close("date");
     /* 되돌릴 대상이 없어지므로 스냅샷을 비운다 — 이후 닫기에서 복원되지 않도록 */
     dateDraftSnapshotRef.current = null;
     // Keep the displayed draft stable until the native sheet finishes dismissing.
@@ -938,7 +959,7 @@ export default function DateTimeFilter({
     const appliedEnd =
       endDayOffset === 0 ? dateEnd : shiftLocalDay(dateEnd, endDayOffset);
     console.log("[FilterSheet] search", { type: "time" });
-    lockSheetTransition();
+    transition.close("time");
     timeDraftSnapshotRef.current = null;
     closingTimeRef.current = { start: timeStart, end: timeEnd };
     setDateEnd(appliedEnd);
@@ -957,25 +978,27 @@ export default function DateTimeFilter({
           icon={<ICON_DATE width={50} height={50} />}
           label={t("selectDate")}
           value={dateLabel}
-          onPress={openDateSheet}
+          onPress={() => transition.request("date")}
         />
         <FilterRow
           icon={<ICON_TIME width={50} height={50} />}
           label={t("selectTime")}
           value={timeLabel}
-          onPress={openTimeSheet}
+          onPress={() => transition.request("time")}
         />
         <FilterRow
           icon={<ICON_LOCATION width={50} height={50} />}
           label={t("selectLocation")}
           value={locationLabel || t("allLocations")}
-          onPress={openLocationSheet}
+          onPress={() => transition.request("location")}
           disabled={locationDisabled}
         />
       </View>
 
       <FilterSheet
         visible={dateModalVisible}
+        onDismiss={() => transition.finish("date")}
+        onInteraction={onInteraction}
         title={t("selectDate")}
         closeLabel={t("filterClose")}
         onClose={closeDateSheet}
@@ -1040,6 +1063,8 @@ export default function DateTimeFilter({
 
       <FilterSheet
         visible={timeModalVisible}
+        onDismiss={() => transition.finish("time")}
+        onInteraction={onInteraction}
         title={t("selectTime")}
         closeLabel={t("filterClose")}
         onClose={closeTimeSheet}
@@ -1106,6 +1131,7 @@ export default function DateTimeFilter({
       </FilterSheet>
       <LocationSelector
         visible={locationModalVisible}
+        onDismiss={() => transition.finish("location")}
         onClose={() => closeLocationSheet("selector")}
         onSelectionChange={({ countries, cities, locationLabel }) => {
           onLocationChange({ countries, cities, locationLabel });

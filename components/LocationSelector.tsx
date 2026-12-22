@@ -37,6 +37,7 @@ type LocationMap = {
 };
 type Props = {
   visible: boolean;
+  onDismiss?: () => void;
   onClose: () => void;
   photos: Photo[];
   /* 2026.05.28 위치 후보 목록이 아직 준비 중이면 선택 UI 위에 안내 오버레이를 띄워 중복 입력을 막기 위해 추가 by June */
@@ -59,6 +60,7 @@ export default function LocationSelector(props: Props) {
   const {
     photos,
     visible,
+    onDismiss,
     onClose,
     isPreparing = false,
     preparingMessage,
@@ -175,7 +177,7 @@ export default function LocationSelector(props: Props) {
     const nextCities =
       selectedCities.length > 0
         ? selectedCities
-        : nextCountries.length > 0
+        : nextCountries.length > 0 && nextCountries !== allCountries
           ? Array.from(
               new Set(
                 nextCountries.flatMap((country) =>
@@ -201,7 +203,10 @@ export default function LocationSelector(props: Props) {
   ]);
 
   const visibleCities = useMemo(() => {
-    if (tempCountries.length === 0) {
+    if (
+      tempCountries.length === 0 ||
+      areListsEqual(tempCountries, allCountries)
+    ) {
       return allCities;
     }
 
@@ -210,13 +215,20 @@ export default function LocationSelector(props: Props) {
       getCitiesForCountry(country).forEach((city) => citySet.add(city));
     });
     return Array.from(citySet).sort();
-  }, [allCities, tempCountries, getCitiesForCountry]);
+  }, [
+    allCities,
+    allCountries,
+    areListsEqual,
+    tempCountries,
+    getCitiesForCountry,
+  ]);
 
+  const selectedCitySet = useMemo(() => new Set(tempCities), [tempCities]);
   const areAllCountriesSelected =
     allCountries.length > 0 && tempCountries.length === allCountries.length;
   const areAllVisibleCitiesSelected =
     visibleCities.length > 0 &&
-    visibleCities.every((city) => tempCities.includes(city));
+    visibleCities.every((city) => selectedCitySet.has(city));
   const isAllLocationsSelected =
     areListsEqual(tempCountries, allCountries) &&
     areListsEqual(tempCities, allCities);
@@ -258,8 +270,9 @@ export default function LocationSelector(props: Props) {
   const toggleCity = (item: string) => {
     if (item === "All") {
       if (areAllVisibleCitiesSelected) {
+        const visibleCitySet = new Set(visibleCities);
         const nextCities = tempCities.filter(
-          (city) => !visibleCities.includes(city),
+          (city) => !visibleCitySet.has(city),
         );
         setTempCities(nextCities);
         return;
@@ -272,7 +285,7 @@ export default function LocationSelector(props: Props) {
       return;
     }
 
-    const isSelected = tempCities.includes(item);
+    const isSelected = selectedCitySet.has(item);
     const nextCities = isSelected
       ? tempCities.filter((city) => city !== item)
       : [...tempCities, item];
@@ -403,6 +416,7 @@ export default function LocationSelector(props: Props) {
       transparent
       visible={visible}
       animationType="slide"
+      onDismiss={onDismiss}
       onRequestClose={onClose}
     >
       <Pressable style={styles.overlay} onPress={onClose}>
@@ -523,7 +537,7 @@ export default function LocationSelector(props: Props) {
                     const isSelected =
                       item === "All"
                         ? areAllVisibleCitiesSelected
-                        : tempCities.includes(item);
+                        : selectedCitySet.has(item);
 
                     return (
                       <Pressable

@@ -57,7 +57,6 @@ type Props = {
   onOpenRequest?: () => boolean | Promise<boolean>;
   openToken?: number;
   preparingLocations?: boolean;
-  preparingMessage?: string;
 };
 
 /* 2026.05.27 ph:// URI 변형(/L0/001, query)을 안전하게 정규화해 마커/상세 로딩에서 동일 assetId를 쓰도록 보강 by June */
@@ -83,7 +82,6 @@ export default function MapView({
   onOpenRequest,
   openToken = 0,
   preparingLocations = false,
-  preparingMessage,
 }: Props) {
   const { t } = useI18n();
   const { slideshowTime } = useSlideshowTime();
@@ -109,8 +107,8 @@ export default function MapView({
   /* 2026.12.18 화면 범위/줌 상태 대신 지도가 요청한(화면에 보이는 묶음 대표) 사진 주소 목록 by yen */
   const [thumbnailRequest, setThumbnailRequest] = useState<string[]>([]);
   const [webViewLoaded, setWebViewLoaded] = useState(false);
-  /* 2026.04.15 동일 이미지 입력에서 좌표 재계산/재설정 루프를 막기 위해 마지막 처리 시그니처를 저장 by June */
-  const lastImagesSigRef = useRef<string>("");
+  // Home replaces the photo array on every map query and deletion.
+  const lastImages = useRef<Photo[] | null>(null);
   /* 2026.05.26 sourceUri별로 변환된 markerUri를 캐싱해 모달 재오픈/리렌더 시 재인코딩 비용을 제거 by yen */
   const markerCacheRef = useRef<Map<string, string>>(new Map());
   const viewportRequestTokenRef = useRef(0);
@@ -277,25 +275,6 @@ export default function MapView({
     });
   }, []);
 
-  /* 2026.04.15 이미지 값 기준 시그니처를 만들어 부모 리렌더 시 불필요한 좌표 로딩을 건너뛰기 위해 추가 by June */
-  const imagesSignature = useMemo(() => {
-    return images
-      .map((img) => {
-        const lat = img.location ? Number(img.location.latitude) : "";
-        const lng = img.location ? Number(img.location.longitude) : "";
-        return JSON.stringify([
-          img.uri,
-          lat,
-          lng,
-          img.countryCode,
-          img.city,
-          img.country,
-          img.takenAt,
-        ]);
-      })
-      .join("||");
-  }, [images]);
-
   const resolveMarkerThumbnailUri = async (img: Photo) => {
     const sourceUri = String(img.uri ?? "");
     const cached = markerCacheRef.current.get(sourceUri);
@@ -344,16 +323,12 @@ export default function MapView({
 
   useEffect(() => {
     /* 2026.05.26 모달이 열릴 때까지 비용이 큰 썸네일 인코딩을 지연시켜 초기 렌더 비용을 제거 by yen */
-    if (!visible) return;
-    if (
-      lastImagesSigRef.current === imagesSignature &&
-      coordinates.length > 0
-    ) {
+    if (!visible || preparingLocations) return;
+    if (lastImages.current === images) {
       setCoordinatesReady(true);
       setThumbnailLoading(false);
       return;
     }
-    lastImagesSigRef.current = imagesSignature;
 
     let cancelled = false;
 
@@ -391,6 +366,7 @@ export default function MapView({
 
         if (cancelled) return;
 
+        lastImages.current = images;
         updateCoordinatesIfChanged(baseCoordinates);
         setCoordinatesReady(true);
         setThumbnailLoading(false);
@@ -409,13 +385,7 @@ export default function MapView({
     return () => {
       cancelled = true;
     };
-  }, [
-    visible,
-    imagesSignature,
-    images,
-    coordinates.length,
-    updateCoordinatesIfChanged,
-  ]);
+  }, [visible, preparingLocations, images, updateCoordinatesIfChanged]);
 
   useEffect(() => {
     /* 2026.12.18 지도가 요청한 사진(화면에 보이는 묶음 대표, 화면 중앙부터)의 썸네일만 생성 by yen */
@@ -424,102 +394,96 @@ export default function MapView({
     }
 
     let cancelled = false;
-    const startTimer = setTimeout(() => {
-      if (cancelled) return;
+    // The WebView already coalesces viewport changes before requesting photos.
 
-      const runToken = viewportRequestTokenRef.current + 1;
-      viewportRequestTokenRef.current = runToken;
+    const runToken = viewportRequestTokenRef.current + 1;
+    viewportRequestTokenRef.current = runToken;
 
-      const targetMarkers = thumbnailRequest
-        .filter(
-          (sourceUri) =>
-            !coordinateByUriRef.current.get(sourceUri)?.thumbnailUri,
-        )
-        .map((sourceUri) => ({ sourceUri }));
+    const targetMarkers = thumbnailRequest
+      .filter(
+        (sourceUri) => !coordinateByUriRef.current.get(sourceUri)?.thumbnailUri,
+      )
+      .map((sourceUri) => ({ sourceUri }));
 
-      if (targetMarkers.length === 0) {
-        setThumbnailLoading(false);
-        return;
-      }
+    if (targetMarkers.length === 0) {
+      setThumbnailLoading(false);
+      return;
+    }
 
-      const loadVisibleThumbnails = async () => {
-        setThumbnailLoading(true);
-        try {
-          for (
-            let start = 0;
-            start < targetMarkers.length;
-            start += MAP_MARKER_THUMBNAIL_BATCH_SIZE
-          ) {
-            if (cancelled || runToken !== viewportRequestTokenRef.current)
-              return;
+    const loadVisibleThumbnails = async () => {
+      setThumbnailLoading(true);
+      try {
+        for (
+          let start = 0;
+          start < targetMarkers.length;
+          start += MAP_MARKER_THUMBNAIL_BATCH_SIZE
+        ) {
+          if (cancelled || runToken !== viewportRequestTokenRef.current) return;
 
-            const batch = targetMarkers.slice(
-              start,
-              start + MAP_MARKER_THUMBNAIL_BATCH_SIZE,
-            );
-            const settled = await Promise.allSettled(
-              batch.map(async (marker) => {
-                const img = imageByUri.get(marker.sourceUri);
-                if (!img) return null;
-                const thumbnailUri = await resolveMarkerThumbnailUri(img);
-                return {
-                  sourceUri: marker.sourceUri,
-                  thumbnailUri,
-                };
-              }),
-            );
+          const batch = targetMarkers.slice(
+            start,
+            start + MAP_MARKER_THUMBNAIL_BATCH_SIZE,
+          );
+          const settled = await Promise.allSettled(
+            batch.map(async (marker) => {
+              const img = imageByUri.get(marker.sourceUri);
+              if (!img) return null;
+              const thumbnailUri = await resolveMarkerThumbnailUri(img);
+              return {
+                sourceUri: marker.sourceUri,
+                thumbnailUri,
+              };
+            }),
+          );
 
-            if (cancelled || runToken !== viewportRequestTokenRef.current)
-              return;
+          if (cancelled || runToken !== viewportRequestTokenRef.current) return;
 
-            const resolved = new Map(
-              settled
-                .filter(
-                  (
-                    r,
-                  ): r is PromiseFulfilledResult<{
-                    sourceUri: string;
-                    thumbnailUri: string;
-                  } | null> => r.status === "fulfilled" && !!r.value,
+          const resolved = new Map(
+            settled
+              .filter(
+                (
+                  r,
+                ): r is PromiseFulfilledResult<{
+                  sourceUri: string;
+                  thumbnailUri: string;
+                } | null> => r.status === "fulfilled" && !!r.value,
+              )
+              .map((r) => [r.value!.sourceUri, r.value!.thumbnailUri]),
+          );
+
+          if (resolved.size > 0) {
+            setCoordinates((prev) => {
+              let changed = false;
+              const next = prev.map((coord) => {
+                const thumbnailUri = resolved.get(coord.sourceUri);
+                if (
+                  !thumbnailUri ||
+                  (coord.thumbnailUri === thumbnailUri &&
+                    coord.markerUri === thumbnailUri)
                 )
-                .map((r) => [r.value!.sourceUri, r.value!.thumbnailUri]),
-            );
-
-            if (resolved.size > 0) {
-              setCoordinates((prev) => {
-                let changed = false;
-                const next = prev.map((coord) => {
-                  const thumbnailUri = resolved.get(coord.sourceUri);
-                  if (
-                    !thumbnailUri ||
-                    (coord.thumbnailUri === thumbnailUri &&
-                      coord.markerUri === thumbnailUri)
-                  )
-                    return coord;
-                  changed = true;
-                  return {
-                    ...coord,
-                    thumbnailUri,
-                    markerUri: thumbnailUri,
-                  };
-                });
-                return changed ? next : prev;
+                  return coord;
+                changed = true;
+                return {
+                  ...coord,
+                  thumbnailUri,
+                  markerUri: thumbnailUri,
+                };
               });
-            }
-          }
-        } finally {
-          if (!cancelled && runToken === viewportRequestTokenRef.current) {
-            setThumbnailLoading(false);
+              return changed ? next : prev;
+            });
           }
         }
-      };
+      } finally {
+        if (!cancelled && runToken === viewportRequestTokenRef.current) {
+          setThumbnailLoading(false);
+        }
+      }
+    };
 
-      void loadVisibleThumbnails();
-    }, 280);
+    void loadVisibleThumbnails();
 
     return () => {
       cancelled = true;
-      clearTimeout(startTimer);
     };
   }, [coordinatesReady, imageByUri, thumbnailRequest, visible]);
 
@@ -739,25 +703,7 @@ export default function MapView({
       </TouchableOpacity>
       <Modal visible={visible} animationType="slide">
         <View style={styles.container}>
-          {preparingLocations ? (
-            <View style={styles.mapStatusOverlay}>
-              <ActivityIndicator size="large" color="#6366F1" />
-              <Text style={styles.mapStatusText}>
-                {preparingMessage ?? t("preparingMapLocations")}
-              </Text>
-            </View>
-          ) : !coordinatesReady ? (
-            <View style={styles.mapStatusOverlay}>
-              <ActivityIndicator size="large" color="#6366F1" />
-              <Text style={styles.mapStatusText}>
-                {t("loadingMapLocations")}
-              </Text>
-            </View>
-          ) : coordinates.length === 0 ? (
-            <View style={styles.mapStatusOverlay}>
-              <Text style={styles.mapStatusText}>{t("noGeotaggedPhotos")}</Text>
-            </View>
-          ) : (
+          {(!coordinatesReady || coordinates.length > 0) && (
             <WebView
               ref={webViewRef}
               originWhitelist={["*"]}
@@ -786,6 +732,20 @@ export default function MapView({
               }}
               onLoad={() => setWebViewLoaded(true)}
             />
+          )}
+          {(preparingLocations || !coordinatesReady || !coordinates.length) && (
+            <View
+              style={[styles.mapStatusOverlay, StyleSheet.absoluteFillObject]}
+            >
+              {(preparingLocations || !coordinatesReady) && (
+                <ActivityIndicator size="large" color="#6366F1" />
+              )}
+              <Text style={styles.mapStatusText}>
+                {preparingLocations || !coordinatesReady
+                  ? t("loadingMapLocations")
+                  : t("noGeotaggedPhotos")}
+              </Text>
+            </View>
           )}
           {thumbnailLoading && coordinatesReady && coordinates.length > 0 ? (
             /* 2026.12.18 썸네일 불러오는 중에도 지도를 움직일 수 있게 터치를 통과시킴 by yen */

@@ -1,4 +1,5 @@
-import { memo, useCallback, useLayoutEffect, useRef } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { wheelTapIndex } from "@/lib/filterWheels";
 import {
   Platform,
   Pressable,
@@ -33,6 +34,12 @@ const WheelRow = memo(function WheelRow({
   selected: boolean;
   onSelect: (index: number) => void;
 }) {
+  const text = (
+    <Text style={[styles.value, selected && styles.selectedValue]}>
+      {label}
+    </Text>
+  );
+  if (Platform.OS !== "web") return <View style={styles.item}>{text}</View>;
   return (
     <Pressable
       accessible={false}
@@ -40,9 +47,7 @@ const WheelRow = memo(function WheelRow({
       onPress={() => onSelect(index)}
       style={styles.item}
     >
-      <Text style={[styles.value, selected && styles.selectedValue]}>
-        {label}
-      </Text>
+      {text}
     </Pressable>
   );
 });
@@ -93,6 +98,23 @@ export default function FilterWheel({
     selectRef.current = select;
   });
   const selectRow = useCallback((row: number) => selectRef.current(row), []);
+  const labels = useMemo(
+    () => values.map((item) => format(item)),
+    [values, format],
+  );
+  const rows = useMemo(
+    () =>
+      labels.map((item, i) => (
+        <WheelRow
+          key={values[i]}
+          index={i}
+          label={item}
+          selected={i === index}
+          onSelect={selectRow}
+        />
+      )),
+    [labels, values, index, selectRow],
+  );
 
   const settle = (offset: number) => {
     if (scrolling.current) select(Math.round(offset / ROW_HEIGHT));
@@ -140,7 +162,7 @@ export default function FilterWheel({
           }
           accessibilityRole="adjustable"
           accessibilityLabel={accessibilityLabel}
-          accessibilityValue={{ text: format(value) }}
+          accessibilityValue={{ text: labels[index] ?? format(value) }}
           accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
           onAccessibilityAction={({ nativeEvent }) => {
             if (nativeEvent.actionName === "increment") select(index + 1);
@@ -159,15 +181,24 @@ export default function FilterWheel({
             settle(nativeEvent.contentOffset.y)
           }
         >
-          {values.map((item, itemIndex) => (
-            <WheelRow
-              key={item}
-              index={itemIndex}
-              label={format(item)}
-              selected={item === value}
-              onSelect={selectRow}
-            />
-          ))}
+          {Platform.OS === "web" ? (
+            rows
+          ) : (
+            <Pressable
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              onPress={({ nativeEvent }) => {
+                const row = wheelTapIndex(
+                  nativeEvent.locationY,
+                  ROW_HEIGHT,
+                  values.length,
+                );
+                if (row >= 0 && !scrolling.current) selectRow(row);
+              }}
+            >
+              <View pointerEvents="none">{rows}</View>
+            </Pressable>
+          )}
         </ScrollView>
       </View>
     </View>
