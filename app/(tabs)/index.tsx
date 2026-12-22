@@ -1,3 +1,31 @@
+import {
+  useBackgroundPhotoSync,
+  activePlaceRange,
+} from "@/components/home/useBackgroundPhotoSync";
+import { useLocationSearchWorkflow } from "@/components/home/useLocationSearchWorkflow";
+import { usePhotoPageReaders } from "@/components/home/usePhotoPageReaders";
+import { usePhotoRefresh } from "@/components/home/usePhotoRefresh";
+import { getAssetIdFromPhUri } from "@/lib/photoAssetId";
+import { useViewerDetails } from "@/components/home/useViewerDetails";
+import { useViewerPlayback } from "@/components/home/useViewerPlayback";
+import { useFilterKeys, mediaKindsKey } from "@/components/home/useFilterKeys";
+import { enrichPhotoLocations } from "@/lib/services/photoLocations";
+import { usePhotoCoverage } from "@/components/home/usePhotoCoverage";
+
+import {
+  PhotoGridCell,
+  GRID_LAYOUT,
+  GridWarmup,
+  type GridWarmupHandle,
+  GRID_END_THRESHOLD,
+  GRID_ROW_HEIGHT,
+  GRID_PADDING,
+  numColumns,
+  imageWidth,
+  horizontalPadding,
+  nearGridEnd,
+} from "@/components/home/PhotoGridCell";
+import { nextGridThumbnails } from "@/lib/gridThumbnail";
 import DateTimeFilter from "@/components/DateTimeFilter";
 /* 2026.11.04 사진/스크린샷 세그먼트 버튼 by yen */
 import MediaKindSegment from "@/components/MediaKindSegment";
@@ -26,11 +54,10 @@ import {
 import { Photo } from "@/types/Photo";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useFocusEffect } from "@react-navigation/native";
-import { differenceInCalendarDays } from "date-fns/differenceInCalendarDays";
+
 import { requireNativeView } from "expo";
 import { librarySync } from "@/lib/services/librarySync";
 /* 2026.10.12 그리드 썸네일을 expo-image로 교체 — 메모리/디스크 캐시, 리스트 리사이클링, 재렌더 시 재요청 방지 by Claude */
-import { Image as ExpoImage } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import * as MediaLibrary from "expo-media-library";
 import { useNavigation, useRouter } from "expo-router";
@@ -46,7 +73,6 @@ import {
   Alert,
   Animated,
   AppState,
-  AppStateStatus,
   Dimensions,
   Easing,
   FlatList,
@@ -57,7 +83,6 @@ import {
   Modal,
   PermissionsAndroid,
   Platform,
-  Pressable,
   RefreshControl,
   StyleSheet,
   TouchableOpacity,
@@ -73,8 +98,6 @@ import Svg, {
 /* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
 import { Text } from "@/components/FixedText";
 import { Edges, SafeAreaView } from "react-native-safe-area-context";
-/* 2026.11.27 사진 공유는 공용 함수(캐시 복사 후 공유)로 처리 by yen */
-import { sharePhoto } from "@/lib/share/sharePhoto";
 
 import { useRewardGate } from "@/components/context/RewardGateContext";
 import { useI18n } from "@/components/context/useI18n";
@@ -100,7 +123,6 @@ import {
   /* 2026.11.16 목록 조회 시 전체 COUNT 대신 존재 여부만 확인 by yen */
   hasPhotoMetadata,
   getPhotoSyncState,
-  getPhotosMissingCoords,
   initPhotoMetadataDb,
   /* 2026.11.04 사진/스크린샷 세그먼트 필터 by yen */
   type MediaKind,
@@ -110,7 +132,6 @@ import {
   type PhotoPageCursor,
   queryPhotoMetadataByDateTime,
   updatePhotoCoordinatesByAssetIds,
-  upsertDisplayUriCacheRows,
 } from "@/lib/db/photoMetadataDb";
 import {
   containsSelectedPhotos,
@@ -130,7 +151,7 @@ import {
   oldestCursorOfPhotos,
   fetchAssetsPage,
 } from "@/lib/services/photoAssetPages";
-import { syncPhotoMetadataInBackground } from "@/lib/services/photoMetadataSync";
+
 /* 2026.10.04 좌표→국가 오프라인 판별(폴리곤) — 국가 표기는 지오코더 대신 이걸 우선 사용 by Claude */
 import {
   lookupCountryCode,
@@ -144,16 +165,6 @@ import {
 /* 2026.10.12 좌표→근사 도시(영문) 플레이스홀더 — 정밀 도시 캐시 전까지 즉시 표시/필터용 by Claude */
 import { approxCityForCoords, resolveIndexedPlace } from "@/lib/geo/cityLookup";
 
-/* 2026.09.02 백그라운드 인덱싱 폴라이트 드레인 루프 운영값 by Claude */
-const BACKGROUND_SYNC_INITIAL_DELAY_MS = 3000;
-const BACKGROUND_SYNC_IDLE_DELAY_MS = 1500;
-const BACKGROUND_SYNC_BUSY_RETRY_MS = 1000;
-const BACKGROUND_SYNC_ERROR_RETRY_MS = 15000;
-const BACKGROUND_SYNC_MAX_ERROR_STREAK = 3;
-const BACKGROUND_SYNC_FALLBACK_START_MS = 10000;
-/* 2026.10.04 라이브러리 변경 이벤트 버스트(iCloud 가져오기 등)를 묶어 한 번만 재검증을 nudge하기 위한 디바운스 by Claude */
-const MEDIA_LIBRARY_CHANGE_DEBOUNCE_MS = 1500;
-
 /* 2026.10.04 검색 예상 시간 공식 계수: 예상 = BASE + 좌표미보유수×RECOVERY + 전체행수×ROW.
    RECOVERY는 6-병렬 getAssetInfoAsync 1건의 실측 수준, ROW는 DB행 읽기/정렬/렌더 비용 by Claude */
 const SEARCH_ESTIMATE_BASE_S = 4;
@@ -164,10 +175,6 @@ const SEARCH_ESTIMATE_MAX_S = 300;
 /* 2026.10.11 적응형 검색 팝업: 예상 시간이 이 값 미만(＆인덱스 완성)이면 Start/진행 팝업 없이 조용히 실행 by Claude */
 /* 2026.10.19 예상 시간 프롬프트(Start/Later)는 더 이상 노출하지 않음 — 검색이 즉시 시작되고,
    진행 모달은 실제로 오래 걸릴 때만(아래 지연 이후) 표시 by Claude */
-/* 2026.10.19 'preparing' 상태가 이 시간을 넘기면 강제로 해제한다.
-   준비 루틴은 runToken 불일치 시 곧바로 return하는 분기가 여러 곳 있는데(광고 전후의 앱 상태
-   전환 등으로 발생), 그 경로들이 status를 'preparing'으로 남겨 화면이 멈춘 것처럼 보였다 by Claude */
-const SEARCH_PREPARING_MAX_MS = 15000;
 /* 콜드 스캔의 장당 예상 비용(페이지 fetch+hydrate 기준) — 콜드 예상 시간 표기를 정직하게 만들기 위한 계수 by Claude */
 const SEARCH_ESTIMATE_COLD_S_PER_PHOTO = 0.005;
 
@@ -182,41 +189,10 @@ const FIRST_PAGE_CITY_COUNT = 100;
    (셀 재활용/빠른 스크롤/무음 실패) 백그라운드 루프 5개가 영구히 멈추므로 워치독으로 해제 by Claude */
 const FOREGROUND_BUSY_MAX_MS = 8000;
 
-/* 2026.10.18 배치 간 idle(1.5s)이 전체 시간을 지배하므로 배치를 키워 대기 횟수를 줄임 —
-   동시 네이티브 호출 수(=경합 수준)는 CONCURRENCY가 결정하므로 그대로 유지 by Claude */
-const COORD_BACKFILL_BATCH = 60;
 /* 2026.11.11 지도 마커 DB 조회 상한(클러스터링으로 표시) by yen */
 const MAP_POINTS_LIMIT = 5000;
-/* 2026.10.18 동시 getAssetInfoAsync가 썸네일(PHImageManager/Glide)과 같은 사진 서브시스템을 두고
-   경쟁하므로 동시성을 낮추고 배치 간 간격을 넓힘 — 백그라운드 총 시간보다 전경 반응성 우선 by Claude */
-/* 2026.11.11 PicQly-T와 동일하게 4개 동시, 배치 사이 대기 없이 연속 처리(렌더 양보만) by yen */
-const COORD_BACKFILL_CONCURRENCY = 4;
-const COORD_BACKFILL_IDLE_DELAY_MS = 0;
-const COORD_BACKFILL_BUSY_RETRY_MS = 200;
-const COORD_BACKFILL_MAX_ERROR_STREAK = 3;
-
-/* 2026.10.18 장소 보강은 전부 로컬 연산이라 배치를 크게 잡아도 네이티브 경합이 없음 by Claude */
-const PLACE_BACKFILL_BATCH = 300;
 const ACTIVE_PLACE_BATCH = 64;
-const activePlaceRange = (current: FilterState) => ({
-  dateStartMs: dayStartMs(current.dateStart),
-  dateEndNextMs: dayEndNextMs(current.dateEnd),
-  timeStart: current.timeStart,
-  timeEnd: current.timeEnd,
-});
-
-/* 2026.11.11 PicQly-T와 동일하게 배치 사이 대기 없이 연속 처리 by yen */
-const PLACE_BACKFILL_IDLE_DELAY_MS = 0;
-const PLACE_BACKFILL_BUSY_RETRY_MS = 200;
-const PLACE_BACKFILL_MAX_ERROR_STREAK = 3;
-
-// Responsive image grid calculations
-const screenWidth = Dimensions.get("window").width;
 const screenHeight = Dimensions.get("window").height;
-const horizontalPadding = 4;
-const imageMargin = 2;
-const numColumns = 5;
-
 const GridCommit =
   Platform.OS === "android" && librarySync
     ? requireNativeView<{ revision: number; style: ViewStyle }>(
@@ -224,7 +200,7 @@ const GridCommit =
       )
     : null;
 
-function prepareDeletedRows(
+function prepareGridReplacement(
   advance: React.Dispatch<React.SetStateAction<number>>,
 ) {
   if (Platform.OS === "web" || AppState.currentState !== "active") return;
@@ -240,12 +216,6 @@ function prepareDeletedRows(
     },
   });
 }
-// 실제로 쓸 수 있는 폭: 화면 - (바깥 24 + 안쪽 horizontalPadding) * 2
-const usableWidth = screenWidth - (24 + horizontalPadding) * 2;
-// 이 usableWidth 기준으로 5등분 + margin
-const imageWidth = Math.floor(
-  (usableWidth - numColumns * imageMargin * 2) / numColumns,
-);
 /* 2026.05.28 iOS ph:// 썸네일을 한 번에 대량 변환하면 메모리 피크가 커져 앱이 종료될 수 있어 화면 근처 항목만 작은 묶음으로 처리하기 위한 상수 by June */
 const DISPLAY_URI_CACHE_MAX = 300;
 const THUMBNAIL_BLOCKING_TARGET_COUNT = 20;
@@ -267,30 +237,6 @@ type MediaKindCacheEntry = {
 
 type MatchingPhotoCount = { filterKey: string; total: number | null };
 const COUNTING_PHOTOS_DELAY_MS = 500;
-/* 2026.11.15 getAssetInfoAsync의 exif에서 카메라 정보(Make/Model) 여부를 1/0으로 판별.
-   Android는 평면 맵(Make/Model), iOS는 {TIFF} 사전 안에 있음.
-   exif 자체를 못 읽은 경우(iCloud 원본 미다운로드 등)는 사진으로 두기 위해 1로 처리 by yen */
-const readCameraExifFlag = (exif: unknown): number => {
-  if (!exif || typeof exif !== "object") return 1;
-  const record = exif as Record<string, unknown>;
-  const tiff = record["{TIFF}"];
-  const tiffRecord =
-    tiff && typeof tiff === "object" ? (tiff as Record<string, unknown>) : {};
-  const hasText = (value: unknown) =>
-    typeof value === "string" && value.trim().length > 0;
-  return hasText(record.Make) ||
-    hasText(record.Model) ||
-    hasText(tiffRecord.Make) ||
-    hasText(tiffRecord.Model)
-    ? 1
-    : 0;
-};
-
-/* 2026.11.15 선택 조합의 캐시 키 — 셋 다 선택이면 "all" by yen */
-const mediaKindsKey = (kinds: readonly MediaKind[]) =>
-  isAllMediaKinds(kinds)
-    ? "all"
-    : ALL_MEDIA_KINDS.filter((kind) => kinds.includes(kind)).join("+");
 /* 2026.11.04 현재 세그먼트 썸네일이 먼저 그려지도록 다른 세그먼트 미리 읽기는 잠시 뒤에 시작 by yen */
 const HOME_IDLE_DELAY_MS = 800;
 /* 2026.11.08 인덱싱 중 Photos/Screenshots가 비어 있을 때 DB를 다시 확인하는 간격 by yen */
@@ -298,177 +244,7 @@ const MEDIA_KIND_INDEX_POLL_MS = 2000;
 
 type PhotoLoadStartSource = "idle" | "medialibrary";
 
-type LocationSearchEntryPoint = "location-filter" | "map";
-type LocationSearchWorkflowStatus =
-  | "idle"
-  | "search-prompt"
-  | "preparing"
-  | "completed";
-
-type DeferredLocationFeatureOpen = LocationSearchEntryPoint | null;
-
-/* 2026.05.27 ph:// URI 변형(/L0/001, query)을 안전하게 정규화해 iOS/Android 혼합 경로에서도 같은 assetId로 조회되게 보강 by June */
-const getAssetIdFromPhUri = (uri: string): string | null => {
-  if (!uri?.startsWith("ph://")) return null;
-  const raw = uri.slice("ph://".length);
-  const withoutQuery = raw.split("?")[0];
-  const normalized = withoutQuery.split("/")[0];
-  return normalized || null;
-};
-
 /** ---------- HomeScreen ---------- */
-/* 2026.10.12 그리드 셀을 모듈 스코프의 memo 컴포넌트로 분리 —
-   스트리밍 청크/도시 갱신/썸네일 onLoad 등 상태 변화마다 보이는 셀 전체가 재렌더되던 비용 제거.
-   props가 바뀐 셀만 재렌더됨 by Claude */
-type PhotoGridCellProps = {
-  item: Photo;
-  index: number;
-  skeletonTranslateX: Animated.AnimatedInterpolation<string | number>;
-  onPress: (item: Photo, index: number) => void;
-  checked?: boolean;
-  onSelect?: (id: string) => void;
-  onReady: (uri: string) => void;
-};
-
-const PhotoThumbnail = React.memo(function PhotoThumbnail({
-  uri,
-  assetId,
-  takenAt,
-  onReady,
-  skeletonTranslateX,
-}: Pick<Photo, "uri" | "assetId" | "takenAt"> &
-  Pick<PhotoGridCellProps, "onReady" | "skeletonTranslateX">) {
-  /* 2026.10.18 iOS ph:// URI를 expo-image가 PhotoLibraryAssetLoader(PHImageManager)로 직접 로드 —
-     getAssetInfoAsync로 localUri를 미리 해상하던 단계를 제거. 그 경로는 사진당 네이티브 왕복이고
-     iCloud 최적화 보관 시 원본 다운로드까지 유발해 첫 화면이 수십 초 걸리던 원인.
-     OS가 뷰 크기에 맞춘 썸네일을 돌려주므로 원본 풀해상도 디코딩도 사라짐 by Claude */
-  // Keep image completion local so a page of thumbnails doesn't rerender Home.
-  const [readyUri, setReadyUri] = useState<string | null>(null);
-  const isReady = readyUri === uri;
-  const handleImageEnd = useCallback(() => {
-    setReadyUri(uri);
-    onReady(uri);
-  }, [uri, onReady]);
-
-  return (
-    <>
-      {/* Paint behind the native image so a busy JS thread cannot hide a decoded thumbnail. */}
-      {!isReady ? (
-        /* 2026.04.28 빈 URI 전달 경고를 없애기 위해 미해결 ph:// 썸네일은 임시 플레이스홀더로 렌더링 by June */
-        <View
-          style={[
-            styles.image,
-            styles.imagePlaceholder,
-            styles.imagePlaceholderLayer,
-          ]}
-        >
-          <LinearGradient
-            colors={["#F4F7FB", "#EAEFF6", "#F7FAFC"]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={StyleSheet.absoluteFillObject}
-          />
-          <View style={styles.imagePlaceholderTint} />
-          <View style={styles.imagePlaceholderBars}>
-            <View
-              style={[
-                styles.imagePlaceholderBar,
-                styles.imagePlaceholderBarWide,
-              ]}
-            />
-            <View
-              style={[
-                styles.imagePlaceholderBar,
-                styles.imagePlaceholderBarMedium,
-              ]}
-            />
-          </View>
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.imagePlaceholderSheen,
-              {
-                transform: [
-                  { translateX: skeletonTranslateX },
-                  { skewX: "-12deg" },
-                ],
-              },
-            ]}
-          />
-        </View>
-      ) : null}
-      <ExpoImage
-        source={{
-          uri,
-          cacheKey: `${assetId ?? uri}:${takenAt ?? 0}`,
-        }}
-        style={[styles.image, styles.imageLayer]}
-        contentFit="cover"
-        recyclingKey={uri}
-        cachePolicy="memory-disk"
-        transition={0}
-        onLoad={handleImageEnd}
-        onError={handleImageEnd}
-      />
-    </>
-  );
-});
-
-const PhotoGridCell = React.memo(function PhotoGridCell({
-  item,
-  index,
-  skeletonTranslateX,
-  onPress,
-  onReady,
-  checked,
-  onSelect,
-}: PhotoGridCellProps) {
-  return (
-    <Pressable
-      style={styles.imageContainer}
-      accessibilityRole={checked === undefined ? "button" : "checkbox"}
-      accessibilityState={{ checked }}
-      onLongPress={
-        item.assetId && onSelect ? () => onSelect(item.assetId!) : undefined
-      }
-      onPress={() => {
-        if (checked === undefined) onPress(item, index);
-        else if (item.assetId) onSelect?.(item.assetId);
-      }}
-    >
-      <View style={styles.imageFrame}>
-        <PhotoThumbnail
-          uri={item.uri}
-          assetId={item.assetId}
-          takenAt={item.takenAt}
-          onReady={onReady}
-          skeletonTranslateX={skeletonTranslateX}
-        />
-        {checked !== undefined && (
-          <View
-            pointerEvents="none"
-            style={[styles.selectionCheck, checked && styles.selectionChecked]}
-          >
-            {checked && <Ionicons name="checkmark" size={13.5} color="#fff" />}
-          </View>
-        )}
-      </View>
-    </Pressable>
-  );
-});
-
-/* 2026.10.12 고정 크기 그리드이므로 getItemLayout으로 측정 비용을 제거 by Claude */
-const GRID_ROW_HEIGHT = imageWidth + imageMargin * 2;
-const GRID_PADDING = 8;
-
-const GRID_LAYOUT = {
-  padding: GRID_PADDING,
-  margin: imageMargin,
-  rowHeight: GRID_ROW_HEIGHT,
-  columns: numColumns,
-};
-// Leave two viewports for the page query, cell mounting and native decoding.
-const GRID_END_THRESHOLD = 2;
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -508,6 +284,7 @@ export default function HomeScreen() {
   // ---- 사진 목록/페이지네이션 ----
   const [photos, setPhotos] = useState<Photo[]>([]); // 화면에 뿌릴 가공된 데이터 (위치 필터 적용 후)
   const [gridRevision, setGridRevision] = useState(0);
+  const gridWarmup = useRef<GridWarmupHandle>(null);
   const [photosAll, setPhotosAll] = useState<Photo[]>([]); // 날짜/시간 기준 원본 사진
   const [endCursor, setEndCursor] = useState<string | null>(null); // MediaLibrary가 돌려주는 다음 페이지 커서 문자열
   const [hasNextPage, setHasNextPage] = useState<boolean>(true); // 다음 페이지 있는지 여부
@@ -515,10 +292,6 @@ export default function HomeScreen() {
   const [viewerVisible, setViewerVisible] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [viewerPhotoUris, setViewerPhotoUris] = useState<string[]>([]);
-  /* 2026.04.22 썸네일 리스트는 경량 URI를 유지하고 상세 뷰어에서만 고해상도 URI를 점진 교체하기 위해 뷰어 전용 URI 맵 상태를 추가 by June */
-  const [viewerDetailUriMap, setViewerDetailUriMap] = useState<
-    Record<string, string>
-  >({});
   /* 2026.04.28 썸네일 단계에서 ph:// 로더 충돌을 줄이기 위해 표시용 URI 캐시를 별도로 유지하도록 추가 by June */
   const [displayUriMap, setDisplayUriMap] = useState<Record<string, string>>(
     {},
@@ -535,6 +308,8 @@ export default function HomeScreen() {
   const [emptyMessage, setEmptyMessage] = useState<TranslationKey | null>(null);
   const [didInitialLoad, setDidInitialLoad] = useState(false);
   const [hasPhotoAccess, setHasPhotoAccess] = useState<boolean | null>(null);
+  const coordBackfillRunningRef = useRef(false);
+  const placeBackfillRunningRef = useRef(false);
   const requestInFlightRef = useRef(false);
   const initialLoadStartedRef = useRef(false);
   /* 2026.05.28 사진 로딩/필터 변경 요청이 서로 덮어쓰지 않도록 최신 요청 ID와 pending reload를 추적 by June */
@@ -565,31 +340,9 @@ export default function HomeScreen() {
     enabled: false,
     after: null,
   });
-  type DateTimeCoverageEntry = {
-    dateStartMs: number;
-    dateEndNextMs: number;
-    timeStart: number;
-    timeEnd: number;
-    photos: Photo[];
-    fullyLoaded: boolean;
-    updatedAt: number;
-  };
-  const lastLoadedBaseFilterRef = useRef<FilterState | null>(null);
-  const lastLoadedBaseFullyLoadedRef = useRef(false);
-  const loadedDateTimeCoverageRef = useRef<DateTimeCoverageEntry[]>([]);
   const [filterLoading, setFilterLoading] = useState(false);
   const [appendLoading, setAppendLoading] = useState(false);
   /** 2026.03.26 By June */
-
-  // ImageViewing 에 넘길 images 배열 (형식: { uri: string }[])
-  const viewerImages = useMemo(
-    /* 2026.04.22 상세 진입 후 해상도 보강된 URI가 있으면 뷰어에서 우선 사용하도록 병합해 썸네일/상세 로딩 경로를 분리하기 위해 수정 by June */
-    () =>
-      viewerPhotoUris.map((uri) => ({
-        uri: viewerDetailUriMap[uri] ?? displayUriMap[uri] ?? uri,
-      })),
-    [displayUriMap, viewerDetailUriMap, viewerPhotoUris],
-  );
 
   const photosRef = useRef<Photo[]>(photos);
   const photosAllRef = useRef<Photo[]>(photosAll);
@@ -671,24 +424,26 @@ export default function HomeScreen() {
     mediaKinds: [...ALL_MEDIA_KINDS],
   });
   const filterRef = useRef<FilterState>(filter);
-  const mediaKindCacheSignature = useCallback(
-    (f: FilterState) =>
-      JSON.stringify([
-        dayStartMs(f.dateStart),
-        dayEndNextMs(f.dateEnd),
-        f.timeStart,
-        f.timeEnd,
-        f.countries,
-        f.cities,
-      ]),
-    [],
+  const {
+    mediaKindCacheSignature,
+    matchingFilterKey,
+    currentDateTimeFilterSignature,
+    currentDateRangeDayCount,
+  } = useFilterKeys(filter);
+  const activeMatchingFilterKey = useMemo(
+    () => matchingFilterKey(filter),
+    [matchingFilterKey, filter],
   );
-  const matchingFilterKey = useCallback(
-    (f: FilterState) =>
-      `${mediaKindCacheSignature(f)}|${mediaKindsKey(f.mediaKinds)}`,
-    [mediaKindCacheSignature],
-  );
-  const activeMatchingFilterKey = matchingFilterKey(filter);
+  const {
+    lastLoadedBaseFilterRef,
+    lastLoadedBaseFullyLoadedRef,
+    loadedDateTimeCoverageRef,
+    buildBaseDateTimeFilter,
+    isDateTimeCoverageTimeCompatible,
+    markLoadedBaseRange,
+    loadAllPhotosFromDbForDateTime,
+    pageKeyFor,
+  } = usePhotoCoverage(photosAllRef, matchingFilterKey);
   const clearMatchingCountIndicator = useCallback(() => {
     const request = matchingCountRequestRef.current;
     if (!request) return;
@@ -795,17 +550,10 @@ export default function HomeScreen() {
     filterRef.current = filter;
   }, [filter]);
 
-  const lastDeclinedLocationSearchSignatureRef = useRef<string | null>(null);
-  const lastPreparedLocationSearchSignatureRef = useRef<string | null>(null);
-  /* 2026.10.18 적응형 자동 시작이 같은 필터에서 반복 실행되지 않도록 하는 가드 by Claude */
-  const autoStartedSearchSignatureRef = useRef<string | null>(null);
   /* 2026.10.19 장소 목록 갱신 함수는 아래에서 정의되므로(TDZ) ref로 간접 호출 by Claude */
   const refreshDbPlaceOptionsRef = useRef<() => void>(() => {});
   /* 2026.10.19 표시 라벨 → 해당 장소가 가질 수 있는 모든 도시명(정밀/근사) by Claude */
   const cityAliasesRef = useRef<Record<string, string[]>>({});
-  /* 2026.10.19 준비 루틴이 실제로 실행 중인지 추적 by Claude */
-  const searchRunInFlightRef = useRef(false);
-  const locationSearchResumeSignatureRef = useRef<string | null>(null);
   /* 2026.06.23 해금 상태를 공용 리워드 게이트로 통합 — 광고 시청 시 모든 기능이 2시간 해금되고 위치 검색 게이트도 같은 해금을 공유 by yen */
   const {
     locationUnlockedUntil: earnedLocationUnlockedUntil,
@@ -822,196 +570,11 @@ export default function HomeScreen() {
       };
     }, []),
   );
-  /* 2026.10.19 재무장마다 증가하는 nonce — 상태값이 그대로(예: 이미 search-prompt)면
-     자동 시작 effect가 다시 돌지 않아 Search가 아무 일도 하지 않는 경우가 생긴다 by Claude */
-  const [locationSearchArmNonce, setLocationSearchArmNonce] = useState(0);
-  const [locationSearchWorkflowStatus, setLocationSearchWorkflowStatus] =
-    useState<LocationSearchWorkflowStatus>("idle");
-  const [locationSearchEntryPoint, setLocationSearchEntryPoint] =
-    useState<LocationSearchEntryPoint | null>(null);
-  const [deferredLocationFeatureOpen, setDeferredLocationFeatureOpen] =
-    useState<DeferredLocationFeatureOpen>(null);
-  const [locationFilterOpenToken, setLocationFilterOpenToken] = useState(0);
-  const [mapOpenToken, setMapOpenToken] = useState(0);
-  const [locationSearchProgressPercent, setLocationSearchProgressPercent] =
-    useState(0);
-  const [locationSearchProgressTotal, setLocationSearchProgressTotal] =
-    useState(0);
-  const [locationSearchEstimatedSeconds, setLocationSearchEstimatedSeconds] =
-    useState(0);
   const [locationSearchTargetTotalCount, setLocationSearchTargetTotalCount] =
     useState<number | null>(null);
-  const [locationSearchPhaseText, setLocationSearchPhaseText] =
-    useState<TranslationKey>("locationSearchPreparing");
-  const [appStateStatus, setAppStateStatus] = useState<AppStateStatus>(
-    AppState.currentState,
-  );
-  const previousDateTimeFilterSignatureRef = useRef<string | null>(null);
-  const locationSearchRunTokenRef = useRef(0);
-  const pendingLocationSearchPromptSignatureRef = useRef<string | null>(null);
-  const locationSearchProgressTimerRef = useRef<ReturnType<
-    typeof setInterval
-  > | null>(null);
-  const locationSearchCompletionTimerRef = useRef<ReturnType<
-    typeof setTimeout
-  > | null>(null);
   const reloadPhotosForFilterRef = useRef<() => Promise<void>>(async () => {});
   /* 2026.06.09 날짜 변경 후 팝업 응답 시점에 최신 재조회 함수를 안전하게 호출할 수 있도록 ref 선언을 앞당겨 TDZ를 제거 by June */
   const pendingTargetFilter = useRef<FilterState | null>(null);
-
-  const buildDateTimeFilterSignature = useCallback(
-    (currentFilter: FilterState) =>
-      JSON.stringify({
-        dateStart: currentFilter.dateStart.toISOString().slice(0, 10),
-        dateEnd: currentFilter.dateEnd.toISOString().slice(0, 10),
-        timeStart: currentFilter.timeStart,
-        timeEnd: currentFilter.timeEnd,
-      }),
-    [],
-  );
-
-  const currentDateTimeFilterSignature = useMemo(
-    () => buildDateTimeFilterSignature(filter),
-    [buildDateTimeFilterSignature, filter],
-  );
-  /* 2026.11.08 워치독 타이머를 다시 걸지 않고 최신 값을 읽기 위한 ref by yen */
-  const currentDateTimeFilterSignatureRef = useRef(
-    currentDateTimeFilterSignature,
-  );
-  currentDateTimeFilterSignatureRef.current = currentDateTimeFilterSignature;
-  const deferredLocationFeatureOpenRef = useRef(deferredLocationFeatureOpen);
-  deferredLocationFeatureOpenRef.current = deferredLocationFeatureOpen;
-
-  const getDateRangeDayCountInclusive = useCallback(
-    (currentFilter: FilterState) => {
-      const days = differenceInCalendarDays(
-        currentFilter.dateEnd,
-        currentFilter.dateStart,
-      );
-      // For overnight filters, the final morning belongs to the previous day's search window.
-      return days + (currentFilter.timeStart > currentFilter.timeEnd ? 0 : 1);
-    },
-    [],
-  );
-
-  const currentDateRangeDayCount = useMemo(
-    () => getDateRangeDayCountInclusive(filter),
-    [filter, getDateRangeDayCountInclusive],
-  );
-  const buildBaseDateTimeFilter = useCallback(
-    (currentFilter: FilterState): FilterState => ({
-      dateStart: new Date(currentFilter.dateStart),
-      dateEnd: new Date(currentFilter.dateEnd),
-      timeStart: currentFilter.timeStart,
-      timeEnd: currentFilter.timeEnd,
-      countries: [],
-      cities: [],
-      /* 2026.11.04 기준 범위는 사진/스크린샷 구분 없이 적재하고 표시 단계에서 거름 by yen */
-      mediaKinds: [...ALL_MEDIA_KINDS],
-    }),
-    [],
-  );
-  const isDateTimeCoverageTimeCompatible = useCallback(
-    (
-      coverageFilter: Pick<FilterState, "timeStart" | "timeEnd">,
-      currentFilter: FilterState,
-    ) =>
-      (coverageFilter.timeStart === 0 && coverageFilter.timeEnd === 1439) ||
-      (coverageFilter.timeStart === currentFilter.timeStart &&
-        coverageFilter.timeEnd === currentFilter.timeEnd),
-    [],
-  );
-  const mergeDateTimeCoverageEntries = useCallback(
-    (entries: DateTimeCoverageEntry[]) => {
-      const dedupedAndSorted = entries
-        .filter(
-          (entry) =>
-            entry.fullyLoaded &&
-            Number.isFinite(entry.dateStartMs) &&
-            Number.isFinite(entry.dateEndNextMs) &&
-            entry.dateStartMs < entry.dateEndNextMs,
-        )
-        .sort((a, b) => {
-          if (a.timeStart !== b.timeStart) return a.timeStart - b.timeStart;
-          if (a.timeEnd !== b.timeEnd) return a.timeEnd - b.timeEnd;
-          if (a.dateStartMs !== b.dateStartMs)
-            return a.dateStartMs - b.dateStartMs;
-          return a.dateEndNextMs - b.dateEndNextMs;
-        });
-
-      const merged: DateTimeCoverageEntry[] = [];
-
-      for (const entry of dedupedAndSorted) {
-        const current = merged[merged.length - 1];
-        if (
-          current &&
-          current.timeStart === entry.timeStart &&
-          current.timeEnd === entry.timeEnd &&
-          current.dateEndNextMs >= entry.dateStartMs
-        ) {
-          current.dateStartMs = Math.min(
-            current.dateStartMs,
-            entry.dateStartMs,
-          );
-          current.dateEndNextMs = Math.max(
-            current.dateEndNextMs,
-            entry.dateEndNextMs,
-          );
-          current.photos = sortPhotosForDisplay(
-            dedupePhotosByUri([...current.photos, ...entry.photos]),
-          );
-          current.updatedAt = Math.max(current.updatedAt, entry.updatedAt);
-          continue;
-        }
-
-        merged.push({ ...entry });
-      }
-
-      return merged;
-    },
-    [],
-  );
-  const cloneBaseFilterState = useCallback(
-    (currentFilter: FilterState) => buildBaseDateTimeFilter(currentFilter),
-    [buildBaseDateTimeFilter],
-  );
-  const markLoadedBaseRange = useCallback(
-    (currentFilter: FilterState, fullyLoaded: boolean) => {
-      /* 2026.10.19 장소 필터가 걸린 결과는 그 날짜 범위의 '전부'가 아니다. 그대로 커버리지로
-         기록하면 이후 같은 날짜 범위를 메모리에서 재사용할 때(인덱스 미완성 구간에서만 쓰는 경로)
-         장소로 걸러진 일부가 전체인 것처럼 쓰인다 by Claude */
-      /* 2026.11.08 Photos/Screenshots만 읽은 결과도 그 범위의 '전부'가 아니므로 같은 이유로 기록하지 않음 by yen */
-      if (
-        currentFilter.countries.length > 0 ||
-        currentFilter.cities.length > 0 ||
-        !isAllMediaKinds(currentFilter.mediaKinds) ||
-        currentFilter.timeStart > currentFilter.timeEnd
-      ) {
-        lastLoadedBaseFilterRef.current = null;
-        lastLoadedBaseFullyLoadedRef.current = false;
-        return;
-      }
-      lastLoadedBaseFilterRef.current = cloneBaseFilterState(currentFilter);
-      lastLoadedBaseFullyLoadedRef.current = fullyLoaded;
-      if (fullyLoaded) {
-        const nextCoverage: DateTimeCoverageEntry = {
-          dateStartMs: dayStartMs(currentFilter.dateStart),
-          dateEndNextMs: dayEndNextMs(currentFilter.dateEnd),
-          timeStart: currentFilter.timeStart,
-          timeEnd: currentFilter.timeEnd,
-          photos: sortPhotosForDisplay(dedupePhotosByUri(photosAllRef.current)),
-          fullyLoaded,
-          updatedAt: Date.now(),
-        };
-
-        loadedDateTimeCoverageRef.current = mergeDateTimeCoverageEntries([
-          ...loadedDateTimeCoverageRef.current,
-          nextCoverage,
-        ]);
-      }
-    },
-    [cloneBaseFilterState, mergeDateTimeCoverageEntries],
-  );
 
   const currentSearchTargetCount = useMemo(() => {
     if (
@@ -1223,6 +786,7 @@ export default function HomeScreen() {
       return Math.max(4, Math.min(fallbackEstimate, estimated));
     },
     [
+      lastLoadedBaseFilterRef,
       currentDateRangeDayCount,
       currentSearchTargetCount,
       estimateLocationSearchSeconds,
@@ -1235,185 +799,6 @@ export default function HomeScreen() {
     () => estimateIncrementalLocationSearchSeconds(filter),
     [estimateIncrementalLocationSearchSeconds, filter],
   );
-
-  const clearLocationSearchProgressTimer = useCallback(() => {
-    if (locationSearchProgressTimerRef.current) {
-      clearInterval(locationSearchProgressTimerRef.current);
-      locationSearchProgressTimerRef.current = null;
-    }
-  }, []);
-
-  const clearLocationSearchCompletionTimer = useCallback(() => {
-    if (locationSearchCompletionTimerRef.current) {
-      clearTimeout(locationSearchCompletionTimerRef.current);
-      locationSearchCompletionTimerRef.current = null;
-    }
-  }, []);
-
-  const locationSearchPhaseLabels = useMemo(
-    () =>
-      ({
-        preparing: "locationSearchPreparing",
-        permission: "locationSearchPermission",
-        target: "locationSearchTarget",
-        db: "locationSearchDb",
-        sort: "locationSearchSort",
-        enrich: "locationSearchEnrich",
-        thumbnail: "locationSearchThumbnail",
-        apply: "locationSearchApply",
-      }) as const,
-    [],
-  );
-
-  const showLocationSearchPhaseText = useCallback(
-    async (nextPhase: TranslationKey) => {
-      /* 2026.10.11 단계 문구당 최소 140ms 노출 대기가 검색당 ~1초의 인위적 지연을 만들어 제거 —
-         문구가 빨리 지나가는 것은 검색이 빠르다는 뜻이므로 허용. 렌더 양보용 yield만 유지 by Claude */
-      setLocationSearchPhaseText(nextPhase);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    },
-    [],
-  );
-
-  const resetLocationSearchProgress = useCallback(() => {
-    clearLocationSearchProgressTimer();
-    clearLocationSearchCompletionTimer();
-    setLocationSearchProgressPercent(0);
-    setLocationSearchProgressTotal(0);
-    setLocationSearchEstimatedSeconds(0);
-    setLocationSearchPhaseText(locationSearchPhaseLabels.preparing);
-  }, [
-    clearLocationSearchCompletionTimer,
-    clearLocationSearchProgressTimer,
-    locationSearchPhaseLabels.preparing,
-  ]);
-
-  const openDeferredLocationFeature = useCallback(
-    (entryPoint: DeferredLocationFeatureOpen) => {
-      if (!entryPoint) return;
-      if (entryPoint === "location-filter") {
-        setLocationFilterOpenToken((prev) => prev + 1);
-        return;
-      }
-      if (entryPoint === "map") {
-        setMapOpenToken((prev) => prev + 1);
-      }
-    },
-    [],
-  );
-
-  // The committed filter effects own the estimate and the indexed place query.
-  const armLocationSearchWorkflowForFilter = useCallback(() => {
-    lastDeclinedLocationSearchSignatureRef.current = null;
-    lastPreparedLocationSearchSignatureRef.current = null;
-    locationSearchResumeSignatureRef.current = null;
-    pendingLocationSearchPromptSignatureRef.current = null;
-    /* 2026.10.19 자동 시작 가드도 함께 초기화 — 그러지 않으면 같은 필터로 재무장될 때
-         (앱 복귀/재진입 등) 자동 시작이 막혀 search-prompt 상태로 멈춘 채 아무 것도 진행되지 않음.
-         무한 반복 방지는 실패 시 declined 표시가 담당하므로 안전 by Claude */
-    autoStartedSearchSignatureRef.current = null;
-    setLocationSearchEntryPoint(null);
-    setDeferredLocationFeatureOpen(null);
-    setLocationSearchWorkflowStatus("search-prompt");
-    /* 상태가 같은 값으로 재설정돼도 자동 시작 effect가 반드시 한 번 더 돌게 한다 by Claude */
-    setLocationSearchArmNonce((nonce) => nonce + 1);
-  }, []);
-
-  /* 2026.06.23 해금 상태 로드/만료 정리는 RewardGateProvider로 이동(통합) by yen */
-
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (nextState) => {
-      setAppStateStatus(nextState);
-    });
-
-    return () => {
-      subscription.remove();
-    };
-  }, []);
-
-  useEffect(() => {
-    const previousSignature = previousDateTimeFilterSignatureRef.current;
-    if (
-      previousSignature &&
-      previousSignature !== currentDateTimeFilterSignature
-    ) {
-      /* 2026.06.09 날짜/시간 조건이 실제로 바뀌면 같은 세션에서도 이전 거절/완료 상태를 새 범위에 재사용하지 않도록 초기화 by June */
-      lastDeclinedLocationSearchSignatureRef.current = null;
-      lastPreparedLocationSearchSignatureRef.current = null;
-      locationSearchResumeSignatureRef.current = null;
-      armLocationSearchWorkflowForFilter();
-    }
-    previousDateTimeFilterSignatureRef.current = currentDateTimeFilterSignature;
-  }, [armLocationSearchWorkflowForFilter, currentDateTimeFilterSignature]);
-
-  useEffect(() => {
-    if (appStateStatus === "active") return;
-    if (locationSearchWorkflowStatus !== "preparing") return;
-
-    /* 2026.06.09 백그라운드 진입 시 강행하지 않고 현재 날짜 시그니처의 재개 포인트만 남겨 복귀 후 이어갈 수 있게 준비 by June */
-    locationSearchResumeSignatureRef.current = currentDateTimeFilterSignature;
-    locationSearchRunTokenRef.current += 1;
-    clearLocationSearchProgressTimer();
-    setLocationSearchWorkflowStatus("idle");
-  }, [
-    appStateStatus,
-    clearLocationSearchProgressTimer,
-    currentDateTimeFilterSignature,
-    locationSearchWorkflowStatus,
-  ]);
-
-  useEffect(() => {
-    if (locationSearchWorkflowStatus === "idle") return;
-    console.log("[LocationSearchWorkflow]", {
-      status: locationSearchWorkflowStatus,
-      entryPoint: locationSearchEntryPoint,
-      signature: currentDateTimeFilterSignature,
-    });
-  }, [
-    currentDateTimeFilterSignature,
-    locationSearchEntryPoint,
-    locationSearchWorkflowStatus,
-  ]);
-
-  useEffect(() => {
-    if (!didInitialLoad) return;
-    if (locationSearchWorkflowStatus !== "idle") return;
-    const hasPendingPrompt =
-      pendingLocationSearchPromptSignatureRef.current ===
-      currentDateTimeFilterSignature;
-    if (!hasPendingPrompt && (initialLoading || filterLoading)) return;
-    if (hasPendingPrompt) {
-      pendingLocationSearchPromptSignatureRef.current = null;
-      setLocationSearchEntryPoint(null);
-      setDeferredLocationFeatureOpen(null);
-      setLocationSearchWorkflowStatus("search-prompt");
-      return;
-    }
-    if (
-      lastPreparedLocationSearchSignatureRef.current ===
-        currentDateTimeFilterSignature ||
-      lastDeclinedLocationSearchSignatureRef.current ===
-        currentDateTimeFilterSignature
-    ) {
-      return;
-    }
-
-    setLocationSearchEntryPoint(null);
-    setDeferredLocationFeatureOpen(null);
-    setLocationSearchWorkflowStatus("search-prompt");
-  }, [
-    currentDateTimeFilterSignature,
-    didInitialLoad,
-    filterLoading,
-    initialLoading,
-    locationSearchWorkflowStatus,
-  ]);
-
-  useEffect(() => {
-    return () => {
-      clearLocationSearchProgressTimer();
-    };
-  }, [clearLocationSearchProgressTimer]);
 
   const formatFilterForLog = useCallback((currentFilter: FilterState) => {
     return {
@@ -1586,179 +971,11 @@ export default function HomeScreen() {
     };
   }, [clearSlideshowTimer]);
 
-  /* 2026.09.02 사진 단위 직렬 처리(좌표조회→캐시조회→지오코딩 각각 N회)를 geo-key 단위로 재구성 —
-     좌표 복구는 제한 병렬, 캐시는 1회 배치 조회, 지오코딩은 고유 키에만 수행. 시그니처/반환 형태는 기존과 동일 by Claude */
-  const imagesWithLocation = useCallback(async function imagesWithLocation(
-    images: any[],
-  ) {
-    const geocodeStartedAt = Date.now();
-    const precision = 2; // 좌표 라운딩 자릿수(2 ≈ ~1km)
-
-    type Place = { country: string | null; city: string | null };
-    type Coord = { latitude: number; longitude: number };
-
-    /* 1단계: 좌표 확보 — 이미 있는 좌표는 그대로, 없는 사진만 제한 병렬(6)로 상세조회 */
-    const resolvedCoords: (Coord | null)[] = new Array(images.length).fill(
-      null,
-    );
-    const recoveryIndices: number[] = [];
-
-    images.forEach((img, index) => {
-      const loc = img.location;
-      if (loc) {
-        const latitude = Number(loc.latitude);
-        const longitude = Number(loc.longitude);
-        if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-          resolvedCoords[index] = { latitude, longitude };
-          return;
-        }
-      }
-      /* 2026.10.12 이미 조회가 끝난(GPS 없음으로 확인된) 사진은 매 검색마다 재조회하지 않음 by Claude */
-      if (typeof img.uri === "string" && !img.coordsChecked) {
-        recoveryIndices.push(index);
-      }
-    });
-
-    /* 2026.10.04 복구한 좌표를 DB에 영속화해 같은 사진의 복구 비용을 평생 1회로 제한 by Claude */
-    const recoveredCoordRows: {
-      assetId: string;
-      latitude: number;
-      longitude: number;
-    }[] = [];
-
-    if (recoveryIndices.length > 0) {
-      const RECOVERY_CONCURRENCY = 6;
-      let cursor = 0;
-      const workers = Array.from(
-        { length: Math.min(RECOVERY_CONCURRENCY, recoveryIndices.length) },
-        async () => {
-          while (cursor < recoveryIndices.length) {
-            const index = recoveryIndices[cursor];
-            cursor += 1;
-            const img = images[index];
-            try {
-              // 2026-05-12: location이 비어 있으면 ph:// URI로 좌표를 보강해 위치 필터 적용 시 모든 사진이 사라지는 버그 수정 by yen
-              const targetAssetId = img.assetId ?? getAssetIdFromPhUri(img.uri);
-              /* 2026.10.04 위치 메타만 필요하므로 iCloud 원본 다운로드 방지 by Claude */
-              const info = targetAssetId
-                ? await MediaLibrary.getAssetInfoAsync(targetAssetId, {
-                    shouldDownloadFromNetwork: false,
-                  })
-                : await MediaLibrary.getAssetInfoAsync(img.uri as any, {
-                    shouldDownloadFromNetwork: false,
-                  });
-              if (info?.location) {
-                const latitude = Number(info.location.latitude);
-                const longitude = Number(info.location.longitude);
-                if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-                  resolvedCoords[index] = { latitude, longitude };
-                  if (typeof targetAssetId === "string" && targetAssetId) {
-                    recoveredCoordRows.push({
-                      assetId: targetAssetId,
-                      latitude,
-                      longitude,
-                    });
-                  }
-                }
-              }
-            } catch {}
-          }
-        },
-      );
-      await Promise.all(workers);
-
-      if (recoveredCoordRows.length > 0) {
-        /* 검색을 막지 않도록 fire-and-forget — 실패해도 다음 검색에서 재복구됨 */
-        void updatePhotoCoordinatesByAssetIds(recoveredCoordRows)
-          .then(() => refreshDbPlaceOptionsRef.current())
-          .catch((error) =>
-            console.log("location coordinate write error:", error),
-          );
-      }
-    }
-
-    /* 2단계: geo-key로 그룹핑 — 여행 사진 수백 장이 보통 5~8개 키로 수렴 */
-    const keyByIndex: (string | null)[] = new Array(images.length).fill(null);
-    const coordByKey = new Map<string, Coord>();
-    resolvedCoords.forEach((coord, index) => {
-      if (!coord) return;
-      const key = `${coord.latitude.toFixed(precision)},${coord.longitude.toFixed(precision)}`;
-      keyByIndex[index] = key;
-      if (!coordByKey.has(key)) coordByKey.set(key, coord);
-    });
-
-    /* 2026.10.04 국가는 오프라인 폴리곤 판별을 우선 사용(µs, 오프라인 동작) — 과거 캐시/지오코더의
-       상이한 국가 표기가 섞이지 않도록 키 단위로 먼저 계산해 모든 경로에서 덮어씀 by Claude */
-    const polygonCountryByKey = new Map<string, string | null>();
-    /* 2026.10.12 같은 레이캐스트 1회로 국가명과 근사 도시를 함께 계산 by Claude */
-    const approxCityByKey = new Map<string, string | null>();
-    for (const [key, coord] of coordByKey) {
-      const code = lookupCountryCode(coord.latitude, coord.longitude);
-      polygonCountryByKey.set(key, code ? countryDisplayName(code) : null);
-      approxCityByKey.set(
-        key,
-        code
-          ? approxCityForCoords(coord.latitude, coord.longitude, code)
-          : null,
-      );
-    }
-
-    /* 2026.10.19 지오코드 캐시(과거 온라인 조회 결과)는 더 이상 사용하지 않는다.
-       일부 사진만 정밀 현지화 이름('수원시')을 갖고 나머지는 근사 이름('Suwon')을 갖게 되어
-       같은 장소가 목록에 두 번 나오던 문제가 생기므로, 도시는 오프라인 테이블로 통일 by Claude */
-    const placeByKey = new Map<string, Place>();
-    const dbCacheHits = 0;
-
-    /* 2026.10.19 4단계: 도시/국가를 오프라인 데이터로만 채운다.
-       (온라인 역지오코딩·캐시 업서트·작업 큐 적재는 모두 제거 — PicQly-T와 동일) by Claude */
-    for (const [key] of coordByKey) {
-      if (placeByKey.has(key)) continue;
-      placeByKey.set(key, {
-        country: polygonCountryByKey.get(key) ?? null,
-        city: approxCityByKey.get(key) ?? null,
-      });
-    }
-
-    const photosWithCoords = resolvedCoords.filter(Boolean).length;
-
-    /* 5단계: 키 결과를 사진에 매핑(순수 JS) */
-    const updated = images.map((img, index) => {
-      const key = keyByIndex[index];
-      const coord = resolvedCoords[index];
-      if (!key || !coord) {
-        return { ...img, country: null, city: null };
-      }
-      const place = placeByKey.get(key) ?? { country: null, city: null };
-      /* 2026.05.27 ph:// 폴백으로 복구한 좌표(imgLocation)를 결과 photo에 반영 — 그래야 ShowOnMap이 마커를 표시할 수 있음 by yen */
-      return {
-        ...img,
-        location: coord,
-        cityApprox: approxCityByKey.get(key) ?? img.cityApprox,
-        ...place,
-      };
-    });
-
-    /* 2026.04.22 위치 보강 처리 시간을 기록해 다음 최적화 근거를 확보하기 위해 계측을 추가 by June
-       (2026.09.02 memoryCacheHits는 키 그룹핑으로 흡수된 중복 사진 수를 의미하도록 재정의 by Claude)
-       (2026.10.19 온라인 역지오코딩 제거로 reverseLookups/queuedJobs 항목은 삭제 by Claude) */
-    recordPerfMetric(
-      "home.images_with_location.ms",
-      Date.now() - geocodeStartedAt,
-      {
-        context: {
-          inputCount: images.length,
-          memoryCacheHits: Math.max(0, photosWithCoords - coordByKey.size),
-          dbCacheHits,
-          polygonResolved: [...polygonCountryByKey.values()].filter(Boolean)
-            .length,
-        },
-        logEvery: 2,
-      },
-    );
-
-    return updated;
-  }, []);
-
+  const imagesWithLocation = useCallback(
+    (images: Photo[]) =>
+      enrichPhotoLocations(images, () => refreshDbPlaceOptionsRef.current()),
+    [],
+  );
   /* 2026.10.19 DB 경로가 위치 조건을 이미 SQL로 처리했으면 JS에서 다시 거르지 않는다.
      (MediaLibrary 폴백으로 들어온 사진은 SQL을 거치지 않았으므로 그때만 JS 필터 적용) by Claude */
   const deriveVisiblePhotos = useCallback(
@@ -1871,227 +1088,32 @@ export default function HomeScreen() {
     return work;
   }, [deriveVisiblePhotos, imagesWithLocation]);
 
-  /* 2026.11.11 runLightweightLocationSearchPreparation(날짜 범위 전체 재적재 + 사진별 GPS 읽기) 제거 — PicQly-T처럼 DB 조회만 사용 by yen */
-
-  const finalizeLocationSearchPreparation = useCallback(
-    (entryPoint: DeferredLocationFeatureOpen | null) => {
-      void (async () => {
-        const runToken = locationSearchRunTokenRef.current;
-        /* 2026.11.11 진행 모달이 숨겨져 있어 100% 애니메이션(최대 0.9초)은 대기만 늘리므로 생략 by yen */
-        if (runToken !== locationSearchRunTokenRef.current) return;
-
-        setLocationSearchProgressPercent(100);
-        void showLocationSearchPhaseText(locationSearchPhaseLabels.apply);
-        locationSearchResumeSignatureRef.current = null;
-        lastPreparedLocationSearchSignatureRef.current =
-          currentDateTimeFilterSignature;
-        lastDeclinedLocationSearchSignatureRef.current = null;
-        clearLocationSearchCompletionTimer();
-        locationSearchCompletionTimerRef.current = setTimeout(() => {
-          setLocationSearchWorkflowStatus("idle");
-          openDeferredLocationFeature(entryPoint);
-          setDeferredLocationFeatureOpen(null);
-          setLocationSearchEntryPoint(null);
-          resetLocationSearchProgress();
-        }, 180);
-      })();
-    },
-    [
-      clearLocationSearchCompletionTimer,
-      currentDateTimeFilterSignature,
-      locationSearchPhaseLabels.apply,
-      openDeferredLocationFeature,
-      resetLocationSearchProgress,
-      showLocationSearchPhaseText,
-    ],
-  );
-
-  const handleLocationSearchConfirm = useCallback(async () => {
-    const runToken = locationSearchRunTokenRef.current + 1;
-    locationSearchRunTokenRef.current = runToken;
-    const deferredEntryPoint = deferredLocationFeatureOpen;
-
-    /* 2026.10.19 실제 준비 작업이 돌고 있는지 표시 — 'preparing'인데 아무도 일하지 않는
-       고착 상태(광고 전후 상태 전환으로 early-return된 경우)를 즉시 구분하기 위함 by Claude */
-    searchRunInFlightRef.current = true;
-    setLocationSearchWorkflowStatus("preparing");
-    setLocationSearchEstimatedSeconds(currentEstimatedLocationSearchSeconds);
-
-    try {
-      await reloadPhotosForFilterRef.current();
-      if (runToken !== locationSearchRunTokenRef.current) return;
-
-      /* 2026.10.19 DB가 필터를 그대로 처리했으면(인덱스/장소 준비 완료) 여기서 끝낸다.
-         이전에는 그 위에 전 범위를 메모리로 끌어올리는 준비 패스를 매번 추가로 돌려서,
-         같은 필터를 다시 선택해도 전체를 다시 적재했다. 페이지 단위 조회만으로 충분하므로
-         추가 패스를 생략해 반복 검색이 즉시 끝나게 함(나머지는 스크롤 시 이어서 로드) by Claude */
-      /* 2026.11.11 PicQly-T처럼 검색은 DB 조회 1회로 끝낸다 — 날짜 범위 전체를 다시 읽고 사진마다 GPS를 읽던
-         추가 준비 패스(runLightweightLocationSearchPreparation)를 제거. 그 패스가 최대 15초 동안
-         위치 시트와 하단 추가 로드를 막았음. 위치는 백그라운드 보강(좌표 → lib/geo)이 DB에 채움 by yen */
-      /* 라벨(도시/국가)은 화면을 막지 않고 캐시 기반으로 뒤따라 채움 */
-      void ensureVisiblePhotosLocationReady();
-      finalizeLocationSearchPreparation(deferredEntryPoint);
-    } catch (error) {
-      if (runToken !== locationSearchRunTokenRef.current) return;
-      /* 2026.10.18 실패 시 같은 시그니처로 즉시 재무장되어 프롬프트/자동시작이 반복되지 않도록 표시.
-         사용자는 필터를 다시 바꾸면 재시도할 수 있음 by Claude */
-      console.log("[LocationSearch] preparation failed", {
-        signature: currentDateTimeFilterSignature,
-        error: String(error),
-      });
-      lastDeclinedLocationSearchSignatureRef.current =
-        currentDateTimeFilterSignature;
-      setLocationSearchWorkflowStatus("idle");
-      resetLocationSearchProgress();
-      /* 2026.11.08 준비가 실패해도 사용자가 연 시트(위치/지도)는 열어 줌 — 이전엔 아무 반응이 없었음 by yen */
-      openDeferredLocationFeature(deferredEntryPoint);
-      setDeferredLocationFeatureOpen(null);
-      setLocationSearchEntryPoint(null);
-    } finally {
-      /* early-return 경로를 포함해 이 실행이 끝났음을 항상 표시 by Claude */
-      searchRunInFlightRef.current = false;
-    }
-  }, [
+  const {
+    appStateStatus,
+    armLocationSearchWorkflowForFilter,
+    handleLocationSearchCancel,
+    handleLocationSearchConfirm,
+    handleLocationSearchDecline,
+    locationFilterOpenToken,
+    locationSearchEstimatedSeconds,
+    locationSearchPhaseLabels,
+    locationSearchPhaseText,
+    locationSearchProgressPercent,
+    locationSearchProgressTotal,
+    locationSearchWorkflowStatus,
+    mapOpenToken,
+    setLocationSearchPhaseText,
+    showLocationSearchPhaseText,
+    shouldShowLocationSearchModal,
+  } = useLocationSearchWorkflow({
     currentDateTimeFilterSignature,
     currentEstimatedLocationSearchSeconds,
-    deferredLocationFeatureOpen,
+    didInitialLoad,
+    initialLoading,
+    filterLoading,
+    reloadPhotosForFilterRef,
     ensureVisiblePhotosLocationReady,
-    finalizeLocationSearchPreparation,
-    openDeferredLocationFeature,
-    resetLocationSearchProgress,
-    reloadPhotosForFilterRef,
-  ]);
-
-  useEffect(() => {
-    if (locationSearchWorkflowStatus !== "search-prompt") return;
-    /* 2026.10.18 같은 필터에서는 자동 시작을 1회로 제한.
-       준비 중 예외가 나면 catch에서 idle로 돌아가고 → 재무장 → 자동 시작이 즉시 반복되어
-       검색이 무한히 재실행되며 앱이 먹통이 되는 문제가 있었음(테스터 리포트) by Claude */
-    if (
-      autoStartedSearchSignatureRef.current === currentDateTimeFilterSignature
-    ) {
-      return;
-    }
-    autoStartedSearchSignatureRef.current = currentDateTimeFilterSignature;
-    void handleLocationSearchConfirm();
-  }, [
-    locationSearchWorkflowStatus,
-    currentDateTimeFilterSignature,
-    /* 2026.10.19 재무장 nonce — 위 주석 참고 by Claude */
-    locationSearchArmNonce,
-    handleLocationSearchConfirm,
-  ]);
-
-  /* 2026.10.19 광고 종료 등으로 앱이 다시 활성화됐을 때, 준비 작업이 돌고 있지 않은데도
-     'preparing'으로 남아 화면이 잠겨 있으면 즉시 해제 — 워치독(15초)을 기다리지 않도록 by Claude */
-  useEffect(() => {
-    if (appStateStatus !== "active") return;
-    if (locationSearchWorkflowStatus !== "preparing") return;
-    if (searchRunInFlightRef.current) return;
-    console.log("[LocationSearch] stale preparing on resume — releasing UI");
-    locationSearchRunTokenRef.current += 1;
-    clearLocationSearchProgressTimer();
-    clearLocationSearchCompletionTimer();
-    setLocationSearchWorkflowStatus("idle");
-    resetLocationSearchProgress();
-    /* 2026.11.08 워치독과 같은 처리 — 기록 없이 풀면 다음 탭이 자동 시작 가드에 막혀 시트가 열리지 않음 by yen */
-    lastDeclinedLocationSearchSignatureRef.current =
-      currentDateTimeFilterSignatureRef.current;
-    openDeferredLocationFeature(deferredLocationFeatureOpenRef.current);
-    setDeferredLocationFeatureOpen(null);
-    setLocationSearchEntryPoint(null);
-  }, [
-    appStateStatus,
-    locationSearchWorkflowStatus,
-    clearLocationSearchProgressTimer,
-    clearLocationSearchCompletionTimer,
-    openDeferredLocationFeature,
-    resetLocationSearchProgress,
-  ]);
-
-  /* 2026.10.19 preparing 고착 방지 워치독 — 광고 시청 후 화면이 멈춘 것처럼 보이던 문제의 안전망.
-     준비 루틴의 runToken 불일치 early-return들이 status를 되돌리지 않아도 여기서 복구된다 by Claude */
-  useEffect(() => {
-    if (locationSearchWorkflowStatus !== "preparing") return;
-    const timer = setTimeout(() => {
-      console.log("[LocationSearch] preparing timed out — releasing UI");
-      locationSearchRunTokenRef.current += 1;
-      clearLocationSearchProgressTimer();
-      clearLocationSearchCompletionTimer();
-      setLocationSearchWorkflowStatus("idle");
-      resetLocationSearchProgress();
-      /* 2026.11.08 시간 초과 시 이 조건의 준비를 '건너뜀'으로 기록 — 기록이 없으면 다음 탭에서
-         자동 시작 가드(같은 조건 1회)에 막혀 search-prompt로 멈추고 위치 시트가 영영 열리지 않았음.
-         사용자가 연 시트는 열어 주고, 위치 라벨은 열린 뒤 백그라운드로 채움 by yen */
-      lastDeclinedLocationSearchSignatureRef.current =
-        currentDateTimeFilterSignatureRef.current;
-      openDeferredLocationFeature(deferredLocationFeatureOpenRef.current);
-      setDeferredLocationFeatureOpen(null);
-      setLocationSearchEntryPoint(null);
-    }, SEARCH_PREPARING_MAX_MS);
-    return () => clearTimeout(timer);
-  }, [
-    locationSearchWorkflowStatus,
-    clearLocationSearchProgressTimer,
-    clearLocationSearchCompletionTimer,
-    openDeferredLocationFeature,
-    resetLocationSearchProgress,
-  ]);
-
-  const handleLocationSearchDecline = useCallback(async () => {
-    locationSearchResumeSignatureRef.current = null;
-    pendingLocationSearchPromptSignatureRef.current = null;
-    lastDeclinedLocationSearchSignatureRef.current =
-      currentDateTimeFilterSignature;
-    setLocationSearchWorkflowStatus("idle");
-    setDeferredLocationFeatureOpen(null);
-    setLocationSearchEntryPoint(null);
-    resetLocationSearchProgress();
-    await reloadPhotosForFilterRef.current();
-  }, [
-    currentDateTimeFilterSignature,
-    reloadPhotosForFilterRef,
-    resetLocationSearchProgress,
-  ]);
-
-  const handleLocationSearchCancel = useCallback(() => {
-    locationSearchRunTokenRef.current += 1;
-    locationSearchResumeSignatureRef.current = null;
-    pendingLocationSearchPromptSignatureRef.current = null;
-    lastDeclinedLocationSearchSignatureRef.current =
-      currentDateTimeFilterSignature;
-    setLocationSearchWorkflowStatus("idle");
-    setDeferredLocationFeatureOpen(null);
-    setLocationSearchEntryPoint(null);
-    resetLocationSearchProgress();
-  }, [currentDateTimeFilterSignature, resetLocationSearchProgress]);
-
-  useEffect(() => {
-    if (appStateStatus !== "active") return;
-    if (locationSearchWorkflowStatus !== "idle") return;
-    if (
-      locationSearchResumeSignatureRef.current !==
-      currentDateTimeFilterSignature
-    ) {
-      return;
-    }
-    if (
-      lastPreparedLocationSearchSignatureRef.current ===
-        currentDateTimeFilterSignature ||
-      lastDeclinedLocationSearchSignatureRef.current ===
-        currentDateTimeFilterSignature
-    ) {
-      return;
-    }
-
-    void handleLocationSearchConfirm();
-  }, [
-    appStateStatus,
-    currentDateTimeFilterSignature,
-    handleLocationSearchConfirm,
-    locationSearchWorkflowStatus,
-  ]);
-
+  });
   /** geocoding 필요 여부 판별 */
   /* 2026.05.06 사용자가 탭/스와이프로 선택한 단일 사진은 즉시 위치를 우선 보강해 체감 지연을 줄이기 위해 추가 by June */
   /* 2026.05.06 선택된 사진은 백그라운드 순서와 무관하게 즉시 위치를 보강해 상세 진입 직후 위치 공백 시간을 줄이기 위해 추가 by June */
@@ -2185,18 +1207,23 @@ export default function HomeScreen() {
     [deriveVisiblePhotos],
   );
 
-  /* 2026.11.30 슬라이드쇼 전용 화면은 장이 바뀔 때 onImageIndexChange를 부르지 않으므로,
-     하단 위치 표시를 위해 현재 장의 위치 보강을 여기서 요청(기존 뷰어 동작과 동일한 효과) by yen */
-  useEffect(() => {
-    if (!slideshowOn) return;
-    const uri = viewerPhotoUris[viewerIndex];
-    if (!uri) return;
-    const photo =
-      photosAllRef.current.find((item) => item.uri === uri) ??
-      photosRef.current.find((item) => item.uri === uri);
-    void prioritizePhotoLocation(photo);
-  }, [prioritizePhotoLocation, slideshowOn, viewerIndex, viewerPhotoUris]);
-
+  const {
+    viewerByUri,
+    currentViewerPhoto,
+    fmtDateTime,
+    viewerLocationText,
+    handleViewerShare,
+  } = useViewerDetails({
+    photosAll,
+    photos,
+    viewerVisible,
+    slideshowVisible,
+    slideshowOn,
+    viewerPhotoUris,
+    viewerIndex,
+    prioritizePhotoLocation,
+    t,
+  });
   /* 2026.05.27 선택 사진의 실제 위치 메타 보유 여부를 즉시 확인하기 위한 진단 로그 헬퍼 추가 by June */
   const debugPhotoLocationMeta = useCallback(async (photo: Photo) => {
     try {
@@ -2548,117 +1575,22 @@ export default function HomeScreen() {
     }
   }, [deriveVisiblePhotos, imagesWithLocation]);
 
-  /* 2026.04.15 iOS에서 ph:// URI를 file://(localUri)로 정규화해 RCTImageURLLoaders 충돌 에러를 회피하기 위해 추가 by June */
-  const resolveDisplayUri = useCallback(async (uri: string) => {
-    if (Platform.OS !== "ios") return uri;
-    if (!uri.startsWith("ph://")) return uri;
-
-    const cached = resolvedUriCacheRef.current.get(uri);
-    if (cached) return cached;
-
-    try {
-      const assetId = getAssetIdFromPhUri(uri);
-      if (!assetId) return uri;
-      const info = await MediaLibrary.getAssetInfoAsync(assetId);
-      const resolved = info?.localUri ?? "";
-      if (!resolved.startsWith("file://")) {
-        return uri;
-      }
-      resolvedUriCacheRef.current.set(uri, resolved);
-      if (resolved !== uri) {
-        void upsertDisplayUriCacheRows([
-          {
-            sourceUri: uri,
-            assetId,
-            displayUri: resolved,
-            updatedAt: Date.now(),
-          },
-        ]).catch((err) => {
-          console.log("[Cache] displayUri persistent save error", err);
-        });
-      }
-      return resolved;
-    } catch (err) {
-      console.log("resolveDisplayUri error:", err);
-      return uri;
-    }
-  }, []);
-
-  /* 2026.04.22 사용자가 사진을 눌렀을 때 해당 항목만 고해상도 URI로 보강해 리스트 전체 변환 없이 상세 품질을 확보하기 위해 뷰어 전용 로더를 추가 by June */
-  const resolveViewerDetailUri = useCallback(
-    async (sourceUri: string) => {
-      const resolved = await resolveDisplayUri(sourceUri);
-      setViewerDetailUriMap((prev) => {
-        if (prev[sourceUri] === resolved) return prev;
-        return { ...prev, [sourceUri]: resolved };
-      });
-    },
-    [resolveDisplayUri],
-  );
-
-  const prepareAndStartSlideshow = useCallback(
-    async (params?: { startIndex?: number; sourceUris?: string[] }) => {
-      const currentUris =
-        params?.sourceUris && params.sourceUris.length > 0
-          ? params.sourceUris
-          : photosRef.current.map((photo) => photo.uri);
-      if (currentUris.length === 0) return;
-
-      const safeIndex = Math.min(
-        Math.max(params?.startIndex ?? 0, 0),
-        currentUris.length - 1,
-      );
-      const sourcePhoto =
-        photosRef.current.find(
-          (photo) => photo.uri === currentUris[safeIndex],
-        ) ?? photosRef.current[safeIndex];
-      await playSlides({
-        currentUris,
-        safeIndex,
-        resolveViewerDetailUri,
-        resolveDisplayUri,
-        onStart: () => {
-          if (sourcePhoto) void prioritizePhotoLocation(sourcePhoto);
-        },
-      });
-    },
-    [
-      playSlides,
-      prioritizePhotoLocation,
-      resolveViewerDetailUri,
-      resolveDisplayUri,
-    ],
-  );
-
-  const handleSlideshow = useCallback(() => {
-    void prepareAndStartSlideshow({
-      /* 2026.11.30 홈 상단 Play는 항상 그리드의 첫 사진부터 시작 — 기존에는 마지막으로 본 사진 위치(viewerIndexRef)가
-         남아 있어 뷰어를 닫고 홈에서 시작해도 그 사진부터 재생됐음. 뷰어의 Play는 보고 있는 사진부터(handleViewerPlayPress) by yen */
-      startIndex: 0,
-    });
-    console.log("Slideshow start");
-
-    void recordAnalyticsEvent("tap_slw_button", {
-      screen_name: "home",
-      slideshow_on: slideshowOn ? 1 : 0,
-      photo_count: photosRef.current.length,
-    });
-  }, [prepareAndStartSlideshow, slideshowOn]);
-  /* 2026.04.22 사진 뷰어 상단 Play 버튼에서 현재 보고 있는 인덱스부터 슬라이드쇼가 시작되도록 전용 핸들러를 추가 by June */
-  const handleViewerPlayPress = useCallback(() => {
-    const startIndex = viewerIndexRef.current ?? 0;
-    void prepareAndStartSlideshow({
-      startIndex,
-      sourceUris: viewerPhotoUris,
-    });
-
-    void recordAnalyticsEvent("tap_slideshow_button_from_viewer", {
-      screen_name: "home",
-      start_index: startIndex,
-      photo_count: photosRef.current.length,
-    });
-  }, [prepareAndStartSlideshow, viewerPhotoUris]);
-
+  const {
+    viewerImages,
+    setViewerDetailUriMap,
+    resolveViewerDetailUri,
+    handleSlideshow,
+    handleViewerPlayPress,
+  } = useViewerPlayback({
+    viewerPhotoUris,
+    displayUriMap,
+    resolvedUriCacheRef,
+    photosRef,
+    viewerIndexRef,
+    playSlides,
+    slideshowOn,
+    prioritizePhotoLocation,
+  });
   /* 2026.10.12 '사진 세트 확정 → 첫 화면 썸네일 20장 페인트 완료'까지의 실제 시간을 계측 —
      남은 지연이 데이터 경로인지 디코드/렌더인지 분리하기 위한 지표 by Claude */
   const thumbnailPaintStartRef = useRef<number | null>(null);
@@ -3056,6 +1988,7 @@ export default function HomeScreen() {
       locationSearchPhaseLabels.db,
       locationSearchPhaseLabels.sort,
       matchingFilterKey,
+      setLocationSearchPhaseText,
       showLocationSearchPhaseText,
       startMatchingCountIndicator,
       buildDbPlaceFilter,
@@ -3111,43 +2044,6 @@ export default function HomeScreen() {
       }
     },
     [buildDbPlaceFilter],
-  );
-
-  const loadAllPhotosFromDbForDateTime = useCallback(
-    async (currentFilter: FilterState) => {
-      const baseFilter = buildBaseDateTimeFilter(currentFilter);
-      const totalCount = await countPhotoMetadataByDateTime({
-        dateStartMs: dayStartMs(baseFilter.dateStart),
-        dateEndNextMs: dayEndNextMs(baseFilter.dateEnd),
-        timeStart: baseFilter.timeStart,
-        timeEnd: baseFilter.timeEnd,
-      });
-
-      if (totalCount <= 0) {
-        return {
-          photos: [] as Photo[],
-          totalCount: 0,
-          isCacheHit: false,
-        };
-      }
-
-      const rows = await queryPhotoMetadataByDateTime({
-        dateStartMs: dayStartMs(baseFilter.dateStart),
-        dateEndNextMs: dayEndNextMs(baseFilter.dateEnd),
-        timeStart: baseFilter.timeStart,
-        timeEnd: baseFilter.timeEnd,
-        limit: totalCount,
-      });
-
-      return {
-        photos: sortPhotosForDisplay(
-          dedupePhotosByUri(mapDbRowsToPhotos(rows)),
-        ),
-        totalCount,
-        isCacheHit: rows.length > 0,
-      };
-    },
-    [buildBaseDateTimeFilter],
   );
 
   const collectAllPhotosForDateTimeRange = useCallback(
@@ -3353,6 +2249,7 @@ export default function HomeScreen() {
       return true;
     },
     [
+      loadedDateTimeCoverageRef,
       deriveVisiblePhotos,
       isDateTimeCoverageTimeCompatible,
       locationSearchPhaseLabels.apply,
@@ -3512,6 +2409,8 @@ export default function HomeScreen() {
       return true;
     },
     [
+      lastLoadedBaseFilterRef,
+      lastLoadedBaseFullyLoadedRef,
       buildBaseDateTimeFilter,
       deriveVisiblePhotos,
       diffDaysDateOnly,
@@ -3584,85 +2483,13 @@ export default function HomeScreen() {
     [ensureLocationPermissionOnce],
   );
 
-  /** 목표 개수 확보까지 반복 fetch 처리 */
-  const collectPhotosForTarget = useCallback(
-    async ({
-      currentFilter,
-      targetCount,
-      startCursor = null,
-      mode,
-    }: {
-      currentFilter: FilterState;
-      targetCount: number;
-      startCursor?: string | null;
-      mode: "initial" | "background" | "append" | "filter-reset";
-    }) => {
-      await showLocationSearchPhaseText(locationSearchPhaseLabels.target);
-      /* 2026.04.22 MediaLibrary 기반 수집 경로의 전체 지연을 계측해 DB 경로 대비 잔여 병목을 비교하기 위해 타이머를 추가 by June */
-      const collectStartedAt = Date.now();
-      const pageStartedAt = Date.now();
-      const result = await fetchAssetsPage({
-        after: startCursor,
-        first: targetCount,
-        createdAfter: dayStartMs(currentFilter.dateStart),
-        createdBefore: dayEndNextMs(currentFilter.dateEnd),
-      });
-
-      const totalCount = result.totalCount ?? 0;
-      const assets = result.assets ?? [];
-      const dateTimeMatched = assets.filter((asset) =>
-        matchesDateTimeFilter(asset, currentFilter),
-      );
-
-      /* 2026.05.26 위치 필터가 활성일 때만 Android에서 per-asset location 보강을 활성화 — 그래야
-       Android에서 country/city 필터링이 실제로 동작 by yen */
-      const needsLocation = shouldUseGeocoding(currentFilter);
-      await showLocationSearchPhaseText(locationSearchPhaseLabels.enrich);
-      let photosChunk = await hydrateAssetsToPhotos(dateTimeMatched, {
-        enrichLocationOnAndroid: needsLocation,
-      });
-
-      if (needsLocation) {
-        photosChunk = await imagesWithLocation(photosChunk);
-      }
-
-      /* 2026.04.22 페이지 처리 시간을 모드/누적건수와 함께 기록해 append/background 튜닝 근거를 확보하기 위해 계측을 추가 by June */
-      recordPerfMetric("home.collect_page.ms", Date.now() - pageStartedAt, {
-        context: {
-          mode,
-          pageCount: 1,
-          collected: photosChunk.length,
-          totalCount,
-        },
-        logEvery: 3,
-      });
-
-      /* 2026.04.22 수집 루프 전체 시간을 기록해 날짜 범위별 체감 지연과의 상관관계를 추적하기 위해 계측을 추가 by June */
-      recordPerfMetric("home.collect_total.ms", Date.now() - collectStartedAt, {
-        context: {
-          mode,
-          pageCount: 1,
-          collected: photosChunk.length,
-          targetCount,
-        },
-        logEvery: 2,
-      });
-
-      return {
-        photos: photosChunk,
-        endCursor: result.endCursor ?? null,
-        hasNextPage: result.hasNextPage,
-        totalCount,
-      };
-    },
-    [
+  const { collectPhotosForTarget, readInitialPage, readAdditionalPage } =
+    usePhotoPageReaders(
+      tryLoadPhotosFromDbForDateTime,
       imagesWithLocation,
-      locationSearchPhaseLabels.enrich,
-      locationSearchPhaseLabels.target,
       showLocationSearchPhaseText,
-    ],
-  );
-
+      locationSearchPhaseLabels,
+    );
   /** 앱 기동 후 초기 진입 시 사진 로드 빠르게 처리 */
   const loadInitialPhotos = useCallback(async () => {
     if (requestInFlightRef.current || initialLoadStartedRef.current) {
@@ -3714,54 +2541,20 @@ export default function HomeScreen() {
     setEmptyMessage(null);
 
     try {
-      /* 2026.10.19 장소 조건을 떼지 않고 그대로 넘긴다 — tryLoadPhotosFromDbForDateTime이
-         국가/도시를 SQL(buildPlaceClause)로 내리므로, 여기서 비우면 DB가 장소를 무시한 채
-         날짜/시간만으로 답하게 된다 by Claude */
-      const initialDbResult = await tryLoadPhotosFromDbForDateTime(
+      const page = await readInitialPage(
         initialFilterForLoad,
         INITIAL_TARGET_COUNT,
-        null,
       );
-
-      let initialBase: Photo[] = [];
-      let nextCursor: string | null = null;
-      let nextHasPage = false;
-
-      if (initialDbResult.usedDb && initialDbResult.photos.length > 0) {
-        initialLoadPath = "db";
-        initialBase = initialDbResult.photos.slice(0, INITIAL_TARGET_COUNT);
-        nextHasPage =
-          initialDbResult.dbHasMore || !initialDbResult.isIndexComplete;
-        dbDateTimePagingRef.current = {
-          enabled: true,
-          after: initialDbResult.nextAfter,
-        };
-        setLocationSearchTargetTotalCount(
-          initialDbResult.totalCount > 0 ? initialDbResult.totalCount : null,
-        );
-      } else {
-        initialLoadPath = "medialibrary";
-        const result = await collectPhotosForTarget({
-          currentFilter: initialFilterForLoad,
-          targetCount: INITIAL_TARGET_COUNT,
-          startCursor: null,
-          mode: "initial",
-        });
-
-        initialBase = sortPhotosForDisplay(
-          dedupePhotosByUri(result.photos),
-        ).slice(0, INITIAL_TARGET_COUNT);
-        nextCursor = result.endCursor ?? null;
-        nextHasPage = result.hasNextPage;
-        dbDateTimePagingRef.current = { enabled: false, after: null };
-        setLocationSearchTargetTotalCount(
-          typeof result.totalCount === "number" && result.totalCount > 0
-            ? result.totalCount
-            : null,
-        );
+      const { initialBase, nextCursor, nextHasPage, initialDbResult } = page;
+      initialLoadPath = page.source;
+      initialHasNextPage = nextHasPage;
+      if (!isLatestPhotoLoad(requestId)) {
+        skipStalePhotoLoad(requestId, "initial medialibrary apply");
+        return;
       }
 
-      initialHasNextPage = nextHasPage;
+      dbDateTimePagingRef.current = page.paging;
+      setLocationSearchTargetTotalCount(page.targetTotal);
       const initial = deriveVisiblePhotos(
         initialBase,
         initialFilterForLoad,
@@ -3776,11 +2569,6 @@ export default function HomeScreen() {
         requestId,
         creationTime: initialBase[0]?.takenAt ?? null,
       });
-      if (!isLatestPhotoLoad(requestId)) {
-        skipStalePhotoLoad(requestId, "initial medialibrary apply");
-        return;
-      }
-
       void hydratePersistedDisplayUriCache(initialBase, "initial-medialibrary");
       setPhotos(initial);
       setPhotosAll(initialBase);
@@ -3833,7 +2621,7 @@ export default function HomeScreen() {
     /* 2026.04.15 loadMorePhotos 선언 순서와의 순환 참조를 피하기 위해 의존성 배열에서 제외하고 기존 동작과 동일하게 후속 로딩을 유지하도록 수정 by June */
   }, [
     beginPhotoLoad,
-    collectPhotosForTarget,
+    readInitialPage,
     deriveVisiblePhotos,
     ensurePhotoPermission,
     hydratePersistedDisplayUriCache,
@@ -3842,7 +2630,7 @@ export default function HomeScreen() {
     defaultRangeStart,
     publishMatchingCount,
     skipStalePhotoLoad,
-    tryLoadPhotosFromDbForDateTime,
+
     didInitialLoad,
   ]);
 
@@ -4091,6 +2879,7 @@ export default function HomeScreen() {
       }
     }
   }, [
+    setViewerDetailUriMap,
     beginPhotoLoad,
     hasNextPage,
     locationSearchPhaseLabels,
@@ -4158,65 +2947,34 @@ export default function HomeScreen() {
           setBackgroundLoading(true);
         }
 
-        let fetchedPhotos: Photo[] = [];
-        let nextCursor: string | null = endCursor;
-        let nextHasPage = false;
-        let sourceLabel: "db" | "medialibrary" = "medialibrary";
         const startedWithDbPagination = dbDateTimePagingRef.current.enabled;
-        let dbMatchingTotal: number | null = null;
-
-        if (startedWithDbPagination) {
-          /* 2026.10.19 이어 읽기도 같은 장소 조건으로 — 비우면 스크롤할 때 다른 나라 사진이
-             다시 섞여 들어온다. 키셋 커서는 (taken_at, asset_id) 기준이라 조건이 같으면 안전 by Claude */
-          const dbResult = await tryLoadPhotosFromDbForDateTime(
-            currentFilter,
-            APPEND_TARGET_COUNT,
-            dbDateTimePagingRef.current.after,
-          );
-          if (!isLatestPhotoLoad(requestId)) {
-            skipStalePhotoLoad(requestId, `${mode} db page`);
-            return;
-          }
-
-          if (dbResult.usedDb) {
-            sourceLabel = "db";
-            dbMatchingTotal = dbResult.matchingTotalCount;
-            fetchedPhotos = dbResult.photos;
-            nextHasPage = dbResult.dbHasMore || !dbResult.isIndexComplete;
-            dbDateTimePagingRef.current = {
-              enabled: true,
-              after: dbResult.nextAfter ?? dbDateTimePagingRef.current.after,
-            };
-            setLocationSearchTargetTotalCount(
-              dbResult.totalCount > 0 ? dbResult.totalCount : null,
-            );
-          } else if (dbResult.isIndexComplete) {
-            setEndCursor(null);
-            setHasNextPage(false);
-            markLoadedBaseRange(currentFilter, true);
-            return;
-          }
+        const page = await readAdditionalPage(
+          currentFilter,
+          APPEND_TARGET_COUNT,
+          dbDateTimePagingRef.current,
+          endCursor,
+          mode,
+          () => isLatestPhotoLoad(requestId),
+        );
+        if (!isLatestPhotoLoad(requestId)) {
+          skipStalePhotoLoad(requestId, mode + " " + page.source + " page");
+          return;
         }
-
-        if (sourceLabel === "medialibrary") {
-          const result = await collectPhotosForTarget({
-            currentFilter,
-            targetCount: APPEND_TARGET_COUNT,
-            startCursor: endCursor,
-            mode,
-          });
-
-          setLocationSearchTargetTotalCount(
-            typeof result.totalCount === "number" && result.totalCount > 0
-              ? result.totalCount
-              : null,
-          );
-          fetchedPhotos = result.photos;
-          nextCursor = result.endCursor;
-          nextHasPage = result.hasNextPage;
-          dbDateTimePagingRef.current = { enabled: false, after: null };
+        if (page.done) {
+          setEndCursor(null);
+          setHasNextPage(false);
+          markLoadedBaseRange(currentFilter, true);
+          return;
         }
-
+        const {
+          fetchedPhotos,
+          nextCursor,
+          nextHasPage,
+          source: sourceLabel,
+          dbMatchingTotal,
+        } = page;
+        dbDateTimePagingRef.current = page.paging;
+        setLocationSearchTargetTotalCount(page.targetTotal);
         const existing = photosAllRef.current;
         const sortedBase =
           sourceLabel === "db"
@@ -4298,7 +3056,7 @@ export default function HomeScreen() {
     [
       APPEND_TARGET_COUNT,
       beginPhotoLoad,
-      collectPhotosForTarget,
+      readAdditionalPage,
       endCursor,
       deriveVisiblePhotos,
       ensurePhotoPermission,
@@ -4310,7 +3068,6 @@ export default function HomeScreen() {
       pruneDisplayUriCacheForPhotos,
       publishMatchingCount,
       skipStalePhotoLoad,
-      tryLoadPhotosFromDbForDateTime,
     ],
   );
   /** 2026.03.26 By June END */
@@ -4396,13 +3153,6 @@ export default function HomeScreen() {
   }, []);
 
   /** 2026.03.03 사진 삭제 등으로 데이터 갱신 발생 시 새로고침 관련 추가 By June START */
-  const [refreshing, setRefreshing] = useState(false);
-
-  /** 2026.03.26 수정 By June */
-  const reloadPhotos = useCallback(async () => {
-    await reloadPhotosForFilter();
-  }, [reloadPhotosForFilter]);
-
   /** 초기 진입 이펙트 추가 2026.03.26 By June */
   useEffect(() => {
     if (didInitialLoad || hasPhotoAccess === false) return;
@@ -4432,466 +3182,32 @@ export default function HomeScreen() {
     };
   }, [didInitialLoad, hasPhotoAccess]);
 
-  /* 2026.09.02 메타데이터 인덱싱 완료 후 geocode 큐를 소모하는 드레인 루프 — 같은 pause 규칙, 스로틀 백오프, 큐 소진 시 종료.
-     시딩은 인덱스 완성 시 1회. 취소 플래그는 메타데이터 루프와 공유(언마운트 시 함께 중단) by Claude */
-  /* 2026.10.12 좌표 back-fill 드레인: 인덱스 완성 후 좌표 미보유 사진의 GPS를 백그라운드에서 채워
-     (사진당 평생 1회) 이후 모든 검색의 예상/실제 비용에서 복구 항을 제거 by Claude */
-  /* 2026.10.12 실행 중 여부로 관리 — 완료 후 새 사진이 들어오면 다음 패스에서 다시 돌 수 있어야 함 by Claude */
-  const coordBackfillRunningRef = useRef(false);
-
-  const startCoordBackfill = useCallback(
-    (onDone: () => void) => {
-      if (coordBackfillRunningRef.current) {
-        /* 이미 돌고 있으면 후속(geocode 드레인)은 그 실행의 완료 콜백이 책임 — 중복 실행 방지 by Claude */
-        return;
-      }
-      coordBackfillRunningRef.current = true;
-
-      const sleep = (ms: number) =>
-        new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-      void (async () => {
-        let errorStreak = 0;
-        let batchCount = 0;
-        let exhaustedRange = "";
-        try {
-          while (!backgroundMetadataSyncCancelledRef.current) {
-            if (requestInFlightRef.current || recentHomeInteraction()) {
-              await sleep(COORD_BACKFILL_BUSY_RETRY_MS);
-              continue;
-            }
-            let assetIds: string[] = [];
-            try {
-              const range = activePlaceRange(filterRef.current);
-              const rangeKey = JSON.stringify(range);
-              if (rangeKey !== exhaustedRange) {
-                assetIds = await getPhotosMissingCoords(
-                  COORD_BACKFILL_BATCH,
-                  range,
-                );
-                if (!assetIds.length) exhaustedRange = rangeKey;
-              }
-              if (!assetIds.length)
-                assetIds = await getPhotosMissingCoords(COORD_BACKFILL_BATCH);
-            } catch (err) {
-              errorStreak += 1;
-              console.log("coord backfill query error:", err);
-              if (errorStreak >= COORD_BACKFILL_MAX_ERROR_STREAK) break;
-              await sleep(COORD_BACKFILL_IDLE_DELAY_MS);
-              continue;
-            }
-            if (assetIds.length === 0) break;
-
-            const resolved: {
-              assetId: string;
-              latitude: number;
-              longitude: number;
-              cameraExif: number;
-            }[] = [];
-            /* 2026.10.12 '조회 성공했지만 GPS 없음'과 '조회 실패(오류)'를 구분 —
-               전자는 즉시 0/0으로 확정해 같은 사진이 매 배치마다 재조회되는 낭비를 제거하고,
-               후자(일시적 오류)는 다음 기회에 재시도 by Claude */
-            /* 2026.11.15 GPS 없는 사진은 카메라 EXIF 여부도 함께 기록(Others 판별) by yen */
-            const noLocation: { assetId: string; cameraExif: number }[] = [];
-            const errored: string[] = [];
-            let cursor = 0;
-            const workers = Array.from(
-              {
-                length: Math.min(COORD_BACKFILL_CONCURRENCY, assetIds.length),
-              },
-              async () => {
-                while (cursor < assetIds.length) {
-                  const assetId = assetIds[cursor];
-                  cursor += 1;
-                  try {
-                    const info = await MediaLibrary.getAssetInfoAsync(assetId, {
-                      shouldDownloadFromNetwork: false,
-                    });
-                    const lat = Number(info?.location?.latitude);
-                    const lon = Number(info?.location?.longitude);
-                    /* 2026.11.15 같은 조회 결과에서 카메라 EXIF(Make/Model) 여부 판별 — 추가 파일 읽기 없음 by yen */
-                    const cameraExif = readCameraExifFlag(info?.exif);
-                    if (Number.isFinite(lat) && Number.isFinite(lon)) {
-                      resolved.push({
-                        assetId,
-                        latitude: lat,
-                        longitude: lon,
-                        cameraExif,
-                      });
-                    } else {
-                      noLocation.push({ assetId, cameraExif });
-                    }
-                  } catch {
-                    errored.push(assetId);
-                  }
-                }
-              },
-            );
-            await Promise.all(workers);
-            if (backgroundMetadataSyncCancelledRef.current) break;
-
-            const writes = [
-              ...resolved,
-              /* GPS 없음이 확인된 사진은 0/0으로 표시(= 조회 완료) — 재조회 대상에서 제외 by Claude */
-              ...noLocation.map(({ assetId, cameraExif }) => ({
-                assetId,
-                latitude: 0,
-                longitude: 0,
-                cameraExif,
-              })),
-            ];
-            if (writes.length > 0) {
-              try {
-                await updatePhotoCoordinatesByAssetIds(writes);
-                /* 2026.11.15 Photos/Others 판별이 바뀌었으므로 세그먼트 캐시 비움 by yen */
-                invalidateMediaKindCache();
-                errorStreak = 0;
-                /* 2026.11.11 읽은 좌표는 바로 오프라인 국가/도시(lib/geo)로 변환해 저장 — 전체 GPS가 끝날 때까지
-                   위치 목록이 비어 있지 않도록 최신 사진부터 국가가 채워짐 by yen */
-                if (resolved.length > 0) {
-                  await updatePhotoPlacesByAssetIds(
-                    resolved.map(resolveIndexedPlace),
-                  );
-                }
-              } catch (err) {
-                errorStreak += 1;
-                console.log("coord backfill write error:", err);
-                if (errorStreak >= COORD_BACKFILL_MAX_ERROR_STREAK) break;
-              }
-            } else if (errored.length === assetIds.length) {
-              /* 배치 전체가 오류면 일시적 장애로 보고 스트릭 종료 조건 적용 by Claude */
-              errorStreak += 1;
-              if (errorStreak >= COORD_BACKFILL_MAX_ERROR_STREAK) break;
-            }
-
-            batchCount += 1;
-            /* 2026.10.12 COUNT 2건을 매 배치마다 돌리지 않도록 10배치마다 예상치 갱신 by Claude */
-            if (batchCount % 10 === 0) {
-              void refreshSearchWorkEstimate(filterRef.current);
-            }
-            // Publish newly resolved places without waiting for the entire GPS pass.
-            if (resolved.length > 0 || batchCount % 5 === 0) {
-              refreshDbPlaceOptionsRef.current();
-            }
-            await sleep(COORD_BACKFILL_IDLE_DELAY_MS);
-          }
-        } finally {
-          coordBackfillRunningRef.current = false;
-          /* 2026.11.15 판별 중 캐시하지 않던 Photos/Others 조합을 이제 정확한 결과로 다시 표시 by yen */
-          /* Photos+Others를 같이 고른 경우엔 결과가 바뀌지 않으므로 새로 고치지 않음(스크롤 위치 유지) */
-          if (
-            !backgroundMetadataSyncCancelledRef.current &&
-            batchCount > 0 &&
-            distinguishesPhotosAndOthers(filterRef.current)
-          ) {
-            refreshMediaKindAfterIndexRef.current(true);
-          }
-          if (!backgroundMetadataSyncCancelledRef.current) {
-            /* 완료 시점의 잔여 작업량을 한 번 더 반영 by Claude */
-            void refreshSearchWorkEstimate(filterRef.current);
-            onDone();
-          }
-        }
-      })();
-    },
-    /* 2026.11.15 캐시 무효화 추가 by yen */
-    [
-      invalidateMediaKindCache,
-      recentHomeInteraction,
-      refreshSearchWorkEstimate,
-    ],
-  );
-
-  /* 2026.10.18 장소(국가코드/도시) 보강 루프 — 전부 로컬 연산(폴리곤 레이캐스트 + 도시 그리드 +
-     지오코드 캐시 배치 읽기)이라 네이티브/네트워크 호출이 없음. 이 값이 채워져야 위치 필터가
-     SQL로 처리됨 by Claude */
-  const placeBackfillRunningRef = useRef(false);
-
-  const startPlaceBackfill = useCallback(
-    (onDone: () => void) => {
-      if (placeBackfillRunningRef.current) return;
-      placeBackfillRunningRef.current = true;
-
-      const sleep = (ms: number) =>
-        new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-      void (async () => {
-        let errorStreak = 0;
-        try {
-          while (!backgroundMetadataSyncCancelledRef.current) {
-            if (
-              activePlaceJob.current ||
-              requestInFlightRef.current ||
-              recentHomeInteraction()
-            ) {
-              await sleep(PLACE_BACKFILL_BUSY_RETRY_MS);
-              continue;
-            }
-            let pending: Awaited<ReturnType<typeof getPhotosMissingPlace>>;
-            try {
-              pending = await getPhotosMissingPlace(PLACE_BACKFILL_BATCH);
-            } catch (err) {
-              errorStreak += 1;
-              console.log("place backfill query error:", err);
-              if (errorStreak >= PLACE_BACKFILL_MAX_ERROR_STREAK) break;
-              await sleep(PLACE_BACKFILL_IDLE_DELAY_MS);
-              continue;
-            }
-            if (pending.length === 0) break;
-
-            /* 2026.10.19 좌표 → 국가코드/도시를 모두 오프라인 데이터로만 채운다
-             (지오코드 캐시 조회 제거 — 정밀/근사 이름이 섞이지 않게 함) by Claude */
-            const writes = pending.map(resolveIndexedPlace);
-
-            try {
-              await updatePhotoPlacesByAssetIds(writes);
-              errorStreak = 0;
-            } catch (err) {
-              errorStreak += 1;
-              console.log("place backfill write error:", err);
-              if (errorStreak >= PLACE_BACKFILL_MAX_ERROR_STREAK) break;
-            }
-
-            await sleep(PLACE_BACKFILL_IDLE_DELAY_MS);
-          }
-        } finally {
-          placeBackfillRunningRef.current = false;
-          if (!backgroundMetadataSyncCancelledRef.current) onDone();
-        }
-      })();
-    },
-    [recentHomeInteraction],
-  );
-
-  /* 2026.09.02 첫 페인트 이후 사진 메타데이터 인덱스를 백그라운드에서 완성하는 폴라이트 드레인 루프.
-     a42ee9a에서 제거된 상시 동기화의 스케줄링 재설계: 초기 로드 완료 후 시작, 사용자 요청 진행 중에는 양보,
-     첫 패스는 위치 보강 없이 타임스탬프만 인덱싱 by Claude */
-  const backgroundMetadataSyncStartedRef = useRef(false);
-  const backgroundMetadataSyncCancelledRef = useRef(false);
-  /* 2026.10.04 라이브러리 변경 nudge로 완료된 루프를 재가동하기 위한 활성/재실행 플래그 by Claude */
-  const backgroundMetadataSyncActiveRef = useRef(false);
-  const backgroundMetadataSyncRerunRef = useRef(false);
-  const runMetadataSyncLoopRef = useRef<() => void>(() => {});
-
-  const runMetadataSyncLoop = useCallback(() => {
-    if (backgroundMetadataSyncCancelledRef.current) return;
-    if (backgroundMetadataSyncActiveRef.current) {
-      /* 2026.10.04 이미 도는 중이면 종료 후 한 번 더 돌도록 예약만 하고 반환 by Claude */
-      backgroundMetadataSyncRerunRef.current = true;
-      return;
-    }
-    backgroundMetadataSyncActiveRef.current = true;
-
-    const sleep = (ms: number) =>
-      new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-    void (async () => {
-      try {
-        await sleep(BACKGROUND_SYNC_INITIAL_DELAY_MS);
-        let errorStreak = 0;
-        /* 2026.11.08 인덱싱이 실제로 끝났을 때만 목록 새로 고침 by yen */
-        let indexCompleted = false;
-        while (!backgroundMetadataSyncCancelledRef.current) {
-          /* 2026.09.02 사용자 요청이 진행 중이면 동기화를 양보해 6월 장애(초기 로드 경합) 재발을 방지 by Claude */
-          /* 2026.10.18 썸네일이 그려지는 중에도 양보 — 사진 API 경합으로 첫 화면이 밀리는 것을 방지 by Claude */
-          if (
-            requestInFlightRef.current ||
-            foregroundBusyRef.current ||
-            recentHomeInteraction()
-          ) {
-            await sleep(BACKGROUND_SYNC_BUSY_RETRY_MS);
-            continue;
-          }
-          try {
-            await syncPhotoMetadataInBackground({
-              /* 2026.10.18 호출당 3페이지(900장)는 양보 지점이 너무 드물어 사용자 입력이 뒤에 밀림 —
-                 1페이지로 줄여 pause 체크 빈도를 3배로 by Claude */
-              maxPages: 1,
-              enrichLocation: false,
-            });
-            /* 2026.11.15 새로 들어온/바뀐 사진이 세그먼트 캐시에 빠지지 않도록 비움 by yen */
-            invalidateMediaKindCache();
-            errorStreak = 0;
-          } catch (err) {
-            errorStreak += 1;
-            console.log("background metadata sync error:", err);
-            if (errorStreak >= BACKGROUND_SYNC_MAX_ERROR_STREAK) break;
-            await sleep(BACKGROUND_SYNC_ERROR_RETRY_MS);
-            continue;
-          }
-          const syncState = await getPhotoSyncState();
-          if (!syncState.hasNextPage) {
-            indexCompleted = true;
-            break;
-          }
-          await sleep(BACKGROUND_SYNC_IDLE_DELAY_MS);
-        }
-        if (indexCompleted && !backgroundMetadataSyncCancelledRef.current) {
-          refreshMediaKindAfterIndexRef.current();
-          refreshDbPlaceOptionsRef.current();
-        }
-      } finally {
-        backgroundMetadataSyncActiveRef.current = false;
-      }
-
-      if (backgroundMetadataSyncCancelledRef.current) return;
-
-      /* 2026.10.04 루프 진행 중 라이브러리 변경 nudge가 있었으면 한 번 더 패스 — 건수가 같으면 count-skip으로 저비용 종료 by Claude */
-      if (backgroundMetadataSyncRerunRef.current) {
-        backgroundMetadataSyncRerunRef.current = false;
-        runMetadataSyncLoopRef.current();
-        return;
-      }
-
-      /* 2026.10.12 메타데이터 패스 → 좌표 back-fill → 장소 보강 순으로 직렬 실행
-         (백그라운드 루프가 서로 겹치지 않게 유지) by Claude */
-      startCoordBackfill(() => {
-        if (backgroundMetadataSyncCancelledRef.current) return;
-        startPlaceBackfill(() => {
-          if (backgroundMetadataSyncCancelledRef.current) return;
-          /* 2026.10.19 지오코드 큐/워커는 사용하지 않는다(도시는 오프라인 테이블).
-             장소 보강이 끝나면 화면 라벨과 위치 목록만 갱신하고 백그라운드 작업 종료 by Claude */
-          void followUpVisibleLocations();
-          void refreshDbPlaceOptions();
-          const effective = withLocationIgnoredForScreenshots(
-            filterRef.current,
-          );
-          if (effective.countries.length > 0 || effective.cities.length > 0) {
-            refreshMediaKindAfterIndexRef.current(true);
-          }
-        });
-      });
-    })();
-  }, [
-    /* 2026.11.15 캐시 무효화 추가 by yen */
-    invalidateMediaKindCache,
-    recentHomeInteraction,
-    startCoordBackfill,
-    startPlaceBackfill,
-    followUpVisibleLocations,
-    refreshDbPlaceOptions,
-  ]);
-
-  useEffect(() => {
-    runMetadataSyncLoopRef.current = runMetadataSyncLoop;
-  }, [runMetadataSyncLoop]);
-
-  const startBackgroundMetadataSync = useCallback(() => {
-    if (backgroundMetadataSyncStartedRef.current) return;
-    backgroundMetadataSyncStartedRef.current = true;
-    runMetadataSyncLoop();
-  }, [runMetadataSyncLoop]);
-
-  useEffect(() => {
-    if (!didInitialLoad || hasPhotoAccess !== true) return;
-    startBackgroundMetadataSync();
-    void refreshSearchWorkEstimate(filterRef.current);
-    void resolveFirstPageCities();
-    void refreshDbPlaceOptions();
-  }, [
+  useBackgroundPhotoSync({
     didInitialLoad,
     hasPhotoAccess,
-    startBackgroundMetadataSync,
+    filterRef,
+    requestInFlightRef,
+    foregroundBusyRef,
+    activePlaceJob,
+    coordBackfillRunningRef,
+    placeBackfillRunningRef,
+    recentHomeInteraction,
+    invalidateMediaKindCache,
+    refreshDbPlaceOptionsRef,
+    refreshMediaKindAfterIndexRef,
     refreshSearchWorkEstimate,
-    resolveFirstPageCities,
     refreshDbPlaceOptions,
-  ]);
-
-  useEffect(() => {
-    /* 2026.09.02 초기 로드가 지연/중단돼도 인덱싱이 시작되도록 10초 후 fallback 시작을 보장 by Claude */
-    if (hasPhotoAccess !== true) return;
-    const timer = setTimeout(() => {
-      startBackgroundMetadataSync();
-    }, BACKGROUND_SYNC_FALLBACK_START_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [hasPhotoAccess, startBackgroundMetadataSync]);
-
-  useEffect(() => {
-    /* 2026.09.02 취소 플래그는 언마운트 시에만 설정 — 의존성 변화로 cleanup이 재실행되며
-       백그라운드 루프가 영구 중단되는 문제 방지(빈 deps 필수) by Claude */
-    return () => {
-      backgroundMetadataSyncCancelledRef.current = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    /* 2026.10.04 촬영/삭제 등 라이브러리 변경을 감지해 재검증 패스를 nudge — 새 사진/삭제가
-       다음 앱 재시작까지 반영되지 않던 공백을 해소 by Claude */
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let subscription: { remove: () => void } | null = null;
-    try {
-      subscription = MediaLibrary.addListener(() => {
-        if (debounceTimer) clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => {
-          if (backgroundMetadataSyncCancelledRef.current) return;
-          if (AppState.currentState !== "active") return;
-          /* 초기 로드 이전이면 기존 시작 경로(didInitialLoad/10초 fallback)에 맡김 */
-          if (!backgroundMetadataSyncStartedRef.current) return;
-          runMetadataSyncLoopRef.current();
-        }, MEDIA_LIBRARY_CHANGE_DEBOUNCE_MS);
-      });
-    } catch (err) {
-      console.log("media library change listener error:", err);
-    }
-    return () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      subscription?.remove();
-    };
-  }, []);
-
-  useEffect(() => {
-    /* 2026.10.04 앱 복귀 시 기기 시간대 변경(여행/DST)을 감지해 재검증 패스를 nudge —
-       동기화 시작 시 ensureTakenMinutesMatchTimeZone이 taken_minute를 일괄 재계산함 by Claude */
-    let lastTimeZone: string | null = null;
-    try {
-      lastTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? null;
-    } catch {}
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state !== "active") return;
-      try {
-        const timeZone =
-          Intl.DateTimeFormat().resolvedOptions().timeZone ?? null;
-        if (
-          timeZone &&
-          lastTimeZone &&
-          timeZone !== lastTimeZone &&
-          !backgroundMetadataSyncCancelledRef.current &&
-          backgroundMetadataSyncStartedRef.current
-        ) {
-          runMetadataSyncLoopRef.current();
-        }
-        if (timeZone) lastTimeZone = timeZone;
-      } catch {}
-    });
-    return () => subscription.remove();
-  }, []);
-
-  const onRefresh = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      await reloadPhotos();
-    } finally {
-      setRefreshing(false);
-    }
-  }, [reloadPhotos]);
-  /** 2026.03.03 사진 삭제 등으로 데이터 갱신 발생 시 새로고침 관련 추가 By June END */
-
-  /* 2026.04.15 reloadPhotosForFilter의 최신 구현을 ref에 동기화해 effect 의존성 루프 없이 최신 로직을 호출하기 위해 추가 by June */
-  useEffect(() => {
-    reloadPhotosForFilterRef.current = reloadPhotosForFilter;
-  }, [reloadPhotosForFilter]);
-
-  useEffect(() => {
-    if (!pendingReloadVisible) return;
-    if (requestInFlightRef.current) return;
-
-    pendingReloadRef.current = false;
-    setPendingReloadVisible(false);
-    void reloadPhotosForFilterRef.current();
-  }, [pendingReloadVisible]);
-
+    followUpVisibleLocations,
+    resolveFirstPageCities,
+  });
+  const { refreshing, onRefresh } = usePhotoRefresh({
+    reloadPhotosForFilter,
+    reloadPhotosForFilterRef,
+    pendingReloadVisible,
+    requestInFlightRef,
+    pendingReloadRef,
+    setPendingReloadVisible,
+  });
   useEffect(() => {
     lastAutoAppendPageRef.current = null;
   }, [activeMatchingFilterKey]);
@@ -4927,63 +3243,6 @@ export default function HomeScreen() {
     },
     [debugPhotoLocationMeta, prioritizePhotoLocation, resolveViewerDetailUri],
   );
-
-  // 하루 안의 시각 범위를 분 단위로 비교한다.
-  /** 2026.03.26 By June */
-  const fmtDateTime = (ms: string | number | Date | null | undefined) => {
-    /* 2026.04.22 날짜 정보 없음 문구를 다국어 키로 전환해 메타 정보 미존재 케이스도 현지화되도록 수정 by June */
-    if (!ms) return t("noDateInfo");
-
-    const d = new Date(ms);
-    if (Number.isNaN(d.getTime())) return t("noDateInfo");
-
-    const yyyy = d.getFullYear();
-    const MM = `${d.getMonth() + 1}`.padStart(2, "0");
-    const DD = `${d.getDate()}`.padStart(2, "0");
-    const hh = `${d.getHours()}`.padStart(2, "0");
-    const mm = `${d.getMinutes()}`.padStart(2, "0");
-    return `${yyyy}/${MM}/${DD} ${hh}:${mm}`;
-  };
-
-  const currentViewerUri = viewerPhotoUris[viewerIndex] ?? "";
-  const currentViewerPhoto =
-    photosAll.find((photo) => photo.uri === currentViewerUri) ??
-    photos.find((photo) => photo.uri === currentViewerUri);
-  const viewerLocationText =
-    currentViewerPhoto?.city && currentViewerPhoto?.country
-      ? `${currentViewerPhoto.city}, ${currentViewerPhoto.country}`
-      : currentViewerPhoto?.country
-        ? currentViewerPhoto.country
-        : !currentViewerPhoto?.location
-          ? t("noLocationInfo")
-          : t("loadingLocationInfo");
-
-  const handleViewerShare = useCallback(async () => {
-    if (!currentViewerPhoto?.uri) return;
-    try {
-      const messagePrefix = t("sharePhotoMessagePrefix");
-      const message = viewerLocationText
-        ? `${messagePrefix} ${viewerLocationText}`
-        : messagePrefix;
-      /* 2026.11.27 Android의 file:// 접두 오류(content:// 주소에 덧붙여 항상 실패)와 iOS의 ph:// 링크 공유를 고치기 위해
-         실제 파일을 캐시에 복사해 공유하는 공용 함수 사용 by yen */
-      await sharePhoto({
-        uri: currentViewerPhoto.uri,
-        assetId: currentViewerPhoto.assetId,
-        message,
-      });
-    } catch (err: unknown) {
-      const errMessage = err instanceof Error ? err.message : "";
-      if (errMessage !== "User did not share") {
-        Alert.alert(t("errorTitle"), t("shareFailedMessage"));
-      }
-    }
-  }, [
-    currentViewerPhoto?.assetId,
-    currentViewerPhoto?.uri,
-    t,
-    viewerLocationText,
-  ]);
 
   const normalizeDateOnly = useCallback((value: Date) => {
     return new Date(value.getFullYear(), value.getMonth(), value.getDate());
@@ -5133,6 +3392,8 @@ export default function HomeScreen() {
         currentFilter,
         sortedAndUnique,
       );
+      if (!preserveScroll && visible.length && photosRef.current.length)
+        prepareGridReplacement(setGridRevision);
       photosAllRef.current = entry.photos;
       photosRef.current = visible;
       setPhotosAll(entry.photos);
@@ -5342,6 +3603,8 @@ export default function HomeScreen() {
       }
 
       const nextVisible = deriveVisiblePhotos(photosAllRef.current, nextFilter);
+      if (nextVisible.length && photosRef.current.length)
+        prepareGridReplacement(setGridRevision);
       setPhotos(nextVisible);
       const hasCompleteBase =
         matchingPhotoCountRef.current?.filterKey === matchingFilterKey(prev) &&
@@ -5362,6 +3625,7 @@ export default function HomeScreen() {
       setEmptyMessage(nextVisible.length === 0 ? EMPTY_DEFAULT_MESSAGE : null);
     },
     [
+      lastLoadedBaseFullyLoadedRef,
       deriveVisiblePhotos,
       matchingFilterKey,
       publishMatchingCount,
@@ -5456,7 +3720,7 @@ export default function HomeScreen() {
         /* 대기 중이었다면 여기서 끝내고 결과(없으면 빈 안내)를 표시 */
         stopMediaKindIndexWait();
         if (afterDeletion && refreshed.length > 0)
-          prepareDeletedRows(setGridRevision);
+          prepareGridReplacement(setGridRevision);
         applyMediaKindEntry(currentFilter, entry, {
           preserveScroll: true,
           sortedAndUnique: true,
@@ -5606,6 +3870,7 @@ export default function HomeScreen() {
       if (!dbDateTimePagingRef.current.enabled) return;
       const baseFilter = filter;
       const signature = mediaKindCacheSignature(baseFilter);
+      const warmup = gridWarmup.current;
       const foregroundRequestId = photoLoadRequestIdRef.current;
       let cancelled = false;
       const shouldStopPrefetch = () =>
@@ -5675,11 +3940,33 @@ export default function HomeScreen() {
               return;
             }
           }
+          if (!warmup || shouldStopPrefetch()) return;
+          const version = dataVersionRef.current;
+          const pages = candidates
+            .map((kinds) => entries[mediaKindsKey(kinds)])
+            .filter((entry) => entry?.version === version)
+            .map((entry) => entry.photos);
+          const limit = Math.min(
+            45,
+            numColumns * Math.ceil(gridHeight.current / GRID_ROW_HEIGHT),
+          );
+          const thumbnails = nextGridThumbnails(
+            photosRef.current,
+            pages,
+            limit,
+          );
+          if (thumbnails.length)
+            warmup.prepare({
+              photos: thumbnails,
+              stop: () =>
+                version !== dataVersionRef.current || shouldStopPrefetch(),
+            });
         })();
       }, HOME_IDLE_DELAY_MS);
       return () => {
         cancelled = true;
         clearTimeout(timer);
+        warmup?.prepare(null);
       };
     }, [
       FILTER_RESET_TARGET_COUNT,
@@ -5765,11 +4052,7 @@ export default function HomeScreen() {
       return;
     }
     const paging = dbDateTimePagingRef.current;
-    const pageKey = JSON.stringify([
-      matchingFilterKey(filterRef.current),
-      paging.enabled ? "db" : "library",
-      paging.enabled ? paging.after : endCursor,
-    ]);
+    const pageKey = pageKeyFor(filterRef.current, paging, endCursor);
     if (lastAutoAppendPageRef.current === pageKey) {
       pendingAutoAppendRef.current = false;
       return;
@@ -5804,7 +4087,7 @@ export default function HomeScreen() {
     initialLoading,
     loadMorePhotos,
     locationSearchWorkflowStatus,
-    matchingFilterKey,
+    pageKeyFor,
     refreshing,
   ]);
 
@@ -5870,7 +4153,7 @@ export default function HomeScreen() {
   /* 2026.10.19 Start/Later 프롬프트는 렌더하지 않고, 지연 후의 진행 모달만 표시 by Claude */
   /* 2026.10.19 검색 관련 모달(예상 시간 프롬프트/진행 모달)을 모두 노출하지 않음.
      검색은 즉시 실행되고 결과가 스트리밍으로 채워지므로 그리드 자체가 피드백 역할을 한다 by Claude */
-  const shouldShowLocationSearchModal = false;
+
   const effectiveLocationSearchEstimatedSeconds =
     locationSearchEstimatedSeconds > 0
       ? locationSearchEstimatedSeconds
@@ -5965,30 +4248,6 @@ export default function HomeScreen() {
     initialLoading,
     isMainInteractionBlocked,
     mainInteractionBlockReason,
-  ]);
-
-  useEffect(() => {
-    if (!shouldShowLocationSearchModal) return;
-
-    console.log("[OverlayDebug][2] location-workflow", {
-      status: locationSearchWorkflowStatus,
-      entryPoint: locationSearchEntryPoint,
-      currentDateTimeFilterSignature,
-      pendingPrompt:
-        pendingLocationSearchPromptSignatureRef.current ===
-        currentDateTimeFilterSignature,
-      prepared:
-        lastPreparedLocationSearchSignatureRef.current ===
-        currentDateTimeFilterSignature,
-      declined:
-        lastDeclinedLocationSearchSignatureRef.current ===
-        currentDateTimeFilterSignature,
-    });
-  }, [
-    currentDateTimeFilterSignature,
-    locationSearchEntryPoint,
-    locationSearchWorkflowStatus,
-    shouldShowLocationSearchModal,
   ]);
 
   useEffect(() => {
@@ -6114,7 +4373,8 @@ export default function HomeScreen() {
           invalidateMediaKindCache();
           photosAllRef.current = photosAllRef.current.filter(keep);
           photosRef.current = photosRef.current.filter(keep);
-          if (photosRef.current.length > 0) prepareDeletedRows(setGridRevision);
+          if (photosRef.current.length > 0)
+            prepareGridReplacement(setGridRevision);
           setPhotosAll(photosAllRef.current);
           setPhotos(photosRef.current);
           publishMatchingCount(filterRef.current, null);
@@ -6123,7 +4383,7 @@ export default function HomeScreen() {
       if (!replaced) await reloadPhotosForFilterRef.current();
     },
   });
-  const { selected, toggle, updateRange } = selection;
+  const { store, toggle, updateRange } = selection;
   const selectPhoto = useCallback(
     (id: string) => {
       updateRange(
@@ -6142,7 +4402,7 @@ export default function HomeScreen() {
       <PhotoGridCell
         item={item}
         index={index}
-        checked={selected?.has(item.assetId ?? "")}
+        store={store}
         onSelect={toggle && selectPhoto}
         skeletonTranslateX={thumbnailSkeletonTranslateX}
         onPress={handlePhotoCellPress}
@@ -6150,7 +4410,7 @@ export default function HomeScreen() {
       />
     ),
     [
-      selected,
+      store,
       selectPhoto,
       toggle,
       handlePhotoCellPress,
@@ -6292,6 +4552,9 @@ export default function HomeScreen() {
 
             {/* 썸네일 그리드 START */}
             <View style={styles.gridWrap}>
+              {Platform.OS !== "web" && hasPhotoAccess === true && (
+                <GridWarmup ref={gridWarmup} />
+              )}
               {GridCommit && (
                 <GridCommit
                   revision={gridRevision}
@@ -6475,12 +4738,13 @@ export default function HomeScreen() {
                     );
                   }
                   if (y !== previousY) markHomeInteraction();
-                  const distanceFromEnd =
-                    contentSize.height - layoutMeasurement.height - y;
                   if (
-                    y > previousY &&
-                    distanceFromEnd <=
-                      layoutMeasurement.height * GRID_END_THRESHOLD
+                    nearGridEnd(
+                      y,
+                      previousY,
+                      contentSize.height,
+                      layoutMeasurement.height,
+                    )
                   ) {
                     handleAutoLoadMoreOnScroll();
                   }
@@ -6740,11 +5004,7 @@ export default function HomeScreen() {
             }
             const nextViewerUri = viewerPhotoUris[i] ?? "";
             if (nextViewerUri) {
-              const nextViewerPhoto =
-                photosAllRef.current.find(
-                  (photo) => photo.uri === nextViewerUri,
-                ) ??
-                photosRef.current.find((photo) => photo.uri === nextViewerUri);
+              const nextViewerPhoto = viewerByUri?.get(nextViewerUri);
               void prioritizePhotoLocation(nextViewerPhoto);
               void resolveViewerDetailUri(nextViewerUri);
             }
@@ -6826,92 +5086,6 @@ const styles = StyleSheet.create({
   // 메인 파란 버튼
   // 흰색 보조 버튼
 
-  selectionCheck: {
-    position: "absolute",
-    top: 3,
-    right: 3,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 1.5,
-    borderColor: "#fff",
-    backgroundColor: "rgba(0,0,0,0.28)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  selectionChecked: { backgroundColor: "#165DF5" },
-  imageContainer: {
-    width: imageWidth,
-    margin: imageMargin,
-  },
-  imageFrame: {
-    width: "100%",
-    aspectRatio: 1,
-    height: imageWidth,
-    borderRadius: 10,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 10 },
-  },
-  image: {
-    width: "100%",
-    aspectRatio: 1,
-    height: imageWidth,
-    borderRadius: 10,
-    // 살짝 떠 있는 느낌
-    shadowColor: "#000",
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 10 },
-  },
-  imageLayer: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-  },
-  /* 2026.04.28 ph:// 미해결 구간의 빈 썸네일을 명시적으로 표시해 로딩 중 화면이 깨진 것처럼 보이지 않도록 추가 by June */
-  imagePlaceholder: {
-    backgroundColor: "#EEF2F7",
-    overflow: "hidden",
-    justifyContent: "flex-end",
-  },
-  imagePlaceholderLayer: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-  },
-  imagePlaceholderTint: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "rgba(255,255,255,0.18)",
-  },
-  imagePlaceholderBars: {
-    position: "absolute",
-    left: 12,
-    right: 12,
-    bottom: 12,
-    gap: 7,
-  },
-  imagePlaceholderBar: {
-    height: 9,
-    borderRadius: 999,
-    backgroundColor: "rgba(255,255,255,0.52)",
-  },
-  imagePlaceholderBarWide: {
-    width: "72%",
-  },
-  imagePlaceholderBarMedium: {
-    width: "46%",
-  },
-  imagePlaceholderSheen: {
-    position: "absolute",
-    top: 0,
-    bottom: 0,
-    width: "34%",
-    backgroundColor: "rgba(255,255,255,0.48)",
-    opacity: 0.9,
-  },
   /* 2026.04.22 이미지 뷰어 헤더의 Play 버튼 영역을 메인 버튼과 유사한 비율로 노출하기 위해 전용 슬롯 스타일을 추가 by June */
   gridWrap: {
     flex: 1,

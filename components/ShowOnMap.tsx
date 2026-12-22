@@ -1,16 +1,11 @@
+import { useMapMarkers } from "./useMapMarkers";
+import { getAssetIdFromPhUri } from "@/lib/photoAssetId";
+import { createDetailWindow } from "@/lib/photoViewer";
 import { useI18n } from "@/components/context/useI18n";
 import { useSlideshowTime } from "@/components/context/SlideshowTimeContext";
 /* 2026.10.25 CARTO 베이스맵 키 — 키가 없으면 타일이 'API KEY REQUIRED' 이미지로 온다 by Claude */
 import { CARTO_API_KEY } from "@/constants/env";
 import { createMapSource } from "@/lib/geo/mapWebView";
-/* 2026.12.18 화면 기준 격자(getMapBounds/buildMapMarkers/pickMapThumbnails) 대신 거리 기반 묶음
-   (Leaflet.markercluster, mapWebView 안에서 계산)으로 변경 — 앱은 사진 목록과 썸네일만 전달 by yen */
-import {
-  FALLBACK_MARKER_URI,
-  buildMapPhotos,
-  diffMapPhotos,
-  type MapPhoto,
-} from "@/lib/geo/photoMarkers";
 import PhotoDetailViewer from "@/components/PhotoDetailViewer";
 /* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩 by yen */
 import {
@@ -34,11 +29,8 @@ import {
 import { Text } from "@/components/FixedText";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import * as MediaLibrary from "expo-media-library";
-/* 2026.05.26 마커 썸네일을 WebView에 임베드하기 위해 사진을 작은 크기로 리사이즈 + base64 인코딩하는 모듈 by yen */
-import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 /* 2026.11.27 사진 공유는 공용 함수(캐시 복사 후 공유)로 처리 by yen */
 import { sharePhoto } from "@/lib/share/sharePhoto";
-import { lookupCountryCode } from "@/lib/geo/countryLookup";
 import type { Photo } from "@/types/Photo";
 
 /* 2026.10.25 키가 비어 있으면 지도 전체가 'API KEY REQUIRED' 타일로 덮이는데 원인이 보이지 않아
@@ -59,22 +51,20 @@ type Props = {
   preparingLocations?: boolean;
 };
 
-/* 2026.05.27 ph:// URI 변형(/L0/001, query)을 안전하게 정규화해 마커/상세 로딩에서 동일 assetId를 쓰도록 보강 by June */
-const getAssetIdFromPhUri = (uri: string): string | null => {
-  if (!uri?.startsWith("ph://")) return null;
-  const raw = uri.slice("ph://".length);
-  const withoutQuery = raw.split("?")[0];
-  const normalized = withoutQuery.split("/")[0];
-  return normalized || null;
+const resolveDetailUri = async (sourceUri: string) => {
+  if (!sourceUri) return sourceUri;
+  try {
+    if (sourceUri.startsWith("ph://")) {
+      const assetId = getAssetIdFromPhUri(sourceUri);
+      if (!assetId) return sourceUri;
+      const info = await MediaLibrary.getAssetInfoAsync(assetId);
+      return info?.localUri ?? info?.uri ?? sourceUri;
+    }
+    return sourceUri;
+  } catch {
+    return sourceUri;
+  }
 };
-
-const MAP_MARKER_THUMBNAIL_BATCH_SIZE = 8;
-const MAP_MARKER_THUMBNAIL_WIDTH = 96;
-// Keep each WebView script evaluation bounded even when photos span the globe.
-const COUNTRY_OUTLINE_CHUNK_SIZE = 100_000;
-
-const isFallbackMarker = (markerUri: string | undefined) =>
-  !markerUri || markerUri === FALLBACK_MARKER_URI;
 
 export default function MapView({
   images,
@@ -87,7 +77,7 @@ export default function MapView({
   const { slideshowTime } = useSlideshowTime();
   const [visible, setVisible] = useState(false);
   const [detailVisible, setDetailVisible] = useState(false);
-  const [detailUris, setDetailUris] = useState<string[]>([]);
+  const [detailImages, setDetailImages] = useState<{ uri: string }[]>([]);
   const [detailIndex, setDetailIndex] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const [slideshowOn, setSlideshowOn] = useState(false);
@@ -99,21 +89,6 @@ export default function MapView({
       takenAt?: number | null;
     }[]
   >([]);
-  // 2026-03-18 get proper coordinates by yen
-  const [coordinates, setCoordinates] = useState<any[]>([]); // store base64 coords
-  /* 2026.05.28 지도 좌표 로딩과 마커 썸네일 변환 상태를 분리해 썸네일 준비 중 안내가 누락되지 않도록 추가 by June */
-  const [thumbnailLoading, setThumbnailLoading] = useState(false);
-  const [coordinatesReady, setCoordinatesReady] = useState(false);
-  /* 2026.12.18 화면 범위/줌 상태 대신 지도가 요청한(화면에 보이는 묶음 대표) 사진 주소 목록 by yen */
-  const [thumbnailRequest, setThumbnailRequest] = useState<string[]>([]);
-  const [webViewLoaded, setWebViewLoaded] = useState(false);
-  // Home replaces the photo array on every map query and deletion.
-  const lastImages = useRef<Photo[] | null>(null);
-  /* 2026.05.26 sourceUri별로 변환된 markerUri를 캐싱해 모달 재오픈/리렌더 시 재인코딩 비용을 제거 by yen */
-  const markerCacheRef = useRef<Map<string, string>>(new Map());
-  const viewportRequestTokenRef = useRef(0);
-  const webViewRef = useRef<WebView | null>(null);
-  const hasAutoFitMapRef = useRef(false);
   const slideshowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const slideshowRunTokenRef = useRef(0);
   const slideshowDelayMs = useMemo(() => {
@@ -134,6 +109,9 @@ export default function MapView({
     clearSlideshowTimer();
     setSlideshowOn(false);
     setDetailVisible(false);
+    setDetailImages([]);
+    setDetailItems([]);
+    setDetailLoading(false);
   }, [clearSlideshowTimer]);
 
   const pauseDetailSlideshow = useCallback(() => {
@@ -147,7 +125,7 @@ export default function MapView({
       clearSlideshowTimer();
       slideshowTimerRef.current = setTimeout(() => {
         if (token !== slideshowRunTokenRef.current) return;
-        const total = detailUris.length;
+        const total = detailImages.length;
         if (total <= 0) {
           closeDetailSlideshow();
           return;
@@ -168,7 +146,7 @@ export default function MapView({
     [
       clearSlideshowTimer,
       closeDetailSlideshow,
-      detailUris.length,
+      detailImages.length,
       slideshowDelayMs,
     ],
   );
@@ -177,12 +155,15 @@ export default function MapView({
   const { warmUp: warmUpSlideshow, warmupElement: slideshowWarmupElement } =
     useSlideshowWarmup();
   const startDetailSlideshow = useCallback(async () => {
-    if (detailUris.length <= 0) return;
+    if (detailImages.length <= 0) return;
     slideshowRunTokenRef.current += 1;
     const token = slideshowRunTokenRef.current;
     clearSlideshowTimer();
     /* 2026.11.30 지도에서는 사진이 이미 보이고 있으므로 짧은 제한 없이 준비될 때까지 기다린 뒤 전환(검은 화면 방지) by yen */
-    await warmUpSlideshow(detailUris[detailIndex], WARMUP_WAIT_UNTIL_READY_MS);
+    await warmUpSlideshow(
+      detailImages[detailIndex]?.uri,
+      WARMUP_WAIT_UNTIL_READY_MS,
+    );
     /* 미리 디코딩 중에 닫았으면 시작하지 않음 */
     if (token !== slideshowRunTokenRef.current) return;
     setSlideshowOn(true);
@@ -190,361 +171,52 @@ export default function MapView({
   }, [
     clearSlideshowTimer,
     detailIndex,
-    detailUris,
+    detailImages,
     scheduleNextDetailSlide,
     warmUpSlideshow,
   ]);
 
-  const resolveDetailUri = async (sourceUri: string) => {
-    if (!sourceUri) return sourceUri;
-    try {
-      if (sourceUri.startsWith("ph://")) {
-        const assetId = getAssetIdFromPhUri(sourceUri);
-        if (!assetId) return sourceUri;
-        const info = await MediaLibrary.getAssetInfoAsync(assetId);
-        return info?.localUri ?? info?.uri ?? sourceUri;
-      }
-      return sourceUri;
-    } catch {
-      return sourceUri;
-    }
-  };
-
-  const imageByUri = useMemo(
-    () => new Map(images.map((img) => [String(img.uri ?? ""), img])),
-    [images],
+  const loadWindow = useMemo(
+    () => createDetailWindow(detailItems, resolveDetailUri),
+    [detailItems],
   );
-
-  /* 2026.12.18 마커를 누르면 지도는 사진 주소만 보내므로 날짜·도시 등은 좌표 목록에서 찾음 by yen */
-  const coordinateByUri = useMemo(
-    () =>
-      new Map(
-        coordinates.map((coord) => [String(coord.sourceUri), coord] as const),
-      ),
-    [coordinates],
-  );
-  /* 썸네일이 생길 때마다 진행 중인 썸네일 생성이 다시 시작되지 않도록 최신 목록은 ref로 읽음 */
-  const coordinateByUriRef = useRef(coordinateByUri);
   useEffect(() => {
-    coordinateByUriRef.current = coordinateByUri;
-  }, [coordinateByUri]);
-
-  const updateCoordinatesIfChanged = useCallback((next: any[]) => {
-    setCoordinates((prev) => {
-      const prevByUri = new Map(prev.map((coord) => [coord.sourceUri, coord]));
-      /* 2026.05.28 지도 재진입 시 placeholder 선표시가 이미 완성된 썸네일을 덮어쓰지 않도록 기존 markerUri를 보존 by June */
-      const merged = next.map((coord) => {
-        const prevCoord = prevByUri.get(coord.sourceUri);
-        const nextThumbnailUri =
-          prevCoord?.thumbnailUri ?? coord.thumbnailUri ?? null;
-        if (
-          prevCoord &&
-          !isFallbackMarker(prevCoord.markerUri) &&
-          isFallbackMarker(coord.markerUri)
-        ) {
-          return {
-            ...coord,
-            markerUri: prevCoord.markerUri,
-            thumbnailUri: nextThumbnailUri,
-          };
-        }
-        return {
-          ...coord,
-          thumbnailUri: nextThumbnailUri,
-        };
-      });
-      if (
-        prev.length === merged.length &&
-        merged.every((item, i) => {
-          const old = prev[i];
-          return (
-            item.sourceUri === old.sourceUri &&
-            item.latitude === old.latitude &&
-            item.longitude === old.longitude &&
-            item.markerUri === old.markerUri &&
-            item.thumbnailUri === old.thumbnailUri &&
-            item.city === old.city &&
-            item.country === old.country &&
-            item.countryCode === old.countryCode &&
-            item.takenAt === old.takenAt
-          );
-        })
-      )
-        return prev;
-      return merged;
-    });
-  }, []);
-
-  const resolveMarkerThumbnailUri = async (img: Photo) => {
-    const sourceUri = String(img.uri ?? "");
-    const cached = markerCacheRef.current.get(sourceUri);
-    if (cached) return cached;
-
-    let localFileUri = "";
-    if (sourceUri.startsWith("file://")) {
-      localFileUri = sourceUri;
-    } else if (
-      sourceUri.startsWith("ph://") ||
-      /* 2026.11.11 Android는 DB/네이티브 동기화 사진 주소가 content://라 썸네일이 항상 기본 점으로 표시됐음 —
-         assetId로 실제 파일 경로(file://)를 받아 같은 방식으로 썸네일 생성 by yen */
-      sourceUri.startsWith("content://")
-    ) {
-      try {
-        const assetId = img.assetId ?? getAssetIdFromPhUri(sourceUri);
-        if (assetId) {
-          const info = await MediaLibrary.getAssetInfoAsync(assetId);
-          const resolved = info?.localUri ?? info?.uri ?? "";
-          if (typeof resolved === "string" && resolved.startsWith("file://")) {
-            localFileUri = resolved;
+    if (!detailVisible) return;
+    let active = true;
+    void loadWindow(
+      detailIndex,
+      () => active,
+      (updates) => {
+        setDetailImages((prev) => {
+          let next = prev;
+          for (const { index, uri } of updates) {
+            if (!prev[index] || prev[index].uri === uri) continue;
+            if (next === prev) next = prev.slice();
+            next[index] = { uri };
           }
-        }
-      } catch {
-        localFileUri = "";
-      }
-    }
-
-    if (!localFileUri) return FALLBACK_MARKER_URI;
-
-    try {
-      /* 2026.06.10 지도 버벅임과 메모리 피크를 줄이기 위해 현재 viewport 안의 일부 마커만 더 작은 썸네일로 변환 by June */
-      const result = await manipulateAsync(
-        localFileUri,
-        [{ resize: { width: MAP_MARKER_THUMBNAIL_WIDTH } }],
-        { compress: 0.42, format: SaveFormat.JPEG, base64: true },
-      );
-      if (!result.base64) return FALLBACK_MARKER_URI;
-      const markerUri = `data:image/jpeg;base64,${result.base64}`;
-      markerCacheRef.current.set(sourceUri, markerUri);
-      return markerUri;
-    } catch {
-      return FALLBACK_MARKER_URI;
-    }
-  };
-
-  useEffect(() => {
-    /* 2026.05.26 모달이 열릴 때까지 비용이 큰 썸네일 인코딩을 지연시켜 초기 렌더 비용을 제거 by yen */
-    if (!visible || preparingLocations) return;
-    if (lastImages.current === images) {
-      setCoordinatesReady(true);
-      setThumbnailLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-
-    const loadCoordinates = async () => {
-      setThumbnailLoading(false);
-      setCoordinatesReady(false);
-      try {
-        /* 2026.05.28 좌표는 썸네일 변환을 기다리지 않고 placeholder로 먼저 세팅해 지도 마커를 안정적으로 선표시 by June */
-        const baseCoordinates = images
-          .filter((img) => img.location)
-          .map((img) => {
-            const latitude = Number(img.location!.latitude);
-            const longitude = Number(img.location!.longitude);
-            if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-              return null;
-            }
-            const sourceUri = String(img.uri ?? "");
-            const existingThumbnailUri =
-              markerCacheRef.current.get(sourceUri) ?? null;
-
-            return {
-              markerUri: FALLBACK_MARKER_URI,
-              thumbnailUri: existingThumbnailUri,
-              sourceUri,
-              latitude,
-              longitude,
-              city: img.city,
-              country: img.country,
-              countryCode:
-                img.countryCode || lookupCountryCode(latitude, longitude),
-              takenAt: img.takenAt ?? null,
-            };
-          })
-          .filter(Boolean);
-
-        if (cancelled) return;
-
-        lastImages.current = images;
-        updateCoordinatesIfChanged(baseCoordinates);
-        setCoordinatesReady(true);
-        setThumbnailLoading(false);
-      } catch (e) {
-        console.error("Failed to load marker thumbnails", e);
-      } finally {
-        if (!cancelled) {
-          setCoordinatesReady(true);
-          setThumbnailLoading(false);
-        }
-      }
-    };
-
-    loadCoordinates();
-
+          return next;
+        });
+        setDetailLoading(false);
+      },
+    );
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [visible, preparingLocations, images, updateCoordinatesIfChanged]);
+  }, [detailVisible, detailIndex, loadWindow]);
 
-  useEffect(() => {
-    /* 2026.12.18 지도가 요청한 사진(화면에 보이는 묶음 대표, 화면 중앙부터)의 썸네일만 생성 by yen */
-    if (!visible || !coordinatesReady || thumbnailRequest.length === 0) {
-      return;
-    }
-
-    let cancelled = false;
-    // The WebView already coalesces viewport changes before requesting photos.
-
-    const runToken = viewportRequestTokenRef.current + 1;
-    viewportRequestTokenRef.current = runToken;
-
-    const targetMarkers = thumbnailRequest
-      .filter(
-        (sourceUri) => !coordinateByUriRef.current.get(sourceUri)?.thumbnailUri,
-      )
-      .map((sourceUri) => ({ sourceUri }));
-
-    if (targetMarkers.length === 0) {
-      setThumbnailLoading(false);
-      return;
-    }
-
-    const loadVisibleThumbnails = async () => {
-      setThumbnailLoading(true);
-      try {
-        for (
-          let start = 0;
-          start < targetMarkers.length;
-          start += MAP_MARKER_THUMBNAIL_BATCH_SIZE
-        ) {
-          if (cancelled || runToken !== viewportRequestTokenRef.current) return;
-
-          const batch = targetMarkers.slice(
-            start,
-            start + MAP_MARKER_THUMBNAIL_BATCH_SIZE,
-          );
-          const settled = await Promise.allSettled(
-            batch.map(async (marker) => {
-              const img = imageByUri.get(marker.sourceUri);
-              if (!img) return null;
-              const thumbnailUri = await resolveMarkerThumbnailUri(img);
-              return {
-                sourceUri: marker.sourceUri,
-                thumbnailUri,
-              };
-            }),
-          );
-
-          if (cancelled || runToken !== viewportRequestTokenRef.current) return;
-
-          const resolved = new Map(
-            settled
-              .filter(
-                (
-                  r,
-                ): r is PromiseFulfilledResult<{
-                  sourceUri: string;
-                  thumbnailUri: string;
-                } | null> => r.status === "fulfilled" && !!r.value,
-              )
-              .map((r) => [r.value!.sourceUri, r.value!.thumbnailUri]),
-          );
-
-          if (resolved.size > 0) {
-            setCoordinates((prev) => {
-              let changed = false;
-              const next = prev.map((coord) => {
-                const thumbnailUri = resolved.get(coord.sourceUri);
-                if (
-                  !thumbnailUri ||
-                  (coord.thumbnailUri === thumbnailUri &&
-                    coord.markerUri === thumbnailUri)
-                )
-                  return coord;
-                changed = true;
-                return {
-                  ...coord,
-                  thumbnailUri,
-                  markerUri: thumbnailUri,
-                };
-              });
-              return changed ? next : prev;
-            });
-          }
-        }
-      } finally {
-        if (!cancelled && runToken === viewportRequestTokenRef.current) {
-          setThumbnailLoading(false);
-        }
-      }
-    };
-
-    void loadVisibleThumbnails();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [coordinatesReady, imageByUri, thumbnailRequest, visible]);
-
-  /* 2026.12.18 사진마다 마커 하나 — 묶음은 지도(markercluster)가 계산하고, 앱은 바뀐 사진/빠진 사진만 전달 by yen */
-  const mapPhotos = useMemo(() => buildMapPhotos(coordinates), [coordinates]);
-  const sentMarkers = useRef<ReadonlyMap<string, MapPhoto> | null>(null);
-  useEffect(() => {
-    const webView = webViewRef.current;
-    if (!visible || !coordinatesReady || !webView || !webViewLoaded) {
-      sentMarkers.current = null;
-      return;
-    }
-    const previous = sentMarkers.current;
-    const { changed, removed } = diffMapPhotos(previous, mapPhotos);
-    if (previous && !changed.length && !removed.length) return;
-    const fit = !hasAutoFitMapRef.current && mapPhotos.size > 0;
-    const payload = JSON.stringify({ changed, removed, reset: !previous, fit });
-    webView.injectJavaScript(`window.setCoordinates(${payload}); true;`);
-    sentMarkers.current = mapPhotos;
-    if (fit) hasAutoFitMapRef.current = true;
-  }, [coordinatesReady, mapPhotos, visible, webViewLoaded]);
-
-  const highlightedCountryCodes = useMemo(() => {
-    const codes = new Set<string>();
-    for (const { countryCode } of coordinates) {
-      if (countryCode && countryCode !== "XX") codes.add(countryCode);
-    }
-    return [...codes].sort().join(",");
-  }, [coordinates]);
-
-  useEffect(() => {
-    const webView = webViewRef.current;
-    if (!visible || !coordinatesReady || !webViewLoaded || !webView) return;
-
-    let countries: string[][][] = [];
-    if (highlightedCountryCodes) {
-      const outlines =
-        require("@/lib/geo/countries/map-outlines.json") as Record<
-          string,
-          string[][] | undefined
-        >;
-      countries = highlightedCountryCodes
-        .split(",")
-        .map((code) => outlines[code])
-        .filter((outline) => outline !== undefined);
-    }
-    const payload = JSON.stringify(countries);
-    for (
-      let offset = 0;
-      offset < payload.length;
-      offset += COUNTRY_OUTLINE_CHUNK_SIZE
-    ) {
-      const end = offset + COUNTRY_OUTLINE_CHUNK_SIZE;
-      const chunk = JSON.stringify(payload.slice(offset, end));
-      webView.injectJavaScript(`
-        window.setPhotoCountryOutlines?.(${chunk}, ${offset === 0}, ${end >= payload.length});
-        true;
-      `);
-    }
-  }, [coordinatesReady, highlightedCountryCodes, visible, webViewLoaded]);
-
+  const {
+    imageByUri,
+    coordinateByUri,
+    coordinatesReady,
+    coordinates,
+    thumbnailLoading,
+    webViewRef,
+    beginMap,
+    endMap,
+    onLoadStart,
+    onLoad,
+    setThumbnailRequest,
+  } = useMapMarkers(images, visible, preparingLocations);
   const mapSource = useMemo(() => createMapSource(CARTO_API_KEY), []);
 
   // 웹뷰에서 메시지 받기
@@ -571,9 +243,6 @@ export default function MapView({
           .filter(Boolean);
         if (sourcePhotos.length === 0) return;
         void recordAnalyticsEvent("Location_Clicked");
-        const sourceUris = sourcePhotos
-          .map((item: any) => String(item?.sourceUri ?? ""))
-          .filter(Boolean);
         const detailMeta = sourcePhotos
           .map((item: any) => ({
             sourceUri: String(item?.sourceUri ?? ""),
@@ -587,27 +256,16 @@ export default function MapView({
           }))
           /* 2026.11.16 암시적 any 타입 오류 수정(동작 변경 없음) by yen */
           .filter((item: { sourceUri: string }) => item.sourceUri);
-        if (sourceUris.length === 0) return;
-
+        if (!detailMeta.length) return;
         setDetailItems(detailMeta);
         setDetailIndex(0);
         setDetailVisible(true);
-        setDetailLoading(true);
-        setDetailUris([]);
-
-        void (async () => {
-          try {
-            const resolved = await Promise.all(
-              /* 2026.11.16 암시적 any 타입 오류 수정(동작 변경 없음) by yen */
-              sourceUris.map((uri: string) => resolveDetailUri(uri)),
-            );
-            setDetailUris(resolved);
-          } catch {
-            setDetailUris(sourceUris);
-          } finally {
-            setDetailLoading(false);
-          }
-        })();
+        setDetailLoading(detailMeta[0].sourceUri.startsWith("ph://"));
+        setDetailImages(
+          detailMeta.map(({ sourceUri }: { sourceUri: string }) => ({
+            uri: sourceUri,
+          })),
+        );
       }
     } catch (e) {
       console.error("WebView message parse error", e);
@@ -630,7 +288,9 @@ export default function MapView({
     /* 2026.11.27 원본 사진 주소(ph:// / content://)로 공용 공유 함수 호출 — Android의 file:// 접두 오류 수정,
        캐시 복사본을 공유해 두 플랫폼 동일하게 동작 by yen */
     const uri =
-      detailItems[detailIndex]?.sourceUri || detailUris[detailIndex] || "";
+      detailItems[detailIndex]?.sourceUri ||
+      detailImages[detailIndex]?.uri ||
+      "";
     if (!uri) return;
     try {
       await sharePhoto({
@@ -649,27 +309,19 @@ export default function MapView({
     detailItems[detailIndex]?.sourceUri ?? "",
   )?.assetId;
   const onPressDelete = detailAssetId
-    ? () => onDeletePhoto(detailAssetId, () => setDetailVisible(false))
+    ? () => onDeletePhoto(detailAssetId, closeDetailSlideshow)
     : undefined;
 
-  /* 2026.12.18 화면 범위/줌 상태를 없애고 썸네일 요청만 초기화 by yen */
-  const resetMapViewportState = useCallback(() => {
-    setThumbnailRequest([]);
-  }, []);
-
   const performOpenMap = useCallback(() => {
-    setThumbnailLoading(false);
-    setCoordinatesReady(false);
-    setWebViewLoaded(false);
+    beginMap();
     setDetailVisible(false);
     setDetailLoading(false);
-    setDetailUris([]);
+    setDetailImages([]);
     setDetailIndex(0);
     setDetailItems([]);
-    resetMapViewportState();
-    hasAutoFitMapRef.current = false;
+
     setVisible(true);
-  }, [resetMapViewportState]);
+  }, [beginMap]);
 
   const openMap = async () => {
     const shouldOpen = onOpenRequest ? await onOpenRequest() : true;
@@ -679,6 +331,7 @@ export default function MapView({
 
   const closeMap = () => {
     closeDetailSlideshow();
+    endMap();
     setVisible(false);
   };
 
@@ -730,12 +383,8 @@ export default function MapView({
                 </View>
               )}
               onMessage={handleMessage}
-              onLoadStart={() => {
-                sentMarkers.current = null;
-                hasAutoFitMapRef.current = false;
-                setWebViewLoaded(false);
-              }}
-              onLoad={() => setWebViewLoaded(true)}
+              onLoadStart={onLoadStart}
+              onLoad={onLoad}
             />
           )}
           {(preparingLocations || !coordinatesReady || !coordinates.length) && (
@@ -808,16 +457,16 @@ export default function MapView({
           {/* 2026.11.30 슬라이드쇼 첫 장 미리 디코딩용(보이지 않음) by yen */}
           {slideshowWarmupElement}
           <PhotoDetailViewer
-            visible={detailVisible && !detailLoading && detailUris.length > 0}
-            images={detailUris.map((uri) => ({ uri }))}
+            visible={detailVisible && !detailLoading && detailImages.length > 0}
+            images={detailImages}
             imageIndex={Math.min(
               detailIndex,
-              Math.max(detailUris.length - 1, 0),
+              Math.max(detailImages.length - 1, 0),
             )}
             onImageIndexChange={(index) => {
               const safeIndex = Math.max(
                 0,
-                Math.min(index, detailUris.length - 1),
+                Math.min(index, detailImages.length - 1),
               );
               setDetailIndex(safeIndex);
             }}

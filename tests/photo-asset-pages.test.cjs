@@ -86,3 +86,52 @@ test("the oldest cursor resolves tied timestamps and ignores the zero GPS sentin
     { assetId: "a", takenAt: 20 },
   );
 });
+
+test("coordinate workers preserve GPS, missing location and failed read distinctions while pausing", async () => {
+  const api = {};
+  const calls = [];
+  const modules = {
+    "expo-media-library": {
+      async getAssetInfoAsync(id, options) {
+        calls.push([id, options.shouldDownloadFromNetwork]);
+        if (id === "error") throw Error("unavailable");
+        if (id === "camera") return { exif: { "{TIFF}": { Make: "camera" } } };
+        if (id === "screenshot") return { exif: {} };
+        return { location: { latitude: 43.651, longitude: -79.383 } };
+      },
+    },
+  };
+  const source = readFileSync(
+    require.resolve("../lib/services/photoLocations.ts"),
+    "utf8",
+  );
+  runInNewContext(
+    ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    }).outputText,
+    { exports: api, require: (id) => modules[id] },
+  );
+  const result = await api.readCoordinateBatch(
+    ["gps", "camera", "error", "screenshot", "deferred"],
+    () => calls.length >= 4,
+  );
+  assert.deepEqual(calls, [
+    ["gps", false],
+    ["camera", false],
+    ["error", false],
+    ["screenshot", false],
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+    resolved: [
+      { assetId: "gps", latitude: 43.651, longitude: -79.383, cameraExif: 1 },
+    ],
+    noLocation: [
+      { assetId: "camera", cameraExif: 1 },
+      { assetId: "screenshot", cameraExif: 0 },
+    ],
+    errored: ["error"],
+  });
+});

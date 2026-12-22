@@ -27,6 +27,44 @@ test("wheel taps exclude padding and resolve both sides of a row boundary", () =
   );
 });
 
+test("first wheel paint keeps tap indices and the full scroll extent", () => {
+  const { wheelWindow, wheelTapIndex } = load("filterWheels");
+  for (const count of [1, 12, 24, 31, 60, 127]) {
+    for (let i = 0; i < count; i++) {
+      const { start, end } = wheelWindow(i, count, false);
+      assert.ok(start >= 0 && end <= count && end - start <= 11);
+      assert.ok(start <= Math.max(0, i - 1) && end >= Math.min(count, i + 2));
+      for (const h of [44, 48]) {
+        assert.equal(wheelTapIndex(i * h + h / 2, h, count), i);
+        assert.equal(
+          start * h + (end - start) * h + (count - end) * h,
+          count * h,
+        );
+      }
+      assert.deepEqual(
+        { ...wheelWindow(i, count, true) },
+        { start: 0, end: count },
+      );
+    }
+  }
+});
+
+test("thumbnail warmup shares the visible cache key and excludes duplicates and cloud sources", () => {
+  const { gridSource, nextGridThumbnails } = load("gridThumbnail");
+  const a = { uri: "file:///a", assetId: "a", takenAt: 10 };
+  const b = { uri: "content://media/b" };
+  const c = { uri: "file:///c" };
+  const pages = [
+    [a, c, b],
+    [b, c, a],
+    [{ uri: "ph://d" }, { uri: "https://example.com/e" }],
+  ];
+  assert.equal(gridSource(a).cacheKey, "a:10");
+  assert.deepEqual([...nextGridThumbnails([a], pages, 3)], [b, c]);
+  assert.deepEqual([...nextGridThumbnails([], pages, 1)], [a]);
+  assert.deepEqual([...nextGridThumbnails([], pages, 0)], []);
+});
+
 test("month labels are cached per language and preserve the localized calendar", () => {
   const { monthLabels } = load("filterWheels");
   for (const lang of ["en", "ko", "ja", "es", "fr", "zh-CN", "zh-TW"]) {

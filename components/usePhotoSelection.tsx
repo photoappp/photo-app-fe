@@ -1,3 +1,7 @@
+import {
+  createPhotoSelectionStore,
+  type PhotoSelectionStore,
+} from "@/lib/photoSelectionStore";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useFocusEffect } from "@react-navigation/native";
 import * as MediaLibrary from "expo-media-library";
@@ -45,17 +49,22 @@ function createGridRange() {
 function VisiblePhotoButton({
   range,
   photos,
-  selected,
+  store,
   disabled,
   onSelect,
 }: {
   range: ReturnType<typeof createGridRange>;
   photos: Photo[];
-  selected: Set<string>;
+  store: PhotoSelectionStore;
   disabled: boolean;
   onSelect: (ids: string[], all: boolean) => void;
 }) {
   const { t, language } = useI18n();
+  const selected = useSyncExternalStore(
+    store.subscribe,
+    store.read,
+    store.read,
+  );
   const { start, end } = useSyncExternalStore(
     range.subscribe,
     range.read,
@@ -65,6 +74,7 @@ function VisiblePhotoButton({
     .slice(start, end)
     .flatMap((p) => (p.assetId ? [p.assetId] : []));
   const all =
+    selected !== null &&
     selected.size > 0 &&
     selected.size === visibleIds.length &&
     visibleIds.every((id) => selected.has(id));
@@ -131,16 +141,20 @@ export function usePhotoSelection({
   onDeleted,
 }: Options) {
   const { t, language } = useI18n();
-  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [store] = useState(createPhotoSelectionStore);
+  const { replace: setSelected } = store;
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
   const generation = useRef(0);
-  const active = selected !== null;
-  const count = selected?.size ?? 0;
+  const active = useSyncExternalStore(
+    store.subscribe,
+    store.active,
+    store.active,
+  );
   const [range] = useState(createGridRange);
   const cancel = useCallback(() => {
     if (!locked.current) setSelected(null);
-  }, []);
+  }, [setSelected]);
 
   useEffect(() => {
     const version = generation.current;
@@ -148,7 +162,7 @@ export function usePhotoSelection({
     return () => {
       generation.current = version + 1;
     };
-  }, [filterKey]);
+  }, [filterKey, setSelected]);
 
   useFocusEffect(
     useCallback(() => {
@@ -164,14 +178,13 @@ export function usePhotoSelection({
     }, [active, cancel]),
   );
 
-  const toggle = useCallback((id: string) => {
-    if (locked.current) return;
-    setSelected((previous) => {
-      const next = new Set(previous);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-  }, []);
+  const toggle = useCallback(
+    (id: string) => {
+      if (locked.current) return;
+      store.toggle(id);
+    },
+    [store],
+  );
 
   const run = async (action: (current: () => boolean) => Promise<void>) => {
     if (locked.current) return;
@@ -258,7 +271,7 @@ export function usePhotoSelection({
 
   return {
     active,
-    selected,
+    store,
     updateRange: range.update,
     toggle: disabled || Platform.OS === "web" ? undefined : toggle,
     deleteOne: (id: string, close: () => void) => remove([id], close),
@@ -281,39 +294,69 @@ export function usePhotoSelection({
         <VisiblePhotoButton
           range={range}
           photos={photos}
-          selected={selected}
+          store={store}
           disabled={busy || disabled}
           onSelect={toggleAll}
         />
       </View>
     ) : null,
     deleteButton: active ? (
-      <TouchableOpacity
-        accessibilityRole="button"
-        disabled={!count || busy || disabled}
-        onPress={() => remove(Array.from(selected))}
-        style={[styles.remove, (!count || disabled) && styles.dim]}
-      >
-        {busy ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <>
-            <Ionicons name="trash-outline" color="#fff" size={22} />
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              style={styles.removeLabel}
-            >
-              {t("deleteSelection").replace(
-                "{count}",
-                count.toLocaleString(language),
-              )}
-            </Text>
-          </>
-        )}
-      </TouchableOpacity>
+      <DeleteSelectionButton
+        store={store}
+        busy={busy}
+        disabled={disabled}
+        onDelete={remove}
+      />
     ) : null,
   };
+}
+
+function DeleteSelectionButton({
+  store,
+  busy,
+  disabled,
+  onDelete,
+}: {
+  store: PhotoSelectionStore;
+  busy: boolean;
+  disabled: boolean;
+  onDelete: (ids: string[]) => void;
+}) {
+  const { t, language } = useI18n();
+  const selected = useSyncExternalStore(
+    store.subscribe,
+    store.read,
+    store.read,
+  );
+  const count = selected?.size ?? 0;
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      disabled={!count || busy || disabled}
+      onPress={() => {
+        if (selected) onDelete(Array.from(selected));
+      }}
+      style={[styles.remove, (!count || disabled) && styles.dim]}
+    >
+      {busy ? (
+        <ActivityIndicator color="#fff" />
+      ) : (
+        <>
+          <Ionicons name="trash-outline" color="#fff" size={22} />
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={styles.removeLabel}
+          >
+            {t("deleteSelection").replace(
+              "{count}",
+              count.toLocaleString(language),
+            )}
+          </Text>
+        </>
+      )}
+    </TouchableOpacity>
+  );
 }
 
 const styles = StyleSheet.create({

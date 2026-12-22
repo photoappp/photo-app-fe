@@ -114,3 +114,124 @@ test("location enrichment depends on active photo filters", () => {
   filter.mediaKinds = ["screenshots", "others"];
   assert.equal(filters.shouldUseGeocoding(filter), false);
 });
+
+test("rapid taps update only the targeted photo snapshot and preserve selection mode", () => {
+  const store = load("photoSelectionStore").createPhotoSelectionStore();
+  assert.equal(store.checked("a"), undefined);
+  store.toggle("a");
+  const first = store.read();
+  const history = [];
+  const stop = store.subscribe(() =>
+    history.push([
+      store.active(),
+      store.checked("a"),
+      store.checked("b"),
+      store.read()?.size,
+    ]),
+  );
+  store.toggle("b");
+  store.toggle("b");
+  store.toggle("a");
+  stop();
+  store.replace(null);
+  assert.deepEqual(history, [
+    [true, true, true, 2],
+    [true, true, false, 1],
+    [true, false, false, 0],
+  ]);
+  assert.deepEqual([...first], ["a"]);
+  assert.equal(store.active(), false);
+});
+
+test("select visible replaces earlier taps and the next tap uses that selection", () => {
+  const store = load("photoSelectionStore").createPhotoSelectionStore();
+  store.toggle("offscreen");
+  store.replace(new Set(["a", "b"]));
+  store.toggle("a");
+  assert.deepEqual([...store.read()], ["b"]);
+  store.replace(new Set());
+  assert.equal(store.active(), true);
+  store.toggle("b");
+  assert.deepEqual([...store.read()], ["b"]);
+});
+
+test("cell listeners follow mode, targeted taps, bulk changes and recycling", () => {
+  const store = load("photoSelectionStore").createPhotoSelectionStore();
+  const events = [];
+  const stop = store.subscribePhoto("a", () => events.push("a"));
+  store.subscribePhoto("b", () => events.push("b"));
+  store.toggle("a");
+  store.toggle("a");
+  store.replace(new Set(["b"]));
+  stop();
+  store.toggle("a");
+  store.replace(null);
+  assert.deepEqual(events, ["a", "b", "a", "b", "b"]);
+});
+
+test("viewer preserves first metadata match and filtered-only photos", () => {
+  const a = { uri: "a" };
+  const b = { uri: "b" };
+  const index = load("photoViewer").indexViewerPhotos(
+    [a, { uri: "a" }],
+    [{ uri: "a" }, b],
+  );
+  assert.equal(index.get("a"), a);
+  assert.equal(index.get("b"), b);
+  assert.equal(index.get("unknown"), undefined);
+});
+
+test("map opens first photo before adjacent reads and shares them across swipes", async () => {
+  const reads = [];
+  const seen = [];
+  const items = Array.from({ length: 1000 }, (_, i) => ({
+    sourceUri: "ph://" + i,
+  }));
+  const show = load("photoViewer").createDetailWindow(items, async (uri) => {
+    reads.push(uri);
+    return uri + "-local";
+  });
+  await show(
+    0,
+    () => true,
+    (updates) => seen.push([reads.length, updates[0].uri]),
+  );
+  assert.deepEqual(seen, [
+    [1, "ph://0-local"],
+    [2, "ph://1-local"],
+  ]);
+  await show(
+    1,
+    () => true,
+    () => {},
+  );
+  assert.deepEqual(reads, ["ph://0", "ph://1", "ph://2"]);
+});
+
+test("closing a map cluster suppresses late updates and adjacent reads", async () => {
+  let active = true;
+  let count = 0;
+  const show = load("photoViewer").createDetailWindow(
+    [{ sourceUri: "ph://a" }, { sourceUri: "ph://b" }],
+    async (uri) => {
+      count++;
+      return uri;
+    },
+  );
+  const pending = show(
+    0,
+    () => active,
+    () => assert.fail("stale image"),
+  );
+  active = false;
+  await pending;
+  assert.equal(count, 1);
+});
+
+test("home and map use the same PhotoKit identifier with suffixes and queries", () => {
+  const parse = load("photoAssetId").getAssetIdFromPhUri;
+  assert.equal(parse("ph://asset/L0/001?size=small"), "asset");
+  assert.equal(parse("ph://asset?size=small"), "asset");
+  assert.equal(parse("ph://"), null);
+  assert.equal(parse("content://asset"), null);
+});

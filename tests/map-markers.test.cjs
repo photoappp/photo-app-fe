@@ -297,3 +297,25 @@ test("only new, moved or re-thumbnailed photos cross the bridge", () => {
   );
   assert.equal(JSON.stringify(delta.removed), JSON.stringify(["b"]));
 });
+
+test("thumbnail batches touch only known changed markers and survive GPS updates", () => {
+  const coords = [
+    { sourceUri: "a", latitude: 1, longitude: 2 },
+    { sourceUri: "b", latitude: 2, longitude: 3 },
+  ];
+  const sent = markers.buildMapPhotos(coords);
+  const untouched = sent.get("b");
+  const patch = new Map([
+    ["a", "thumb"],
+    ["deleted", "ignored"],
+  ]);
+  const changes = markers.patchMarkerThumbnails(sent, patch);
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].markerUri, "thumb");
+  assert.equal(sent.get("b"), untouched);
+  assert.equal(markers.patchMarkerThumbnails(sent, patch).length, 0);
+  coords[0].latitude = 4;
+  const next = markers.buildMapPhotos(coords, sent);
+  assert.equal(next.get("a").markerUri, "thumb");
+  assert.equal(next.get("a").latitude, 4);
+});

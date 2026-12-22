@@ -1,5 +1,13 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react";
-import { wheelTapIndex } from "@/lib/filterWheels";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { wheelTapIndex, wheelWindow } from "@/lib/filterWheels";
 import {
   Platform,
   Pressable,
@@ -64,6 +72,13 @@ export default function FilterWheel({
   format = String,
 }: Props) {
   const index = values.indexOf(value);
+  const [expanded, setExpanded] = useState(Platform.OS === "web");
+  const { start, end } = wheelWindow(index, values.length, expanded);
+  useEffect(() => {
+    if (expanded) return;
+    const frame = requestAnimationFrame(() => setExpanded(true));
+    return () => cancelAnimationFrame(frame);
+  }, [expanded]);
   const list = useRef<ScrollView>(null);
   const scrolling = useRef(false);
   const webSettleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -104,16 +119,18 @@ export default function FilterWheel({
   );
   const rows = useMemo(
     () =>
-      labels.map((item, i) => (
-        <WheelRow
-          key={values[i]}
-          index={i}
-          label={item}
-          selected={i === index}
-          onSelect={selectRow}
-        />
-      )),
-    [labels, values, index, selectRow],
+      labels
+        .slice(start, end)
+        .map((item, i) => (
+          <WheelRow
+            key={values[start + i]}
+            index={start + i}
+            label={item}
+            selected={start + i === index}
+            onSelect={selectRow}
+          />
+        )),
+    [labels, values, index, selectRow, start, end],
   );
 
   const settle = (offset: number) => {
@@ -122,6 +139,7 @@ export default function FilterWheel({
 
   const startScrolling = () => {
     if (scrolling.current) return;
+    if (!expanded) setExpanded(true);
     scrolling.current = true;
     onScrolling(true);
   };
@@ -196,7 +214,15 @@ export default function FilterWheel({
                 if (row >= 0 && !scrolling.current) selectRow(row);
               }}
             >
-              <View pointerEvents="none">{rows}</View>
+              <View
+                pointerEvents="none"
+                style={{
+                  paddingTop: start * ROW_HEIGHT,
+                  paddingBottom: (values.length - end) * ROW_HEIGHT,
+                }}
+              >
+                {rows}
+              </View>
             </Pressable>
           )}
         </ScrollView>

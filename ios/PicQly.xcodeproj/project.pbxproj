@@ -150,6 +150,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 13B07F931A680F5B00A75B9A /* Build configuration list for PBXNativeTarget "PicQly" */;
 			buildPhases = (
+				53534F4E4753444B32374754 /* Verify Apple SDK */,
 				53484F5043555252454E4359 /* Verify Shop currency */,
 				08A4A3CD28434E44B6B9DE2E /* [CP] Check Pods Manifest.lock */,
 				4D10C67F920B2332B085AAAE /* [Expo] Configure project */,
@@ -241,6 +242,17 @@
 /* End PBXVariantGroup section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		53534F4E4753444B32374754 /* Verify Apple SDK */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(SRCROOT)/../scripts/verify-apple-sdk.py",);
+			name = "Verify Apple SDK";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nif [ \"$ACTION\" = install ] || { [ \"$PLATFORM_NAME\" = iphoneos ] && [ \"$CONFIGURATION\" = Release ]; }; then\n  python3 \"$SRCROOT/../scripts/verify-apple-sdk.py\" runner\nfi\n";
+		};
 		53484F5043555252454E4359 /* Verify Shop currency */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;

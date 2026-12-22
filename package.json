@@ -3,7 +3,9 @@
   "main": "expo-router/entry",
   "version": "1.0.0",
   "scripts": {
-    "eas-build-post-install": "node scripts/verify-shop-currency.cjs",
+    "ios:submit:verified": "python scripts/verify-apple-sdk.py submit",
+    "eas-build-on-success": "( [ \"$EAS_BUILD_PLATFORM\" = android ] || python3 scripts/verify-apple-sdk.py eas-ipa )",
+    "eas-build-post-install": "node scripts/verify-shop-currency.cjs && ( [ \"$EAS_BUILD_PLATFORM\" = android ] || python3 scripts/verify-apple-sdk.py eas-runner )",
     "start": "expo start",
     "web": "expo start --web",
     "lint": "expo lint",

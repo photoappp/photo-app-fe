@@ -36,6 +36,8 @@ export type MapPhoto = {
 
 export function buildMapPhotos(
   coordinates: readonly MapCoordinate[],
+  previous?: ReadonlyMap<string, MapPhoto> | null,
+  cache?: ReadonlyMap<string, string>,
 ): Map<string, MapPhoto> {
   const photos = new Map<string, MapPhoto>();
   for (const coord of coordinates) {
@@ -45,7 +47,11 @@ export function buildMapPhotos(
       latitude: coord.latitude,
       longitude: coord.longitude,
       takenAt: Number.isFinite(takenAt) ? takenAt : null,
-      markerUri: coord.thumbnailUri ?? null,
+      markerUri:
+        coord.thumbnailUri ??
+        previous?.get(coord.sourceUri)?.markerUri ??
+        cache?.get(coord.sourceUri) ??
+        null,
     });
   }
   return photos;
@@ -74,4 +80,19 @@ export function diffMapPhotos(
     changed.push(photo);
   }
   return { changed, removed };
+}
+
+export function patchMarkerThumbnails(
+  sent: Map<string, MapPhoto>,
+  resolved: ReadonlyMap<string, string>,
+) {
+  const changed: MapPhoto[] = [];
+  for (const [uri, markerUri] of resolved) {
+    const photo = sent.get(uri);
+    if (!photo || !markerUri || photo.markerUri === markerUri) continue;
+    const next = { ...photo, markerUri };
+    sent.set(uri, next);
+    changed.push(next);
+  }
+  return changed;
 }
