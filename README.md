@@ -6,7 +6,7 @@ PicQly is an Expo SDK 54 and React Native app for searching the device photo lib
 
 Android Studio Device Streaming generates a local device-list cache. Keep it out of version control.
 
-1. Install the locked dependencies with `npm ci`. The postinstall script applies the patches in `patches/` and stops if a patch cannot be applied or is only partially applied.
+1. Install the locked dependencies with `npm ci`. Postinstall runs `patch-package --error-on-fail` and then `plugins/androidGradleCompat.cjs`. If an Android module needs a rewrite but its version differs from the reviewed version, inspect its Gradle script before updating the version list.
 2. Copy `.env.example` to `.env` and set `EXPO_PUBLIC_CARTO_API_KEY` for CARTO map tiles. Expo embeds `EXPO_PUBLIC_*` values into the client bundle, so use only client-safe values.
 3. Install a native development build and start Metro.
 
@@ -193,6 +193,21 @@ On December 12, 2026 both PicQly banner units showed **Google optimized** refres
 
 ### Windows local Android builds
 
+Expo prebuild selects Android Gradle Plugin 8.12.1 for the release lint model and registers the Foojay toolchain resolver. Gradle stays on 8.14.3. After patch-package, `plugins/androidGradleCompat.cjs` updates the affected Groovy property assignments and uses the React Native Gradle plugin's version of `react-android` for the Firebase and AdMob modules. The preparation stamp includes these module scripts. Recheck these changes when upgrading Expo, React Native or Invertase.
+
+AGP 8.12.1 reads Android repository XML through version 3. If Android Studio installed API 36 with XML 4, prepare a separate SDK once in the primary checkout with Android command-line tools 20.0. The following assumes `cmdline-tools/latest/source.properties` reports 20.0 and the Android SDK license has already been accepted. Use the installed 20.0 directory if it has a different name.
+
+```powershell
+$sdk = Join-Path $PWD 'dist/android-sdk-agp8'
+New-Item -ItemType Directory -Path "$sdk/licenses" -Force
+Copy-Item "$env:ANDROID_HOME/licenses/android-sdk-license" "$sdk/licenses/"
+& "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "--sdk_root=$sdk" 'platforms;android-36' 'build-tools;35.0.0' 'build-tools;36.0.0' 'platform-tools' 'ndk;27.1.12297006' 'cmake;3.22.1'
+```
+
+The Windows wrapper uses this directory for both QA and release, including the fixed release checkout. It checks package metadata before Gradle runs, keeps the host APK Analyzer and restores both SDK environment variables afterward. An incomplete local SDK stops the build. A compatible host SDK can be used when the local directory is absent. Do not point Android Studio at this isolated SDK. Metro excludes it from the file map. If Gradle resolves a different SDK, the local init script stops the build. Check `sdk.dir` in the build checkout's `android/local.properties`.
+
+For a compatibility check, pass `:app:lintVitalRelease :app:minifyReleaseWithR8 --warning-mode fail` to Gradle with the wrapper's environment and init script. Check the log separately for SDK XML warnings. A change of SDK path can invalidate CMake intermediates for all four ABIs.
+
 Metro separates cached transforms by the public Expo environment, including the ad profile and placement IDs. Gradle can rerun bundling while Metro still reuses transforms from an earlier build. The local QA wrapper clears inherited Android placement IDs for the build process and restores them afterward. Verification rejects live units in QA and requires both configured, distinct live units in each production artifact. The SDK's sample IDs may also exist in production code. Check the selected profile and reward key together with the unit IDs.
 
 Before building, run `node scripts/verify-shop-currency.cjs` from the repository root. It checks the Shop display path and executes the price regression tests for 22 dollar currencies. The Windows wrapper, Expo-generated Gradle preBuild task, EAS post-install hook and iOS Xcode target invoke the project verifier. Keep it synchronized with the shared verifier. These checks do not place an order.
@@ -211,7 +226,13 @@ The wrapper always applies dependency patches and checks the package, certificat
 
 #### Local Android build reuse and diagnostics
 
-On December 24, 2026, the Android 1.0.9 (45) release classpath resolved Play services Auth 21.5.0 to 21.5.1. A fresh `:app:minifyReleaseWithR8` execution completed with zero R8 warnings, down from five in the earlier `291605d` build. The verification stopped at R8. The exported APK and AAB from `291605d` still contain the earlier dependency.
+The Windows wrapper runs `python -B scripts/release_flow.py android-warnings` before preparation. Use `--log <path>` to review one specific Gradle log. Automatic discovery reads up to two recent logs if the newest one is incomplete. Confirm the build variant before acting on a finding. The Groovy scan also flags Expo's `applicationId` and `versionName` declarations, which Expo SDK 54 uses for version and package updates.
+
+At preBuild the optimizer supplies Gradle, AGP and Java versions and the resolved SDK path. The build ledger records warning categories and counts. The `observed` timing counts only successful tasks that actually ran, so cached or skipped work cannot establish that a compiler or R8 warning was fixed.
+
+On December 24, 2026, the Android 1.0.9 (45) release classpath resolved Play services Auth 21.5.0 to 21.5.1. A fresh `:app:minifyReleaseWithR8` execution completed with zero R8 warnings, down from five in the earlier `291605d` build. The subsequent combined build from `74a76d6` passed compilation and local APK and AAB verification. Those artifacts predate the SDK XML and Gradle changes below.
+
+With the isolated SDK and AGP 8.12.1, `:app:lintVitalRelease` and `:app:minifyReleaseWithR8` passed with `--warning-mode fail`. A separate fresh Gradle process checked the combined release task graph with `--dry-run`. Neither log reported SDK XML or Gradle deprecation warnings. R8 reported zero warnings. Compiler and manifest warnings remained, and the reused Gradle daemon reached its Metaspace limit and retired after the successful run. These checks produced no new APK or AAB.
 
 The Android release optimization plugin adds a Gradle dependency constraint for `com.google.android.gms:play-services-auth` at 21.5.1. Firebase App 26.4.2 requests 21.5.0, which produced five R8 constructor stack map warnings. The constraint allows newer versions and does not add Auth if the dependency disappears. After Firebase or Android toolchain updates, check `releaseRuntimeClasspath` with `:app:dependencyInsight --configuration releaseRuntimeClasspath --dependency com.google.android.gms:play-services-auth` and inspect the output of `:app:minifyReleaseWithR8`. Keep full R8 optimization and warning reporting enabled.
 
@@ -302,6 +323,10 @@ For a local check without uploading, run `python scripts/verify-apple-sdk.py art
 The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loopback address. In a compatible development preview it simulates ad completion in the visible tab and keeps the unlock in memory until expiry or reload. This flag does not resolve the native imports described under Local development.
 
 ## Checks
+
+### Android toolchain maintenance, December 24, 2026
+
+The working tree based on `74a76d6` passed Expo lint, Prettier and all 100 Node tests. The Android regression tests cover repeated Gradle configuration, SDK selection and rejection of incompatible XML. The resource review found references for all 32 tracked assets and 133 translation keys. The [Gradle verification](#local-android-build-reuse-and-diagnostics) was a separate run. No device or store checks were part of this maintenance pass.
 
 ### Shop and rewarded ad regression coverage
 

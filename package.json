@@ -16,7 +16,7 @@
     "test": "node --test tests/*.test.cjs",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "postinstall": "patch-package --error-on-fail",
+    "postinstall": "patch-package --error-on-fail && node plugins/androidGradleCompat.cjs",
     "eas-build-pre-install": "node ./scripts/check-store-ads.cjs && ( [ \"$EAS_BUILD_PLATFORM\" != ios ] || python3 scripts/verify-ios-config.py )"
   },
   "dependencies": {

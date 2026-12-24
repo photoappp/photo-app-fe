@@ -3,6 +3,11 @@ const { createHash } = require("node:crypto");
 
 module.exports = (() => {
   const config = getDefaultConfig(__dirname);
+  // Keep the project-local Android toolchain out of Metro's file map.
+  config.resolver.blockList = [
+    ...config.resolver.blockList,
+    /[\\/]dist[\\/]android-sdk-agp8[\\/]/,
+  ];
 
   // Expo inlines public values. A Gradle rerun can still reuse Metro transforms.
   const publicEnv = Object.keys(process.env)

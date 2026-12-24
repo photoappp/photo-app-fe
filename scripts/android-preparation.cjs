@@ -49,6 +49,7 @@ function inputHash() {
     "node_modules/.bin/expo.cmd",
     "node_modules/expo/package.json",
     "node_modules/react-native/package.json",
+    ...require("../plugins/androidGradleCompat.cjs").targets,
     ...Object.keys(require.cache),
   ]);
   for (const name of Object.keys(require("../package.json").dependencies)) {

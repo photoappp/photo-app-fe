@@ -1,3 +1,26 @@
+function Resolve-PicQlyAndroidSdk([string]$Root, [string]$HostSdk) {
+    # AGP 8.12 reads repository2 through v3. Never rewrite Android Studio's SDK.
+    $local = Join-Path $Root 'dist/android-sdk-agp8'
+    $unsupported = 'repository2/(?:0[4-9]|[1-9]\d)'
+    $platform = 'platforms/android-36/package.xml'
+    if (!(Test-Path -LiteralPath $local)) {
+        $metadata = Join-Path $HostSdk $platform
+        if ((Test-Path -LiteralPath $metadata) -and
+            !(Select-String -LiteralPath $metadata -Pattern $unsupported -Quiet)) {
+            return $HostSdk
+        }
+    }
+    foreach ($package in @('platforms/android-36', 'build-tools/36.0.0', 'build-tools/35.0.0',
+                           'ndk/27.1.12297006', 'cmake/3.22.1', 'platform-tools')) {
+        $metadata = Join-Path $local "$package/package.xml"
+        if (!(Test-Path -LiteralPath $metadata) -or
+            (Select-String -LiteralPath $metadata -Pattern $unsupported -Quiet)) {
+            throw "Missing or incompatible $metadata. See README 'Windows local Android builds' for SDK setup."
+        }
+    }
+    return $local
+}
+
 function Assert-AndroidHostAvailable {
     # Windows-wide snapshot, without recording command lines or inspecting other projects.
     $active = @(Get-CimInstance Win32_Process -Filter "Name='java.exe' OR Name='javaw.exe' OR Name='ninja.exe'" -ErrorAction Stop |

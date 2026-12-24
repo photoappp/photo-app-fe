@@ -81,7 +81,8 @@ export async function readHomeFilters(
     typeof noLocations !== "boolean" ||
     typeof citiesCleared !== "boolean" ||
     (citiesCleared && !noLocations) ||
-    (noLocations && ((!citiesCleared && data.countries.length) || cities.length))
+    (noLocations &&
+      ((!citiesCleared && data.countries.length) || cities.length))
   )
     throw new Error("Invalid saved home filters");
 

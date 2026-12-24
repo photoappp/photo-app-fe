@@ -2,9 +2,32 @@ const {
   CodeGenerator,
   withAppBuildGradle,
   withGradleProperties,
+  withProjectBuildGradle,
+  withSettingsGradle,
 } = require("expo/config-plugins");
+const { assignments } = require("./androidGradleCompat.cjs");
 
 module.exports = function withAndroidReleaseOptimization(config) {
+  config = withSettingsGradle(config, (mod) => {
+    mod.modResults.contents = CodeGenerator.mergeContents({
+      src: mod.modResults.contents,
+      tag: "picqly-java-toolchain",
+      anchor: /^plugins\s*\{\s*$/,
+      offset: 1,
+      comment: "//",
+      newSrc:
+        '  id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"',
+    }).contents;
+    return mod;
+  });
+  config = withProjectBuildGradle(config, (mod) => {
+    // AGP 8.11 passes absent attribute keys to Gradle in the release lint model.
+    mod.modResults.contents = assignments(mod.modResults.contents).replace(
+      "classpath('com.android.tools.build:gradle')",
+      "classpath('com.android.tools.build:gradle:8.12.1')",
+    );
+    return mod;
+  });
   config = withGradleProperties(config, (mod) => {
     const settings = {
       "org.gradle.caching": "true",
@@ -19,6 +42,7 @@ module.exports = function withAndroidReleaseOptimization(config) {
   });
   return withAppBuildGradle(config, (mod) => {
     const gradle = mod.modResults;
+    gradle.contents = assignments(gradle.contents);
     const defaults =
       /getDefaultProguardFile\(\s*["']proguard-android(?:-optimize)?\.txt["']\s*\)/g;
     if (gradle.contents.match(defaults)?.length !== 1) {

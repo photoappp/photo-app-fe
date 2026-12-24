@@ -15,6 +15,10 @@ gradle.beforeProject { project ->
     }
     if (project.path != ':app') return
     project.pluginManager.withPlugin('com.android.application') {
+        def sdk = project.androidComponents.sdkComponents.sdkDirectory.get().asFile
+        if (sdk.canonicalFile != new File(System.getenv('ANDROID_HOME')).canonicalFile) {
+            throw new GradleException('Unexpected Gradle SDK directory. Check sdk.dir in android/local.properties.')
+        }
         def qa = System.getenv('EXPO_PUBLIC_PICQLY_QA_APK') == 'true'
         def signing = new Properties()
         def propertiesFile = new File(System.getenv('PICQLY_ANDROID_SIGNING_PROPERTIES'))

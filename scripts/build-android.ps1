@@ -88,10 +88,15 @@ try {
         }
         $BundletoolJar = (Resolve-Path -LiteralPath $BundletoolJar).Path
     }
-    $sdk = $env:ANDROID_HOME
-    if (-not $sdk) { throw 'Set ANDROID_HOME to the installed Android SDK.' }
+    if (-not $env:ANDROID_HOME) { throw 'Set ANDROID_HOME to the installed Android SDK.' }
+    $analyzer = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/apkanalyzer.bat'
+    $sdk = Resolve-PicQlyAndroidSdk $root $env:ANDROID_HOME
+    Write-Host "PicQly Gradle SDK: $sdk"
+    foreach ($name in @('ANDROID_HOME', 'ANDROID_SDK_ROOT')) {
+        $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        [Environment]::SetEnvironmentVariable($name, $sdk, 'Process')
+    }
     $tools = Join-Path $sdk 'build-tools/36.0.0'
-    $analyzer = Join-Path $sdk 'cmdline-tools/latest/bin/apkanalyzer.bat'
     $required = @("$tools/apksigner.bat", "$tools/zipalign.exe", $analyzer, 'node_modules/.bin/expo.cmd')
     foreach ($path in $required) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required build input is missing: $path" }

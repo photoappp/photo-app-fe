@@ -4,6 +4,70 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 
 const windows = { skip: process.platform !== "win32" };
+test("Android Gradle compatibility changes survive repeated preparation", async () => {
+  const {
+    assignments,
+    targets,
+  } = require("../plugins/androidGradleCompat.cjs");
+  const optimize = require("../plugins/withAndroidReleaseOptimization.cjs");
+  const apply = async (name, contents) => {
+    const mod = optimize({}).mods.android[name];
+    const result = await mod({ modResults: { language: "groovy", contents } });
+    return result.modResults.contents;
+  };
+  const project = await apply(
+    "projectBuildGradle",
+    "classpath('com.android.tools.build:gradle')\nmaven { url 'https://www.jitpack.io' }",
+  );
+  assert.match(project, /com.android.tools.build:gradle:8\.12\.1/);
+  assert.match(project, /url = '/);
+  assert.equal(await apply("projectBuildGradle", project), project);
+  const settings = await apply("settingsGradle", "plugins {\n}\n");
+  assert.match(settings, /foojay-resolver-convention/);
+  assert.equal(await apply("settingsGradle", settings), settings);
+  const method = "implementation 'group:name:1.0'";
+  assert.equal(
+    assignments("buildConfig true\n" + method),
+    "buildConfig = true\n" + method,
+  );
+  assert.equal(
+    assignments('ReactNative.module.applyReactNativeDependency("api")'),
+    'dependencies { api("com.facebook.react:react-android") }',
+  );
+  for (const file of targets) {
+    const source = fs.readFileSync(file, "utf8");
+    assert.ok(assignments(source) === source, file);
+  }
+});
+
+test(
+  "Windows rejects SDK XML 4 for AGP 8 and keeps the host SDK intact",
+  windows,
+  () => {
+    const script = String.raw`
+    $ErrorActionPreference='Stop'
+    . ./scripts/android-build-support.ps1
+    $installed=$false
+    $xml='repository2/03'
+    function Test-Path($LiteralPath) {
+      return $installed -or $LiteralPath.StartsWith('C:\host')
+    }
+    function Select-String($LiteralPath, $Pattern, [switch]$Quiet) {
+      return $xml -match $Pattern
+    }
+    if ((Resolve-PicQlyAndroidSdk C:\project C:\host) -ne 'C:\host') {throw 'compatible host'}
+    $xml='repository2/04'
+    foreach ($installed in @($false,$true)) {
+      try { Resolve-PicQlyAndroidSdk C:\project C:\host; throw 'accepted XML 4' }
+      catch { if ($_.Exception.Message -notlike 'Missing or incompatible*') {throw} }
+    }
+    $xml='repository2/03'
+    if ((Resolve-PicQlyAndroidSdk C:\project C:\host) -notlike '*android-sdk-agp8') {throw 'isolated SDK'}
+  `;
+    execFileSync("pwsh", ["-NoProfile", "-Command", script]);
+  },
+);
+
 test("Android prebuild keeps one Auth constraint and optimized R8 rules", async () => {
   const optimize = require("../plugins/withAndroidReleaseOptimization.cjs");
   const apply = async (contents) => {
@@ -24,7 +88,10 @@ test("Android prebuild keeps one Auth constraint and optimized R8 rules", async 
     /constraints\s*\{\s*implementation\("com\.google\.android\.gms:play-services-auth:21\.5\.1"\)/,
   );
   assert.match(once, /proguard-android-optimize\.txt/);
-  assert.doesNotMatch(once, /dontwarn|ignorewarnings|resolutionStrategy\.force/);
+  assert.doesNotMatch(
+    once,
+    /dontwarn|ignorewarnings|resolutionStrategy\.force/,
+  );
   await assert.rejects(apply(source.replace("dependencies {", "other {")));
 });
 

@@ -1044,7 +1044,9 @@ export const TRANSLATIONS = {
 } as const;
 
 /* 2026.04.22 지원 언어 목록을 단일 원천으로 관리해 언어 컨텍스트/번역 훅에서 동일 기준을 사용하도록 추가 by June */
-const SUPPORTED_LANGUAGES = Object.keys(TRANSLATIONS) as (keyof typeof TRANSLATIONS)[];
+const SUPPORTED_LANGUAGES = Object.keys(
+  TRANSLATIONS,
+) as (keyof typeof TRANSLATIONS)[];
 /* 2026.04.22 언어 타입을 상수에서 추론해 문자열 오타로 인한 런타임 fallback을 줄이기 위해 타입을 추가 by June */
 export type SupportedLanguage = keyof typeof TRANSLATIONS;
 /* 2026.04.22 번역 키 타입을 공통 노출해 컴포넌트에서 안전한 key 접근을 보장하기 위해 타입을 추가 by June */
