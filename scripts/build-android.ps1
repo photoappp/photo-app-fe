@@ -51,9 +51,10 @@ try {
     $run = (New-Item -ItemType Directory -Path ("dist/picqly-android-local-{0}-{1}" -f
         $runKind, [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))).FullName
     $mutex = Enter-AndroidBuild
+    $buildRoot = Get-AndroidBuildRoot $root $qa
+    $timing.cachePlan = Get-AndroidCachePlan $buildRoot
+    $timing.beforePreparation = Wait-AndroidHeadroom $sunnySession
     Set-AndroidStage 'preflight'
-    & node (Join-Path $PSScriptRoot 'verify-shop-currency.cjs')
-    if ($LASTEXITCODE -ne 0) { throw 'Shop currency preflight failed. Build stopped.' }
     $environment.PICQLY_BUILD_REPORT_DIR = $run
     $config = (Get-Content -LiteralPath app.json -Raw | ConvertFrom-Json).expo
     if ($config.android.package -cne 'com.photoapp.fe') { throw 'Wrong Android package in app.json.' }
@@ -112,9 +113,28 @@ try {
     & node -e 'const cert = new (require("node:crypto").X509Certificate)(require("node:fs").readFileSync(process.argv[1])); const now = Date.now(); process.exit(Number(now < Date.parse(cert.validFrom) || now > Date.parse(cert.validTo)));' "$signingDir/upload_certificate.pem"
     if ($LASTEXITCODE -ne 0) { throw 'The existing Android signing certificate did not pass validity checks.' }
 
+    if ($buildRoot -ne $root) {
+        Set-AndroidStage 'checkout'
+        Assert-ReleaseCheckout $root
+        # Forward the same Expo inputs without copying a local .env into the build clone.
+        $localEnv = & node -e 'process.stdout.write(JSON.stringify(require("@expo/env").get(process.cwd(),{silent:true}).env))'
+        if ($LASTEXITCODE) { throw 'Unable to resolve Expo environment.' }
+        foreach ($entry in ($localEnv | ConvertFrom-Json -AsHashtable).GetEnumerator()) {
+            if ($entry.Key -cnotmatch '^EXPO_PUBLIC_[A-Z0-9_]+$') { throw 'Review non-public .env inputs before using a separate build checkout.' }
+            if ($null -eq [Environment]::GetEnvironmentVariable($entry.Key, 'Process')) {
+                $savedEnvironment[$entry.Key] = $null
+                [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
+            }
+        }
+        Sync-ReleaseCheckout $buildRoot $head
+        $root = $buildRoot
+        Set-Location -LiteralPath $root
+    }
+    Set-AndroidStage 'storeChecks'
+    & node scripts/verify-shop-currency.cjs
+    if ($LASTEXITCODE) { throw 'Shop currency preflight failed. Build stopped.' }
     & node scripts/check-store-ads.cjs
-    if ($LASTEXITCODE -ne 0) { throw 'Ad configuration preflight failed.' }
-
+    if ($LASTEXITCODE) { throw 'Ad configuration preflight failed.' }
     $sourceInputs = @(git ls-files --cached --others --exclude-standard | Sort-Object -Unique | ForEach-Object {
         if (Test-Path -LiteralPath $_ -PathType Leaf) {
             [ordered]@{ path = $_; sha256 = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }
@@ -130,6 +150,7 @@ try {
     $record | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $recordPath
 
     Set-AndroidStage 'patches'
+    Update-AndroidAdsPatch
     Invoke-Logged 'npm.cmd' @('run', 'postinstall') (Join-Path $run 'dependency-patches.log')
 
     Set-AndroidStage 'snapshot'
@@ -170,7 +191,8 @@ try {
         @{ schema = 1; status = 'passed'; inputs = $snapshot.inputs; outputs = $snapshot.outputs } |
             ConvertTo-Json | Set-Content -LiteralPath $stamp
     }
-    Assert-AndroidHostAvailable
+    Set-AndroidStage 'headroom'
+    $timing.beforeCompile = Wait-AndroidHeadroom $sunnySession
     $savedEnvironment.PICQLY_PREP_INPUTS = $env:PICQLY_PREP_INPUTS
     $env:PICQLY_PREP_INPUTS = $snapshot.inputs
     Set-AndroidStage 'compile'
@@ -181,17 +203,26 @@ try {
     Push-Location android
     try {
         Invoke-Logged '.\gradlew.bat' ($tasks + @(
-            '--init-script', "$PSScriptRoot/picqly-android-local.init.gradle", '--no-configuration-cache', '--console=plain',
+            '--init-script', "$root/scripts/picqly-android-local.init.gradle", '--no-configuration-cache', '--console=plain',
             '--daemon', '--build-cache', "--max-workers=$($sunnySession.Workers)", '-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=768m'
         )) (Join-Path $run gradle.log)
     } finally { Pop-Location }
     $record.compileSeconds = [math]::Round($timer.Elapsed.TotalSeconds, 2)
+    $taskReport = Join-Path $run 'gradle-tasks.json'
+    if (Test-Path -LiteralPath $taskReport) {
+        $timing.taskOutcomes = (Get-Content -LiteralPath $taskReport -Raw | ConvertFrom-Json).outcomes
+        Write-Host "Gradle task outcomes: $($timing.taskOutcomes | ConvertTo-Json -Compress)"
+    }
     if (-not (Select-String -Path (Join-Path $run gradle.log) -Pattern '^BUILD SUCCESSFUL' -Quiet)) {
         throw 'Gradle did not report successful compilation.'
     }
     $record.compilation = 'passed'
     $record | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $recordPath
     Set-AndroidStage 'verifyAndExport'
+    if (!$qa -and ((Invoke-CheckoutGit $root @('rev-parse','HEAD')) -cne $head -or
+        (Invoke-CheckoutGit $root @('status','--porcelain=v1','--untracked-files=all')))) {
+        throw 'Release checkout changed during compilation.'
+    }
     & "$PSScriptRoot/verify-picqly-android.ps1" -Record $record -OutputDir $run -Apk:$apk -Aab:$aab `
         -AdAppId $adAppId -AndroidBuildTools $tools -ApkAnalyzer $analyzer -BundletoolJar $BundletoolJar
     if ($aab) {

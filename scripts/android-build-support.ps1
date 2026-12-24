@@ -24,6 +24,105 @@ function Enter-AndroidBuild {
     }
 }
 
+function Get-AndroidBuildRoot([string]$Source, [bool]$QA) {
+    # Keep this machine's existing CMake paths, including across version bumps.
+    if (!$QA -and $Source -eq 'C:\dev\photo-app-fe') { return 'C:\dev\pql45' }
+    return $Source
+}
+
+function Invoke-CheckoutGit([string]$Repo, [string[]]$Arguments) {
+    $output = & git -C $Repo @Arguments
+    if ($LASTEXITCODE) { throw "Build checkout check failed: git $($Arguments[0]) in $Repo." }
+    return $output
+}
+
+function Assert-ReleaseCheckout([string]$Repo) {
+    if (!(Test-Path -LiteralPath "$Repo/.git" -PathType Container) -or
+        ((Get-Item -LiteralPath $Repo).Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Invoke-CheckoutGit $Repo @('rev-parse','--show-toplevel')).Replace('/', '\') -ne $Repo -or
+        (Invoke-CheckoutGit $Repo @('remote','get-url','origin')) -cne 'https://github.com/photoappp/photo-app-fe.git' -or
+        (Invoke-CheckoutGit $Repo @('branch','--show-current')) -cne 'main' -or
+        (Invoke-CheckoutGit $Repo @('status','--porcelain=v1','--untracked-files=all'))) {
+        throw "Expected an existing clean PicQly main checkout at $Repo. A new checkout requires a cold native build."
+    }
+}
+
+function Sync-ReleaseCheckout([string]$Repo, [string]$Commit) {
+    Assert-ReleaseCheckout $Repo
+    if (!(Test-Path "$Repo/node_modules/.package-lock.json") -or
+        (Get-ChildItem -LiteralPath $Repo -Force -File -Filter '.env*' | Where-Object Name -ne '.env.example')) {
+        throw "Check installed dependencies and remove conflicting local environment overrides from the build checkout before use: $Repo."
+    }
+    if ((Invoke-CheckoutGit $Repo @('rev-parse','HEAD')) -cne $Commit) {
+        Invoke-CheckoutGit $Repo @('fetch','--no-tags','origin','refs/heads/main:refs/remotes/origin/main')
+        if ((Invoke-CheckoutGit $Repo @('rev-parse','origin/main')) -cne $Commit) { throw 'Remote main changed. Review the release commit.' }
+        Invoke-CheckoutGit $Repo @('merge-base','--is-ancestor','HEAD',$Commit)
+        if (Invoke-CheckoutGit $Repo @('diff','--name-only','HEAD',$Commit,'--','package-lock.json','.npmrc')) {
+            throw "Dependency inputs changed. Prepare locked dependencies for $Commit in $Repo first. Native recompilation may be required."
+        }
+        Invoke-CheckoutGit $Repo @('merge','--ff-only','--no-overwrite-ignore',$Commit)
+        Assert-ReleaseCheckout $Repo
+    }
+    if ((Invoke-CheckoutGit $Repo @('rev-parse','HEAD')) -cne $Commit -or
+        (Invoke-CheckoutGit $Repo @('rev-parse','origin/main')) -cne $Commit) { throw 'Unexpected release checkout revision.' }
+}
+
+function Wait-AndroidHeadroom([hashtable]$Session, [int]$TimeoutSeconds = 60) {
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Assert-AndroidHostAvailable
+        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+        $free = [Math]::Min([long]$os.FreePhysicalMemory, [long]$os.FreeVirtualMemory) * 1KB
+        if ($free -ge 4GB) { break }
+        if ($watch.Elapsed.TotalSeconds -ge $TimeoutSeconds) { throw 'Less than 4 GiB memory available. Free memory before starting Gradle.' }
+        Write-Warning 'Waiting for at least 4 GiB physical and virtual memory before starting Android work.'
+        Start-Sleep -Seconds 5
+    } while ($true)
+    if ($free -lt 6GB -or ((Test-Path 'android/gradle.properties' -PathType Leaf) -and
+        (Select-String -LiteralPath 'android/gradle.properties' -Pattern '^\s*org\.gradle\.workers\.max\s*[=:]\s*1\s*$' -Quiet))) {
+        $Session.Workers = 1
+        $env:CMAKE_BUILD_PARALLEL_LEVEL = '1'
+    }
+    return @{ availableMiB = [int]($free / 1MB); workers = $Session.Workers; waitedSeconds = [Math]::Round($watch.Elapsed.TotalSeconds, 2) }
+}
+
+function Get-AndroidCachePlan {
+    [CmdletBinding()]
+    param([string]$Root)
+    $missing = @(foreach ($abi in 'armeabi-v7a','arm64-v8a','x86','x86_64') {
+        $dirs = Get-ChildItem -Path "$Root/android/app/.cxx/RelWithDebInfo/*/$abi/CMakeCache.txt" -File -ErrorAction SilentlyContinue
+        $ready = foreach ($cache in $dirs) {
+            $dir = $cache.DirectoryName
+            $expected = 'CMAKE_CACHEFILE_DIR:INTERNAL=' + $dir.Replace('\','/')
+            if ((Get-Content -LiteralPath $cache.FullName) -contains $expected -and
+                (Test-Path "$dir/build.ninja") -and (Test-Path "$dir/.ninja_log") -and
+                (Get-ChildItem -LiteralPath $dir -Recurse -File -Filter '*.o' | Select-Object -First 1)) { $true; break }
+        }
+        if (!$ready) { $abi }
+    })
+    $history = Test-Path "$Root/android/.gradle" -PathType Container
+    Write-Host "Android build checkout: $Root"
+    if ($missing.Count -or !$history) {
+        Write-Warning "Native recompilation possible. Gradle history present: $history. Missing C++ intermediates: $($missing -join ', ')."
+    }
+    return @{ root = $Root; missingAbis = $missing; gradleHistory = $history; diskFreeMiB = [int]([IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root)).AvailableFreeSpace / 1MB) }
+}
+
+function Update-AndroidAdsPatch {
+    # The first 16.3.3 patch covered Kotlin only. Complete that exact split
+    # state without reinstalling native dependencies. Full postinstall still runs.
+    $patch = 'patches/react-native-google-mobile-ads+16.3.3.patch'
+    $file = 'node_modules/react-native-google-mobile-ads/android/app-json.gradle'
+    if (!(Test-Path $patch) -or !(Test-Path $file)) { return }
+    & git apply --check "--include=$file" $patch 2>$null
+    if ($LASTEXITCODE) { return }
+    & git apply --reverse --check "--exclude=$file" $patch 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host 'Completing the Kotlin-only AdMob patch with the Gradle configuration change.'
+        Invoke-CheckoutGit '.' @('apply',"--include=$file",$patch)
+    }
+}
+
 function Get-AndroidSnapshot {
     $raw = & node scripts/android-preparation.cjs
     if ($LASTEXITCODE -ne 0) { throw 'Could not inspect native preparation inputs.' }

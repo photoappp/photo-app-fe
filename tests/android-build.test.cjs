@@ -64,6 +64,91 @@ test(
   },
 );
 
+test("Android release cache and resource preflight", windows, () => {
+  const script = String.raw`
+    $ErrorActionPreference='Stop'
+    Set-StrictMode -Version Latest
+    . ./scripts/android-build-support.ps1
+    $source='C:\dev\photo-app-fe'
+    if ((Get-AndroidBuildRoot $source $false) -ne 'C:\dev\pql45') {throw 'release path'}
+    if ((Get-AndroidBuildRoot $source $true) -ne $source) {throw 'QA path'}
+    if ((Get-AndroidBuildRoot $PWD.Path $true) -ne $PWD.Path) {throw 'local QA'}
+    $plan=Get-AndroidCachePlan "$PWD/nonexistent-cache" -WarningVariable warnings
+    if (!$warnings -or $plan.missingAbis.Count -ne 4) {throw 'cold warning'}
+    function Get-ChildItem($Filter) { if ($Filter -eq '*.o') {return 'file.o'}; [pscustomobject]@{DirectoryName='C:\warm';FullName='cache'} }
+    function Get-Content { return "CMAKE_CACHEFILE_DIR:INTERNAL=$cacheDir" }
+    function Test-Path {return $true}
+    $cacheDir='C:/warm'
+    if ((Get-AndroidCachePlan $source).missingAbis.Count) {throw 'warm'}
+    $cacheDir='C:/moved'
+    if ((Get-AndroidCachePlan $source).missingAbis.Count -ne 4) {throw 'relocated'}
+    function Get-CimInstance($ClassName) {
+      if ($ClassName -eq 'Win32_OperatingSystem') {
+        return [pscustomobject]@{FreePhysicalMemory=8GB/1KB; FreeVirtualMemory=$available/1KB}
+      }
+      if ($busy) {return [pscustomobject]@{Name='ninja.exe';ProcessId=444}}
+    }
+    $session=@{Workers=2}
+    $busy=$true
+    try { Wait-AndroidHeadroom $session 0; throw 'missed Ninja' } catch {if ($_ -notlike '*PID 444*') {throw}}
+    $busy=$false
+    $available=3GB
+    try { Wait-AndroidHeadroom $session 0; throw 'low memory' } catch {if ($_ -notlike '*4 GiB*') {throw}}
+    function Start-Sleep { $script:available=5GB }
+    $result=Wait-AndroidHeadroom $session
+    if ($result.availableMiB -ne 5120 -or $session.Workers -ne 1) {throw 'worker limit'}
+  `;
+  execFileSync("pwsh", ["-NoProfile", "-Command", script]);
+});
+
+test(
+  "Android checkout only advances clean main to the requested commit",
+  windows,
+  () => {
+    const script = String.raw`
+    $ErrorActionPreference='Stop'
+    Set-StrictMode -Version Latest
+    . ./scripts/android-build-support.ps1
+    function Test-Path {return $true}
+    function Get-ChildItem {}
+    function Get-Item { [pscustomobject]@{Attributes=0} }
+    function Invoke-CheckoutGit($Repo,$Arguments) {
+      switch ($Arguments[0]) {
+        'rev-parse' {
+          if ($Arguments[1] -eq '--show-toplevel') {return $Repo}
+          if ($Arguments[1] -eq 'origin/main') {return $remote}
+          return $script:revision
+        }
+        'remote' {return 'https://github.com/photoappp/photo-app-fe.git'}
+        'branch' {return 'main'}
+        'status' {return $dirty}
+        'diff' {return $lock}
+        'merge' {
+          if ($Arguments -notcontains '--ff-only' -or $Arguments -notcontains '--no-overwrite-ignore') {throw 'unsafe update'}
+          $script:revision=$Arguments[-1]
+          $script:updates++
+        }
+        'fetch' {}
+        'merge-base' {}
+        default {throw 'unexpected git operation'}
+      }
+    }
+    $updates=0; $revision='old'; $remote='new'; $dirty='changed'; $lock=''
+    try { Sync-ReleaseCheckout 'repo' 'new'; throw 'dirty' } catch {if ($_ -notlike '*clean PicQly*') {throw}}
+    $dirty=''; $remote='other'
+    try { Sync-ReleaseCheckout 'repo' 'new'; throw 'drift' } catch {if ($_ -notlike '*Remote main changed*') {throw}}
+    $remote='new'; $lock='package-lock.json'
+    try { Sync-ReleaseCheckout 'repo' 'new'; throw 'lock' } catch {if ($_ -notlike '*Dependency inputs changed*') {throw}}
+    if ($updates) {throw 'unsafe checkout'}
+    $lock=''
+    Sync-ReleaseCheckout 'repo' 'new'
+    Sync-ReleaseCheckout 'repo' 'new'
+    if ($updates -ne 1) {throw 'redundant checkout'}
+  `;
+    execFileSync("pwsh", ["-NoProfile", "-Command", script]);
+  },
+);
+
 test("Android build keeps shared release tasks, signing and verification", () => {
   const wrapper = fs.readFileSync("scripts/build-android.ps1", "utf8");
   const init = fs.readFileSync(
