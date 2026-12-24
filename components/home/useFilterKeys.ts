@@ -22,6 +22,7 @@ export function useFilterKeys(filter: FilterState) {
         f.timeEnd,
         f.countries,
         f.cities,
+        !!f.noLocations,
       ]),
     [],
   );

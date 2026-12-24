@@ -1,433 +1,168 @@
-// 2026-03-04 change to close icon by yen
-import ICON_CLOSE from "@/assets/icons/ic_close.svg";
-import { Colors } from "@/constants/Colors";
-import { Photo } from "@/types/Photo";
-import { FilterActionButton } from "./FilterActionButton";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
-  TouchableOpacity,
   View,
   useWindowDimensions,
 } from "react-native";
-/* 2026.11.27 시스템 글꼴 크기 영향 차단(allowFontScaling 기본 false) by yen */
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FilterActionButton } from "./FilterActionButton";
 import { Text } from "@/components/FixedText";
 import { useUserData } from "@/components/context/UserDataContext";
 import { useI18n } from "@/components/context/useI18n";
-/* 2026.06.23 [포인트3] 메뉴 내부 버튼 게이트 팝업을 이 Modal 안에서 직접 렌더하기 위해 추가 by yen */
-/* 2026.11.25 CSV 번역 제거로 SUPPORTED_LANGUAGES 미사용 — 타입만 사용 by yen */
-import type { SupportedLanguage } from "@/constants/Translations";
+import {
+  citiesFor,
+  indexPlaces,
+  changePlaceDraft,
+  canDeselectAll,
+  emptyPlaceDraft,
+  describePlaceChoice,
+  type PlaceDraft,
+  type PlaceChoice,
+  type PlaceOption,
+} from "@/lib/locationSelection";
+import type { LocationFilterState } from "@/lib/photoFilters";
+import { useMatchCount, type CountProps } from "./useMatchCount";
+import type { Photo } from "@/types/Photo";
 
-const LOCATION_HIGHLIGHT_COLOR = "#E9EFFE";
-
-/* 2026.04.22 위치 선택 번역 재구현을 위해 지원 언어 기반 로컬라이즈 라벨 타입을 명시적으로 정의 by June */
-type LocalizedLabel = {
-  en: string;
-} & Partial<Record<SupportedLanguage, string>>;
-type CountryBlock = {
-  country: LocalizedLabel;
-  cities: LocalizedLabel[];
+export type LocationPickerData = CountProps & {
+  locationSelection: LocationFilterState;
 };
-type LocationMap = {
-  [country: string]: CountryBlock;
-};
-type Props = {
+type Props = LocationPickerData & {
   visible: boolean;
-  onDismiss?: () => void;
   onClose: () => void;
+  onDismiss?: () => void;
   photos: Photo[];
-  /* 2026.05.28 위치 후보 목록이 아직 준비 중이면 선택 UI 위에 안내 오버레이를 띄워 중복 입력을 막기 위해 추가 by June */
   isPreparing?: boolean;
   updatingPlaces?: boolean;
-  /* 2026.10.19 DB 전체(DISTINCT)에서 만든 장소 목록 — 로드된 사진에만 의존하지 않도록 by Claude */
-  availablePlaces?: { country: string; city: string | null }[];
-  /* 2026.10.19 검색 진행 중이면 Search 버튼을 비활성화하고 'Searching…'으로 표시 by Claude */
+  availablePlaces?: PlaceOption[];
   searching?: boolean;
-  onSelectionChange?: (selected: {
-    countries: string[];
-    cities: string[];
-    locationLabel: string;
-  }) => void;
-  /* 2026.06.23 [포인트3] 메뉴 안의 버튼을 누를 때 공용 리워드 게이트를 먼저 통과시키기 위한 콜백 by yen
-     - true(또는 미지정) 면 동작 수행, false 면 동작 취소 */
+  onSelectionChange: (selection: Required<LocationFilterState>) => void;
   onGate?: () => Promise<boolean>;
 };
+
+type Axis = keyof PlaceChoice;
+const axes = ["countries", "cities"] as const;
+
 export default function LocationSelector(props: Props) {
   const {
-    photos,
     visible,
     onDismiss,
     onClose,
-    isPreparing = false,
-    updatingPlaces,
-    availablePlaces,
-    searching = false,
-    onSelectionChange,
     onGate,
+    locationSelection,
+    photos,
+    availablePlaces,
+    searching,
+    isPreparing,
+    updatingPlaces,
   } = props;
-  // const [visible, setVisible] = useState(false);
-  const [allCountries, setAllCountries] = useState<string[]>([]);
-  const [allCities, setAllCities] = useState<string[]>([]);
-  const [selectedCountries, setSelectedCountries] = useState<string[]>([]);
-  const [selectedCities, setSelectedCities] = useState<string[]>([]);
-  const [locationMap, setLocationMap] = useState<LocationMap>({});
-
-  const [tempCountries, setTempCountries] = useState<string[]>([]);
-  const [tempCities, setTempCities] = useState<string[]>([]);
-  const draftEdited = useRef<"subset" | "all" | null>(null);
-  const hasCommittedSelectionRef = useRef(false);
-  /* 2026.04.22 TRANSLATIONS 직접 접근을 제거하고 공용 i18n 훅을 사용해 번역 처리 방식을 통일하기 위해 변경 by June */
-  const { language, t } = useI18n();
+  const { t } = useI18n();
   const { incrementLocationFilter } = useUserData();
-  const noLocationLabel = t("othersNoLocation");
-  const countryRows = useMemo(() => {
-    const rows = [
-      "All",
-      ...allCountries.filter((country) => country !== noLocationLabel),
-    ];
-    if (allCountries.includes(noLocationLabel)) rows.push(noLocationLabel);
-    return rows;
-  }, [allCountries, noLocationLabel]);
-  /* 2026.10.19 국가/도시 목록이 길어지면 시트 높이를 넘겨 하단 버튼(All Locations·Search)이
-       화면 밖으로 밀려 보이지 않았다. 목록 높이에 상한을 두어 목록만 스크롤되게 하고
-       버튼은 항상 보이도록 한다 by Claude */
-  const { height: windowHeight } = useWindowDimensions();
-  const placeListMaxHeight = Math.max(160, Math.round(windowHeight * 0.3));
-  const shouldShowPreparingOverlay = isPreparing;
-  const areListsEqual = useCallback((left: string[], right: string[]) => {
-    if (left.length !== right.length) return false;
-    return left.every((item, index) => item === right[index]);
-  }, []);
-
-  /* 2026.11.25 Google Sheets 국가명 번역 CSV 다운로드 제거 — 국가명은 이미 lib/geo/countryNames.ts가
-       앱 언어로 번역해 전달(availablePlaces/photos의 country)하므로 CSV 번역은 표시에 쓰이지 않았음.
-       목록 구성이 다운로드 완료(.then) 안에 있어 오프라인/다운로드 실패 시 위치 목록이 비었고,
-       장소 목록이 바뀔 때마다 시트를 다시 받았음. 이제 전달받은 장소로 바로 목록 구성 by yen */
-  const indexedPlaces = availablePlaces?.length ? availablePlaces : null;
-  const sourcePhotos = indexedPlaces ? null : photos;
-  useEffect(() => {
-    const allCitiesSet = new Set<string>();
-    const citiesByCountry = new Map<string, Set<string>>();
-    const nextLocationMap: LocationMap = Object.create(null);
-
-    /* 2026.10.19 목록 구성 소스: DB 전체 장소 목록(availablePlaces)이 있으면 그것을 쓰고,
-         없으면(인덱스/보강 전) 기존처럼 로드된 사진에서 구성 by Claude */
-    const placeEntries: { country: string; city: string | null }[] =
-      indexedPlaces ??
-      (sourcePhotos ?? []).map(({ country, city, cityApprox }) => ({
-        country: country ?? "",
-        city: city ?? cityApprox ?? null,
-      }));
-
-    placeEntries.forEach(({ country, city: cityLabel }) => {
-      if (!country) return;
-
-      let cities = citiesByCountry.get(country);
-      if (!cities) {
-        cities = new Set<string>();
-        citiesByCountry.set(country, cities);
-        nextLocationMap[country] = {
-          country: { en: country },
-          cities: [],
-        };
-      }
-
-      if (cityLabel) {
-        allCitiesSet.add(cityLabel);
-        if (!cities.has(cityLabel)) {
-          cities.add(cityLabel);
-          nextLocationMap[country].cities.push({ en: cityLabel });
-        }
-      }
-    });
-
-    const nextCountries = Array.from(citiesByCountry.keys()).sort();
-    const nextCities = Array.from(allCitiesSet).sort();
-
-    setLocationMap(nextLocationMap);
-    setAllCountries(nextCountries);
-    setAllCities(nextCities);
-    setSelectedCountries((prev) =>
-      prev.filter((item) => citiesByCountry.has(item)),
-    );
-    setSelectedCities((prev) => {
-      const filtered = prev.filter((item) => allCitiesSet.has(item));
-      return filtered.length > 0 ? filtered : [];
-    });
-  }, [sourcePhotos, indexedPlaces]);
-
-  const getCitiesForCountry = useCallback(
-    (country: string) =>
-      (locationMap[country]?.cities ?? [])
-        .map((city) => city.en)
-        .filter(Boolean),
-    [locationMap],
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const [edited, setEdited] = useState<PlaceDraft | null>(null);
+  const initial = useMemo<PlaceDraft>(
+    () => ({
+      choice: {
+        countries: locationSelection.countries,
+        cities: locationSelection.cities,
+      },
+      all: {
+        countries:
+          !locationSelection.noLocations && !locationSelection.countries.length,
+        cities:
+          !locationSelection.noLocations && !locationSelection.cities.length,
+      },
+    }),
+    [locationSelection],
   );
-
+  const current = edited ?? initial;
+  const { choice: draft, all: allChecked } = current;
+  const applying = useRef(false);
   useEffect(() => {
     if (!visible) {
-      draftEdited.current = null;
-      return;
+      setEdited(null);
+      applying.current = false;
     }
-    if (draftEdited.current === "subset") return;
-    if (draftEdited.current === "all") {
-      setTempCountries(allCountries);
-      setTempCities(allCities);
-      return;
-    }
-    const nextCountries =
-      selectedCountries.length > 0 ? selectedCountries : allCountries;
-    /* 2026.10.19 저장된 cities가 비어 있으면 '도시 조건 없음(= 전체 선택)'이라는 뜻이다.
-         applyCurrentSelection이 도시 칼럼 'All' 상태를 []로 커밋하기 때문인데, 그대로 복원하면
-         다시 열었을 때 도시가 하나도 선택되지 않은 것처럼 보였다(국가만 선택된 것처럼).
-         선택된 국가의 도시 전체를 체크한 상태로 되살려 'All'이 유지되게 한다 by Claude */
-    const nextCities =
-      selectedCities.length > 0
-        ? selectedCities
-        : nextCountries.length > 0 && nextCountries !== allCountries
-          ? Array.from(
-              new Set(
-                nextCountries.flatMap((country) =>
-                  getCitiesForCountry(country),
-                ),
-              ),
-            ).sort()
-          : allCities;
-    setTempCities((prev) =>
-      areListsEqual(prev, nextCities) ? prev : nextCities,
-    );
-    setTempCountries((prev) =>
-      areListsEqual(prev, nextCountries) ? prev : nextCountries,
-    );
-  }, [
-    allCities,
-    allCountries,
-    areListsEqual,
-    getCitiesForCountry,
-    selectedCities,
-    selectedCountries,
-    visible,
-  ]);
-
-  const visibleCities = useMemo(() => {
-    if (
-      tempCountries.length === 0 ||
-      areListsEqual(tempCountries, allCountries)
-    ) {
-      return allCities;
-    }
-
-    const citySet = new Set<string>();
-    tempCountries.forEach((country) => {
-      getCitiesForCountry(country).forEach((city) => citySet.add(city));
-    });
-    return Array.from(citySet).sort();
-  }, [
-    allCities,
-    allCountries,
-    areListsEqual,
-    tempCountries,
-    getCitiesForCountry,
-  ]);
-
-  const selectedCitySet = useMemo(() => new Set(tempCities), [tempCities]);
-  const areAllCountriesSelected =
-    allCountries.length > 0 && tempCountries.length === allCountries.length;
-  const areAllVisibleCitiesSelected =
-    visibleCities.length > 0 &&
-    visibleCities.every((city) => selectedCitySet.has(city));
-  const isAllLocationsSelected =
-    areListsEqual(tempCountries, allCountries) &&
-    areListsEqual(tempCities, allCities);
-
-  const toggleCountry = (item: string) => {
-    draftEdited.current = "subset";
-    if (item === "All") {
-      if (areAllCountriesSelected) {
-        setTempCountries([]);
-        setTempCities([]);
-        return;
-      }
-
-      draftEdited.current = "all";
-      setTempCountries(allCountries);
-      setTempCities(allCities);
-      return;
-    }
-
-    const isSelected = tempCountries.includes(item);
-    const countryCities = getCitiesForCountry(item);
-
-    if (isSelected) {
-      const nextCountries = tempCountries.filter((country) => country !== item);
-      const remainingCities = new Set(
-        nextCountries.flatMap(getCitiesForCountry),
-      );
-      const nextCities = tempCities.filter((city) => remainingCities.has(city));
-      setTempCountries(nextCountries);
-      setTempCities(nextCities);
-      return;
-    }
-
-    const nextCities = Array.from(
-      new Set([...tempCities, ...countryCities]),
-    ).sort();
-    setTempCities(nextCities);
-    setTempCountries(Array.from(new Set([...tempCountries, item])).sort());
-  };
-
-  const toggleCity = (item: string) => {
-    draftEdited.current = "subset";
-    if (item === "All") {
-      if (areAllVisibleCitiesSelected) {
-        const visibleCitySet = new Set(visibleCities);
-        const nextCities = tempCities.filter(
-          (city) => !visibleCitySet.has(city),
-        );
-        setTempCities(nextCities);
-        return;
-      }
-
-      const nextCities = Array.from(
-        new Set([...tempCities, ...visibleCities]),
-      ).sort();
-      setTempCities(nextCities);
-      return;
-    }
-
-    const isSelected = selectedCitySet.has(item);
-    const nextCities = isSelected
-      ? tempCities.filter((city) => city !== item)
-      : [...tempCities, item];
-    const normalized = Array.from(new Set(nextCities)).sort();
-    setTempCities(normalized);
-  };
-
-  // 2026.05.13 설정에서 언어 변경 이후 위치필터에 문자열 반영 안되는 현상 수정 June START
-  const getLabelForSelection = useCallback(
-    (countriesInput: string[], citiesInput: string[]) => {
-      const countryIsAll = countriesInput.length === 0;
-      const cityIsAll = citiesInput.length === 0;
-
-      if (countryIsAll && cityIsAll) {
-        return t("allLocations");
-      }
-
-      const getTranslatedCountry = (item: string) =>
-        locationMap[item]?.country[language] ??
-        locationMap[item]?.country.en ??
-        item;
-
-      const formatLabel = (items: string[], allLabel: string) => {
-        if (items.length === 0) return allLabel;
-        return items.length === 1
-          ? getTranslatedCountry(items[0])
-          : `${getTranslatedCountry(items[0])}+${items.length - 1}`;
-      };
-
-      const countryLabel = formatLabel(
-        [...countriesInput].sort(),
-        t("allCountries"),
-      );
-      const cityLabel = formatLabel([...citiesInput].sort(), t("allCities"));
-
-      return [countryLabel, cityLabel].filter(Boolean).join(", ");
-    },
-    [language, locationMap, t],
+  }, [visible]);
+  const noLocation = t("othersNoLocation");
+  const fallback = availablePlaces?.length ? null : photos;
+  const index = useMemo(
+    () =>
+      indexPlaces(
+        !visible
+          ? []
+          : fallback
+            ? fallback.map((photo) => ({
+                country: photo.country ?? "",
+                city: photo.city ?? photo.cityApprox ?? null,
+              }))
+            : (availablePlaces ?? []),
+        noLocation,
+      ),
+    [visible, fallback, availablePlaces, noLocation],
   );
-
-  useEffect(() => {
-    if (!hasCommittedSelectionRef.current) return;
-
-    const appliedCountries = [...selectedCountries].sort();
-    const appliedCities = [...selectedCities].sort();
-    const isAllSelected =
-      allCountries.length > 0 &&
-      allCities.length > 0 &&
-      areListsEqual(appliedCountries, allCountries) &&
-      areListsEqual(appliedCities, allCities);
-    const nextLocationLabel = isAllSelected
-      ? t("allLocations")
-      : getLabelForSelection(appliedCountries, appliedCities);
-
-    onSelectionChange?.({
-      countries: appliedCountries,
-      cities: appliedCities,
-      locationLabel: nextLocationLabel,
-    });
-  }, [
-    allCities,
-    allCountries,
-    areListsEqual,
-    getLabelForSelection,
-    onSelectionChange,
-    selectedCities,
-    selectedCountries,
-    t,
-  ]);
-
-  /* 2026.10.19 'All Locations' 버튼용 — 초안(temp)만 전체 선택으로 바꾼다.
-       applyCurrentSelection이 '전체 선택'을 필터 해제(빈 배열)로 환산한다 by Claude */
-  const selectAllPlacesDraft = () => {
-    draftEdited.current = "all";
-    setTempCountries(allCountries);
-    setTempCities(allCities);
-  };
-
-  const applyCurrentSelection = () => {
-    incrementLocationFilter();
-    hasCommittedSelectionRef.current = true;
-    const appliedCountries = [...tempCountries].sort();
-
-    /* 2026.10.19 도시 칼럼이 'All' 상태면 도시 조건 자체를 걸지 않는다.
-         도시 목록을 그대로 넘기면 SQL이 'AND (city IN (...) OR city_approx IN (...))'를 붙이는데,
-         오프라인 도시 테이블(50km 반경)에서 도시가 잡히지 않은 사진은 city/city_approx가 모두
-         NULL이라 국가만 고른 경우에도 전부 빠져버린다.
-         PicQly-T의 cities: { all: true }(= 조건 없음)와 같은 의미 by Claude */
-    const cityIsAll = visibleCities.length === 0 || areAllVisibleCitiesSelected;
-    const appliedCities = cityIsAll ? [] : [...tempCities].sort();
-    const countryIsAll =
-      allCountries.length > 0 && areListsEqual(appliedCountries, allCountries);
-    const isAllSelected = countryIsAll && cityIsAll;
-    const nextCountries = isAllSelected ? [] : appliedCountries;
-    const nextCities = isAllSelected ? [] : appliedCities;
-    const locationLabel = isAllSelected
-      ? t("allLocations")
-      : getLabelForSelection(nextCountries, nextCities);
-
-    setSelectedCountries(nextCountries);
-    setSelectedCities(nextCities);
-    onSelectionChange?.({
-      countries: nextCountries,
-      cities: nextCities,
-      locationLabel,
-    });
-    onClose();
-  };
-
-  /* 2026.06.23 [포인트3] 메뉴 내부 버튼은 리워드 게이트를 먼저 통과한 뒤 동작 수행 by yen
-       - 해금 중이면 즉시 통과, 아니면 팝업을 띄우고 광고 시청 시에만 동작 수행 */
-  const runGated = (action: () => void) => {
-    if (!onGate) {
-      action();
+  const cities = useMemo(
+    () => citiesFor(index, draft.countries),
+    [index, draft.countries],
+  );
+  const empty = emptyPlaceDraft(current, cities.length > 0);
+  const noLocations =
+    !allChecked.countries &&
+    !draft.countries.length &&
+    ((!allChecked.cities && !draft.cities.length) || !cities.length);
+  const incomplete = empty && !noLocations;
+  const countLabel = useMatchCount(
+    props,
+    visible && !isPreparing && !empty ? draft : null,
+    availablePlaces,
+    updatingPlaces,
+  );
+  const checkedValues = useMemo(
+    () => ({
+      countries: new Set(
+        allChecked.countries ? index.countries : draft.countries,
+      ),
+      cities: new Set(allChecked.cities ? cities : draft.cities),
+    }),
+    [allChecked, cities, draft, index],
+  );
+  const gated = async (action: () => void) => {
+    if (onGate && !(await onGate())) {
+      onClose();
       return;
     }
-    void (async () => {
-      const granted = await onGate();
-      if (granted !== false) {
-        action();
-      } else {
-        /* 2026.06.23 광고를 보지 않고 팝업을 닫으면 위치 메뉴도 함께 닫음 by yen */
-        onClose();
-      }
-    })();
+    action();
   };
-
+  const toggle = (axis: Axis, value?: string) =>
+    void gated(() =>
+      setEdited((prev) =>
+        changePlaceDraft(index, prev ?? initial, axis, value),
+      ),
+    );
+  const apply = () => {
+    if (applying.current || searching || isPreparing || incomplete) return;
+    applying.current = true;
+    void gated(() => {
+      const { countries, cities } = draft;
+      incrementLocationFilter();
+      props.onSelectionChange({
+        countries,
+        cities,
+        noLocations,
+        locationLabel: describePlaceChoice(draft, t),
+      });
+      onClose();
+    }).finally(() => {
+      applying.current = false;
+    });
+  };
+  const blocked = !!(searching || isPreparing);
+  const compact = height - insets.top - insets.bottom < 490;
   return (
     <Modal
       transparent
@@ -436,274 +171,216 @@ export default function LocationSelector(props: Props) {
       onDismiss={onDismiss}
       onRequestClose={onClose}
     >
-      <Pressable style={styles.overlay} onPress={onClose}>
+      <View style={[styles.overlay, { paddingTop: Math.max(8, insets.top) }]}>
         <Pressable
-          style={styles.modalContainer}
-          onPress={(event) => event.stopPropagation()}
+          style={StyleSheet.absoluteFill}
+          accessible={false}
+          onPress={onClose}
+        />
+        <View
+          accessibilityViewIsModal
+          style={[
+            styles.sheet,
+            {
+              height: Math.min(
+                height - insets.top - 8,
+                Math.round(height * 0.9),
+                880,
+              ),
+              paddingBottom: Math.max(insets.bottom, compact ? 6 : 16),
+              paddingHorizontal: Math.max(18, insets.left, insets.right),
+            },
+          ]}
         >
-          {shouldShowPreparingOverlay ? (
-            <View style={styles.preparingOverlay} pointerEvents="auto">
-              <View style={styles.preparingBox}>
-                <ActivityIndicator size="large" color="#6366F1" />
-                <Text style={styles.preparingText}>
-                  {t("preparingLocationList")}
-                </Text>
-              </View>
-            </View>
-          ) : null}
-          <View style={styles.selectionContainer}>
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                alignItems: "center",
-                paddingLeft: "3%",
-                paddingRight: "3%",
-                paddingBottom: "3%",
-                paddingTop: "1%",
-              }}
-            >
-              <Text style={styles.selectorTitle}>{t("selectLocation")}</Text>
-              <View
-                style={{
-                  flexDirection: "row",
-                  justifyContent: "flex-end",
-                  gap: 10,
-                }}
-              >
-                {updatingPlaces && !isPreparing ? (
-                  <ActivityIndicator
-                    size="small"
-                    color="#6366F1"
-                    accessibilityLabel={t("preparingLocationList")}
-                  />
-                ) : null}
-                {/* 2026.10.19 닫기는 아무것도 적용하지 않는다 — 이전에는 이 X가 선택을 확정하고
-                      검색까지 시작했다. 적용은 하단 Search 버튼에서만 (PicQly-T와 동일) by Claude */}
-                <TouchableOpacity
-                  style={styles.closeButton}
-                  accessibilityRole="button"
-                  accessibilityLabel={t("filterClose")}
-                  onPress={onClose}
-                >
-                  {/* 2026-03-04 change to close icon by yen */}
-                  <ICON_CLOSE width={20} height={20} />
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-          <View
-            style={{
-              flexDirection: "row",
-              /* 2026.10.19 시트 높이를 넘길 때 이 영역이 줄어들어야 하단 버튼이 살아남는다 by Claude */
-              flexShrink: 1,
-              minHeight: 0,
-            }}
-          >
-            <View
-              style={{
-                borderRightWidth: 1.18,
-                borderColor: "#DBEAFE",
-                flex: 1,
-                minHeight: 0,
-              }}
-            >
-              <Text style={styles.tableTitle}>{t("country")}</Text>
-              <FlatList
-                data={countryRows}
-                renderItem={({ item }) => {
-                  const isSelected =
-                    item === "All"
-                      ? areAllCountriesSelected
-                      : tempCountries.includes(item);
-
-                  return (
-                    <Pressable
-                      key={item}
-                      onPress={() => runGated(() => toggleCountry(item))}
-                      style={({ pressed }) => [
-                        {
-                          backgroundColor:
-                            pressed || isSelected
-                              ? LOCATION_HIGHLIGHT_COLOR
-                              : Colors.light.background,
-                          borderBottomWidth: item === "All" ? 1 : 0,
-                          borderBottomColor:
-                            item === "All" ? "#DBEAFE" : "transparent",
-                        },
-                      ]}
-                    >
-                      <Text style={styles.listItem}>
-                        {item === "All"
-                          ? t("all")
-                          : (locationMap[item]?.country[language] ??
-                            locationMap[item]?.country.en ??
-                            item)}
-                      </Text>
-                    </Pressable>
-                  );
-                }}
-                keyExtractor={(item) => item}
-                style={{ maxHeight: placeListMaxHeight }}
+          <View style={[styles.titleRow, compact && { height: 48 }]}>
+            <Text accessibilityRole="header" style={styles.title}>
+              {t("selectLocation")}
+            </Text>
+            {updatingPlaces && !isPreparing && (
+              <ActivityIndicator
+                color="#383838"
+                accessibilityLabel={t("preparingLocationList")}
               />
-            </View>
-            <View
-              style={{
-                flex: 1,
-                minHeight: 0,
-              }}
+            )}
+            <Pressable
+              accessibilityLabel={t("filterClose")}
+              accessibilityRole="button"
+              onPress={onClose}
+              style={({ pressed }) => [styles.close, pressed && styles.pressed]}
             >
-              <Text style={styles.tableTitle}>{t("city")}</Text>
-              {tempCountries && (
-                <FlatList
-                  data={["All", ...visibleCities]}
-                  renderItem={({ item }) => {
-                    const isSelected =
-                      item === "All"
-                        ? areAllVisibleCitiesSelected
-                        : selectedCitySet.has(item);
-
-                    return (
-                      <Pressable
-                        key={item}
-                        onPress={() => runGated(() => toggleCity(item))}
-                        style={({ pressed }) => [
-                          {
-                            backgroundColor:
-                              pressed || isSelected
-                                ? LOCATION_HIGHLIGHT_COLOR
-                                : Colors.light.background,
-                            borderBottomWidth: item === "All" ? 1 : 0,
-                            borderBottomColor:
-                              item === "All" ? "#DBEAFE" : "transparent",
-                          },
-                        ]}
-                      >
-                        <Text style={styles.listItem}>
-                          {item === "All" ? t("all") : item}
-                        </Text>
-                      </Pressable>
-                    );
-                  }}
-                  keyExtractor={(item) => item}
-                  style={{ maxHeight: placeListMaxHeight }}
-                />
-              )}
+              <Text style={styles.cross}>×</Text>
+            </Pressable>
+          </View>
+          {isPreparing ? (
+            <View style={styles.loading}>
+              <ActivityIndicator size="large" color="#333" />
+              <Text style={styles.label}>{t("preparingLocationList")}</Text>
             </View>
-          </View>
-          <View style={styles.buttonContainer}>
+          ) : (
+            <View style={styles.columns}>
+              {axes.map((axis) => (
+                <View key={axis} style={styles.column}>
+                  <View style={styles.section}>
+                    <Text accessibilityRole="header" style={styles.heading}>
+                      {t(axis === "countries" ? "country" : "city")}
+                    </Text>
+                  </View>
+                  <FlatList
+                    style={styles.list}
+                    data={axis === "countries" ? index.countries : cities}
+                    extraData={checkedValues[axis]}
+                    keyExtractor={(value) => value}
+                    renderItem={({ item: value }) => {
+                      const checked = checkedValues[axis].has(value);
+                      return (
+                        <Pressable
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked }}
+                          onPress={() => toggle(axis, value)}
+                          style={({ pressed }) => [
+                            styles.row,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <View style={[styles.box, checked && styles.checked]}>
+                            {checked && <View style={styles.tick} />}
+                          </View>
+                          <Text
+                            style={[styles.label, checked && styles.emphasis]}
+                          >
+                            {value}
+                          </Text>
+                        </Pressable>
+                      );
+                    }}
+                  />
+                </View>
+              ))}
+              <View pointerEvents="none" style={styles.divider} />
+            </View>
+          )}
+          <View style={[styles.footer, compact && { paddingTop: 6 }]}>
+            <View style={styles.columnActions}>
+              {axes.map((axis) => {
+                const values = axis === "countries" ? index.countries : cities;
+                const action = canDeselectAll(values, current, axis)
+                  ? t("clearPhotoSelection")
+                  : t("selectAllPlaces");
+                return (
+                  <View key={axis} style={styles.column}>
+                    <FilterActionButton
+                      label={action}
+                      accessibilityLabel={
+                        t(axis === "countries" ? "country" : "city") +
+                        ", " +
+                        action
+                      }
+                      disabled={blocked || !values.length}
+                      onPress={() => toggle(axis)}
+                    />
+                  </View>
+                );
+              })}
+            </View>
             <FilterActionButton
-              label={t("allLocations")}
-              selected={isAllLocationsSelected}
-              onPress={selectAllPlacesDraft}
-            />
-            <FilterActionButton
-              label={t(searching ? "searching" : "search")}
-              outlined
-              disabled={searching}
-              onPress={() => runGated(applyCurrentSelection)}
+              label={
+                searching
+                  ? t("searching")
+                  : t("viewResults") + (empty ? " (0)" : countLabel)
+              }
+              primary
+              disabled={blocked || incomplete}
+              onPress={apply}
             />
           </View>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }
+const ink = "#161412";
 const styles = StyleSheet.create({
-  modalContainer: {
-    backgroundColor: "white",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    position: "relative",
-    paddingTop: 20,
-    paddingBottom: 40, // 아이폰 홈 바 영역 고려
-    /* 2026.10.19 40%로는 목록 + 하단 버튼 2개가 들어가지 않아 Search가 화면 밖으로 밀렸다.
-       maxHeight는 상한일 뿐이라 목록이 짧으면 시트도 그만큼 낮게 유지된다 by Claude */
-    maxHeight: "80%",
-    shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: -2,
-    },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 5, // 안드로이드 그림자
-  },
-  preparingOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    top: 70,
-    zIndex: 20,
-    elevation: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.82)",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-  },
-  preparingBox: {
-    minWidth: 220,
-    marginHorizontal: 20,
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-    borderRadius: 16,
-    backgroundColor: "#FFFFFF",
-    alignItems: "center",
-    shadowColor: "#000",
-    shadowOpacity: 0.12,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 6,
-  },
-  preparingText: {
-    marginTop: 10,
-    color: "#374151",
-    fontSize: 13,
-    fontWeight: "600",
-    textAlign: "center",
-  },
-  selectionContainer: {
-    borderRadius: 3,
-    marginBottom: 15,
-  },
   overlay: {
     flex: 1,
+    backgroundColor: "rgba(0,0,0,0.4)",
     justifyContent: "flex-end",
-    backgroundColor: "rgba(0, 0, 0, 0.4)", // 반투명 검은 배경
+    alignItems: "center",
   },
-  selectorTitle: {
-    flexShrink: 1,
-    fontSize: 15,
+  sheet: {
+    width: "100%",
+    maxWidth: 680,
+    backgroundColor: "#fff",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: "hidden",
   },
-  closeButton: {
-    width: 48,
-    height: 48,
+  titleRow: { height: 76, flexDirection: "row", alignItems: "center", gap: 12 },
+  title: {
+    flex: 1,
+    fontSize: 28,
+    fontWeight: "600",
+    letterSpacing: -0.8,
+    color: ink,
+  },
+  close: {
+    height: 44,
+    width: 44,
+    borderRadius: 22,
+    backgroundColor: "#f6f6f5",
     justifyContent: "center",
     alignItems: "center",
   },
-  listItem: {
-    minHeight: Platform.OS === "android" ? 48 : 44,
-    textAlignVertical: "center",
-    fontSize: 15,
-    paddingTop: 8,
-    paddingLeft: 8,
-    paddingBottom: 8,
+  cross: { fontSize: 26, lineHeight: 30, color: ink },
+  columns: { flex: 1, minHeight: 0, flexDirection: "row", gap: 24 },
+  column: { flex: 1, minWidth: 0 },
+  list: { flex: 1, minHeight: 0 },
+  loading: { flex: 1, justifyContent: "center", alignItems: "center", gap: 12 },
+  section: { minHeight: 58, justifyContent: "center" },
+  heading: {
+    flexShrink: 1,
+    fontSize: 19,
+    fontWeight: "600",
+    color: ink,
+    letterSpacing: -0.35,
   },
-  buttonContainer: {
+  divider: {
+    position: "absolute",
+    top: 10,
+    bottom: 0,
+    left: "50%",
+    width: 1,
+    backgroundColor: "#e8e8e6",
+  },
+  row: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    borderColor: "#ccc",
-    backgroundColor: Colors.light.background,
+    paddingVertical: 8,
+    paddingRight: 4,
   },
-  tableTitle: {
-    fontSize: 15,
-    paddingTop: 8,
-    paddingLeft: 8,
-    paddingBottom: 8,
-    backgroundColor: "#F9FAFB",
-    borderColor: "#DBEAFE",
-    borderBottomWidth: 1.18,
-    borderTopWidth: 1.18,
+  label: { fontSize: 16, lineHeight: 21, flexShrink: 1, color: ink },
+  emphasis: { fontWeight: "500" },
+  box: {
+    width: 21,
+    height: 21,
+    borderWidth: 1.2,
+    borderColor: "#878787",
+    borderRadius: 5,
+    alignItems: "center",
+    justifyContent: "center",
   },
+  checked: { backgroundColor: ink, borderColor: ink },
+  tick: {
+    width: 7,
+    height: 13,
+    borderRightWidth: 2,
+    borderBottomWidth: 2,
+    borderColor: "white",
+    marginBottom: 3,
+    transform: [{ rotate: "45deg" }],
+  },
+  columnActions: { flexDirection: "row", gap: 10 },
+  footer: { paddingTop: 10, gap: 10 },
+  pressed: { backgroundColor: "#ececec" },
 });

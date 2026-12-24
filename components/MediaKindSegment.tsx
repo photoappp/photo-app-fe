@@ -30,42 +30,74 @@ const OPTIONS = [
 ] as const;
 
 const LABEL_SIZE = 14;
-const JAPANESE_INSET = 1;
+const BOX_SIZE = 16;
+const LABEL_GAP = 4;
+const SCREENSHOT_INSET = 10;
+const SCREENSHOT_SPACE = BOX_SIZE + LABEL_GAP + 2 * SCREENSHOT_INSET;
 
 export default function MediaKindSegment({ value, onChange, disabled }: Props) {
   const { t, language } = useI18n();
   const [screenshotWidth, setScreenshotWidth] = useState(0);
+  const [labelWidth, setLabelWidth] = useState(0);
   const scale = PixelRatio.get();
-  const availablePixels = (screenshotWidth - 2 * JAPANESE_INSET) * scale;
+  const sideMinimum = language === "ja" ? 70 : 76;
+  const availablePixels = (screenshotWidth - SCREENSHOT_SPACE) * scale;
+  // React Native Web does not implement adjustsFontSizeToFit.
+  const webSize =
+    labelWidth > 0 && availablePixels > 0
+      ? Math.min(
+          LABEL_SIZE,
+          (LABEL_SIZE * availablePixels) / (scale * (labelWidth + 1)),
+        )
+      : LABEL_SIZE;
 
   return (
     <View style={styles.container}>
+      <Text
+        aria-hidden
+        numberOfLines={1}
+        style={styles.measure}
+        onLayout={(event) => setLabelWidth(event.nativeEvent.layout.width)}
+      >
+        {t("mediaKindScreenshots")}
+      </Text>
       {OPTIONS.map((option, index) => {
         const selected = value.includes(option.value);
         const label = t(option.key);
-        const fitKana = language === "ja" && option.value === "screenshots";
-        const fillStyle = [styles.segmentFill, fitKana && styles.kanaFill];
+        const isScreenshot = option.value === "screenshots";
+        const fitKana = language === "ja" && isScreenshot;
         // Each kana in スクリーンショット occupies one em. Round down before Android rounds to pixels.
         const fontSize =
-          fitKana && availablePixels >= label.length
-            ? Math.min(
-                LABEL_SIZE,
-                Math.floor(availablePixels / label.length) / scale,
-              )
-            : LABEL_SIZE;
+          isScreenshot && Platform.OS === "web"
+            ? webSize
+            : fitKana && availablePixels >= label.length
+              ? Math.min(
+                  LABEL_SIZE,
+                  Math.floor(availablePixels / label.length) / scale,
+                )
+              : LABEL_SIZE;
+        const fill = isScreenshot
+          ? [styles.segmentFill, styles.screenshotFill]
+          : styles.segmentFill;
         const caption = (
-          <Text
-            style={[
-              styles.label,
-              selected && styles.labelSelected,
-              { fontSize },
-            ]}
-            numberOfLines={1}
-            adjustsFontSizeToFit={!fitKana}
-            minimumFontScale={0.8}
-          >
-            {label}
-          </Text>
+          <>
+            <View style={[styles.box, selected && styles.checked]}>
+              {selected && <View style={styles.tick} />}
+            </View>
+            <Text
+              style={[
+                styles.label,
+                isScreenshot && styles.screenshotLabel,
+                selected && styles.labelSelected,
+                { fontSize },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit={isScreenshot && !fitKana}
+              minimumFontScale={0.8}
+            >
+              {label}
+            </Text>
+          </>
         );
         const previousOption = OPTIONS[index - 1];
         const showDivider =
@@ -74,9 +106,19 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
         return (
           <TouchableOpacity
             key={option.value}
-            style={styles.segment}
+            style={[
+              styles.segment,
+              isScreenshot
+                ? [
+                    styles.screenshot,
+                    labelWidth > 0 && {
+                      flexBasis: Math.ceil(labelWidth) + SCREENSHOT_SPACE + 1,
+                    },
+                  ]
+                : { flex: 1, minWidth: sideMinimum },
+            ]}
             onLayout={
-              option.value === "screenshots"
+              isScreenshot
                 ? (event) => setScreenshotWidth(event.nativeEvent.layout.width)
                 : undefined
             }
@@ -95,8 +137,9 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
                 );
               }
             }}
-            accessibilityRole="button"
-            accessibilityState={{ selected, disabled }}
+            accessibilityRole="checkbox"
+            accessibilityLabel={label}
+            accessibilityState={{ checked: selected, disabled }}
           >
             {showDivider && (
               <View pointerEvents="none" style={styles.divider} />
@@ -107,12 +150,12 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
                 colors={["#2B7FFF", "#AD46FF"]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
-                style={fillStyle}
+                style={fill}
               >
                 {caption}
               </LinearGradient>
             ) : (
-              <View style={fillStyle}>{caption}</View>
+              <View style={fill}>{caption}</View>
             )}
           </TouchableOpacity>
         );
@@ -133,9 +176,20 @@ const styles = StyleSheet.create({
     backgroundColor: "#F4F5FA",
   },
   segment: {
-    flex: 1,
-    minWidth: 0,
     minHeight: Platform.OS === "android" ? 48 : 44,
+  },
+  screenshot: { flexShrink: 1, minWidth: 48 },
+  screenshotLabel: {
+    fontWeight: "bold",
+    flexShrink: Platform.OS === "web" ? 0 : 1,
+  },
+  screenshotFill: { paddingHorizontal: SCREENSHOT_INSET },
+  measure: {
+    position: "absolute",
+    opacity: 0,
+    pointerEvents: "none",
+    fontWeight: "bold",
+    fontSize: LABEL_SIZE,
   },
   segmentFill: {
     flex: 1,
@@ -144,9 +198,30 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 6,
+    flexDirection: "row",
+    gap: LABEL_GAP,
+    paddingHorizontal: 3,
   },
-  kanaFill: { paddingHorizontal: JAPANESE_INSET },
+  box: {
+    width: BOX_SIZE,
+    height: BOX_SIZE,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    borderColor: "#667085",
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  checked: { borderColor: "#FFFFFF" },
+  tick: {
+    width: 6,
+    height: 10,
+    marginBottom: 2,
+    borderRightWidth: 2,
+    borderBottomWidth: 2,
+    borderColor: "#3449C9",
+    transform: [{ rotate: "45deg" }],
+  },
   divider: {
     position: "absolute",
     start: -1,
@@ -156,6 +231,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#D7DBE5",
   },
   label: {
+    flexShrink: 1,
     color: "#111318",
   },
   /* 2026.11.30 그라데이션 위 글자는 흰색 굵게(기존 디자인) by yen */

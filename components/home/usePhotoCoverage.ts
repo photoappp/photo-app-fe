@@ -111,6 +111,7 @@ export function usePhotoCoverage(
          장소로 걸러진 일부가 전체인 것처럼 쓰인다 by Claude */
       /* 2026.11.08 Photos/Screenshots만 읽은 결과도 그 범위의 '전부'가 아니므로 같은 이유로 기록하지 않음 by yen */
       if (
+        currentFilter.noLocations ||
         currentFilter.countries.length > 0 ||
         currentFilter.cities.length > 0 ||
         !isAllMediaKinds(currentFilter.mediaKinds) ||

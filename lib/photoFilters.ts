@@ -13,6 +13,7 @@ export type LocationFilterState = {
   countries: string[];
   cities: string[];
   locationLabel?: string;
+  noLocations?: boolean;
 };
 /* 2026.11.04 사진/스크린샷 세그먼트 선택값 추가 by yen */
 /* 2026.11.15 다중 선택 목록으로 변경(셋 다 선택 = 기존 All) by yen */
@@ -28,7 +29,7 @@ export const withLocationIgnoredForScreenshots = (
   filter: FilterState,
 ): FilterState =>
   !isLocationApplicableForMediaKinds(filter.mediaKinds)
-    ? { ...filter, countries: [], cities: [] }
+    ? { ...filter, countries: [], cities: [], noLocations: false }
     : filter;
 
 export const distinguishesPhotosAndOthers = (filter: FilterState) =>
@@ -167,8 +168,9 @@ export const applyLocationFilter = (
   cityAliases: Record<string, string[]>,
 ) => {
   /* 2026.11.04 Screenshots 선택 중에는 위치 조건 무시 by yen */
-  const { countries, cities } =
+  const { countries, cities, noLocations } =
     withLocationIgnoredForScreenshots(currentFilter);
+  if (noLocations) return [];
 
   if (countries.length === 0 && cities.length === 0) {
     return items;

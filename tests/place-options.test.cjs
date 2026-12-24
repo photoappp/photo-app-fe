@@ -250,3 +250,288 @@ for (const platform of ["android", "ios"])
       raw.close();
     },
   );
+
+test("country selections narrow the city list and removing a country drops only invalid cities", () => {
+  const { indexPlaces, togglePlace, unrestricted, citiesFor } = loadModule(
+    "../lib/locationSelection.ts",
+    {},
+  );
+  const index = indexPlaces(
+    [
+      { country: "None", city: null },
+      { country: "Canada", city: "Toronto" },
+      { country: "Japan", city: "Tokyo" },
+      { country: "Canada", city: "Toronto" },
+    ],
+    "None",
+  );
+  assert.equal(index.countries.join(","), "Canada,Japan,None");
+  const select = (choice, axis, v) => togglePlace(index, choice, axis, v);
+  let choice = select(unrestricted, "countries", "Canada");
+  assert.equal(citiesFor(index, choice.countries).join(","), "Toronto");
+  choice = select(choice, "countries", "Japan");
+  choice = select(choice, "cities", "Tokyo");
+  choice = select(choice, "cities", "Toronto");
+  choice = select(choice, "countries", "Japan");
+  assert.equal(choice.cities.join(","), "Toronto");
+  choice = select(choice, "cities", "Toronto");
+  assert.equal(choice.cities.length, 0);
+  assert.equal(choice.countries.join(","), "Canada");
+  assert.deepEqual(select(choice, "countries", "Canada"), unrestricted);
+});
+
+test("location preview counts all matching photos beyond a page and agrees with search", async () => {
+  const { raw, db } = openTestDb();
+  await db.initPhotoMetadataDb();
+  const takenAt = localMs(2026, 12, 10);
+  for (let i = 0; i < 32; i++)
+    insertPhoto(raw, {
+      takenAt,
+      countryCode: "CAN",
+      city: i % 2 ? "Toronto" : "Vancouver",
+      latitude: 45,
+    });
+  insertPhoto(raw, { takenAt, countryCode: "CAN", latitude: 45 });
+  insertPhoto(raw, {
+    takenAt,
+    countryCode: "CAN",
+    city: "Toronto",
+    latitude: 45,
+  });
+  insertPhoto(raw, { takenAt });
+  insertPhoto(raw, {
+    takenAt: localMs(2026, 12, 10, 4),
+    countryCode: "CAN",
+    city: "Toronto",
+    latitude: 45,
+  });
+  raw.exec(
+    "UPDATE photo_metadata SET is_screenshot=0; UPDATE photo_metadata SET is_screenshot=1 WHERE rowid=34",
+  );
+  const base = {
+    ...range(localMs(2026, 12, 10, 0), localMs(2026, 12, 11, 0), 540, 1020),
+    mediaKinds: ["photos", "others"],
+  };
+  for (const [cities, includeNoLocation, expected] of [
+    [["Toronto", "Vancouver"], false, 32],
+    [["Toronto"], true, 17],
+    [[], false, 33],
+    [["Seoul"], false, 0],
+  ]) {
+    const params = {
+      ...base,
+      place: { countryCodes: ["CAN"], cities, includeNoLocation },
+    };
+    assert.equal(await db.countPhotoMetadataByDateTime(params), expected);
+    assert.equal(
+      (await db.queryPhotoMetadataByDateTime({ ...params, limit: 100 })).length,
+      expected,
+    );
+    assert.equal(
+      (await db.queryPhotoMetadataByDateTime({ ...params, limit: 30 })).length,
+      Math.min(30, expected),
+    );
+  }
+  raw.close();
+});
+
+test("date and time previews resolve reversed days and overnight changes exactly once", () => {
+  const { resolveFilterDraft } = loadModule("../lib/photoDateTime.ts", {});
+  const first = new Date(localMs(2026, 12, 10, 0));
+  const second = new Date(localMs(2026, 12, 11, 0));
+  const initial = {
+    dateStart: second,
+    dateEnd: first,
+    timeStart: 0,
+    timeEnd: 1439,
+  };
+  const sorted = resolveFilterDraft("date", initial, false);
+  assert.equal(+sorted.dateStart, +first);
+  assert.equal(+sorted.dateEnd, +second);
+  const overnight = {
+    ...initial,
+    dateStart: first,
+    timeStart: 1320,
+    timeEnd: 60,
+  };
+  for (const kind of ["date", "time"]) {
+    const applied = resolveFilterDraft(kind, overnight, false);
+    assert.equal(+applied.dateEnd, +second);
+    assert.equal(+resolveFilterDraft("time", applied, true).dateEnd, +second);
+    assert.equal(
+      +resolveFilterDraft("time", { ...applied, timeStart: 0 }, true).dateEnd,
+      +first,
+    );
+  }
+});
+
+test("the two All buttons change only their own column and follow the country scope", () => {
+  const {
+    indexPlaces,
+    changePlaceDraft,
+    citiesFor,
+    emptyPlaceDraft,
+    canDeselectAll,
+  } = loadModule("../lib/locationSelection.ts", {});
+  const index = indexPlaces(
+    [
+      { country: "Canada", city: "Toronto" },
+      { country: "Canada", city: "Ottawa" },
+      { country: "Japan", city: "Tokyo" },
+      { country: "Others", city: null },
+    ],
+    "Others",
+  );
+  const start = {
+    choice: { countries: ["Canada"], cities: ["Toronto"] },
+    all: { countries: false, cities: false },
+  };
+  const countries = changePlaceDraft(index, start, "countries");
+  assert.equal(countries.all.countries, true);
+  assert.equal(countries.choice.cities.join(), "Toronto");
+  const cities = changePlaceDraft(index, start, "cities");
+  assert.equal(cities.all.cities, true);
+  assert.equal(cities.choice.countries.join(), "Canada");
+  assert.equal(
+    citiesFor(index, cities.choice.countries).join(),
+    "Ottawa,Toronto",
+  );
+  const partial = changePlaceDraft(index, cities, "cities", "Toronto");
+  assert.equal(partial.choice.cities.join(), "Ottawa");
+  const both = changePlaceDraft(index, cities, "countries");
+  assert.ok(both.all.countries && both.all.cities);
+  assert.equal(both.choice.countries.length + both.choice.cities.length, 0);
+  for (const axis of ["countries", "cities"]) {
+    const values =
+      axis === "countries" ? index.countries : citiesFor(index, []);
+    const partialSelection = changePlaceDraft(index, both, axis, values[0]);
+    assert.equal(canDeselectAll(values, partialSelection, axis), true);
+    assert.equal(partialSelection.choice[axis].includes(values[0]), false);
+    const lastOne = changePlaceDraft(index, partialSelection, axis, values[1]);
+    assert.equal(canDeselectAll(values, lastOne, axis), true);
+    const cleared = changePlaceDraft(index, lastOne, axis);
+    assert.equal(canDeselectAll(values, cleared, axis), false);
+    assert.equal(emptyPlaceDraft(cleared, true), true);
+    const manual = changePlaceDraft(index, cleared, axis, values[0]);
+    assert.equal(canDeselectAll(values, manual, axis), false);
+    const none = changePlaceDraft(index, both, axis);
+    assert.equal(emptyPlaceDraft(none, true), true);
+    assert.equal(
+      canDeselectAll(
+        axis === "countries" ? index.countries : citiesFor(index, []),
+        none,
+        axis,
+      ),
+      false,
+    );
+    assert.equal(
+      emptyPlaceDraft(changePlaceDraft(index, none, axis), true),
+      false,
+    );
+  }
+  assert.equal(
+    emptyPlaceDraft(
+      {
+        choice: { countries: ["Others"], cities: [] },
+        all: { countries: false, cities: false },
+      },
+      false,
+    ),
+    false,
+  );
+  const fewer = changePlaceDraft(index, both, "countries", "Japan");
+  assert.ok(fewer.all.cities && !fewer.all.countries);
+  assert.equal(fewer.choice.countries.join(), "Canada,Others");
+});
+
+function homeStorage() {
+  const store = new Map();
+  const names = loadModule("../lib/geo/countryNames.ts", {});
+  const open = () =>
+    loadModule("../components/home/homeFilterStorage.ts", {
+      "@react-native-async-storage/async-storage": {
+        getItem: async (key) => store.get(key) ?? null,
+        setItem: async (key, value) => {
+          store.set(key, value);
+        },
+      },
+      "@/lib/db/photoMetadataDb": {
+        ALL_MEDIA_KINDS: ["photos", "screenshots", "others"],
+      },
+      "@/lib/geo/countryNames": names,
+      "@/lib/locationSelection": loadModule("../lib/locationSelection.ts", {}),
+    });
+  return { store, names, open };
+}
+
+const savedFilters = {
+  dateStart: new Date(2024, 1, 29),
+  dateEnd: new Date(2024, 2, 2),
+  timeStart: 1380,
+  timeEnd: 60,
+  mediaKinds: ["photos", "others"],
+  countries: ["Canada"],
+  cities: ["Toronto"],
+};
+const translate = (key) => (key === "othersNoLocation" ? "Others" : key);
+
+test("a cold start reads the last committed local range, categories and places without writing defaults", async () => {
+  const { store, open, names } = homeStorage();
+  const first = open();
+  assert.equal(await first.readHomeFilters(translate), null);
+  assert.equal(store.size, 0);
+  await first.saveHomeFilters(savedFilters, translate);
+  const snapshot = [...store.values()][0];
+  assert.equal(JSON.parse(snapshot).dateStart, "2024-02-29");
+  const restored = await open().readHomeFilters(translate);
+  assert.equal(+restored.dateStart, +savedFilters.dateStart);
+  assert.equal(+restored.dateEnd, +savedFilters.dateEnd);
+  assert.deepEqual([restored.timeStart, restored.timeEnd], [1380, 60]);
+  assert.deepEqual([...restored.mediaKinds], savedFilters.mediaKinds);
+  assert.equal(restored.locationLabel, "Canada, Toronto");
+  names.setCountryDisplayLanguage("ko");
+  assert.equal(
+    (await open().readHomeFilters(translate)).locationLabel,
+    "캐나다, Toronto",
+  );
+  assert.equal([...store.values()][0], snapshot);
+});
+
+test("rapid changes preserve the final state and distinguish all, none and untagged photos", async () => {
+  const { open } = homeStorage();
+  const { saveHomeFilters, readHomeFilters } = open();
+  const all = { ...savedFilters, countries: [], cities: [] };
+  await saveHomeFilters(all, translate);
+  assert.equal((await open().readHomeFilters(translate)).noLocations, false);
+  void saveHomeFilters(savedFilters, translate);
+  void saveHomeFilters(
+    { ...all, noLocations: true, mediaKinds: ["screenshots"] },
+    translate,
+  );
+  const restored = await readHomeFilters(translate);
+  assert.equal(restored.noLocations, true);
+  assert.deepEqual([...restored.mediaKinds], ["screenshots"]);
+  await saveHomeFilters({ ...all, countries: ["Others"] }, translate);
+  const others = await open().readHomeFilters((key) =>
+    key === "othersNoLocation" ? "기타" : key,
+  );
+  assert.deepEqual([...others.countries], ["기타"]);
+  assert.equal(others.noLocations, false);
+});
+
+test("invalid stored filters are reported without overwriting the storage entry", async () => {
+  const { store, open } = homeStorage();
+  await open().saveHomeFilters(savedFilters, translate);
+  const [key, value] = [...store][0];
+  for (const invalid of [
+    { mediaKinds: [] },
+    { timeStart: 1440 },
+    { dateEnd: "2023-02-29" },
+    { noLocations: true },
+  ]) {
+    const raw = JSON.stringify({ ...JSON.parse(value), ...invalid });
+    store.set(key, raw);
+    await assert.rejects(open().readHomeFilters(translate));
+    assert.equal(store.get(key), raw);
+  }
+});

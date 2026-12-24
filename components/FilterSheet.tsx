@@ -182,12 +182,14 @@ export function FilterRow({
   icon,
   label,
   value,
+  emptySelection = false,
   onPress,
   disabled = false,
 }: {
   icon: ReactNode;
   label: string;
   value: string;
+  emptySelection?: boolean;
   onPress: () => void;
   disabled?: boolean;
 }) {
@@ -211,7 +213,10 @@ export function FilterRow({
               pressed && !disabled && styles.filterCardPressed,
             ]}
           >
-            <Text style={styles.filterValue} numberOfLines={1}>
+            <Text
+              style={[styles.filterValue, emptySelection && styles.emptyValue]}
+              numberOfLines={1}
+            >
               {value}
             </Text>
             {disabled && <View style={styles.disabledCardOverlay} />}
@@ -242,6 +247,7 @@ const styles = StyleSheet.create({
   filterCardPressed: {
     backgroundColor: "#F0F4FF",
   },
+  emptyValue: { color: "#C0392B" },
   filterValue: {
     fontSize: 12.5,
     color: "#000",

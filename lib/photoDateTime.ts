@@ -15,3 +15,21 @@ export function getOvernightDateBounds(
     lastEveningEndMs: shiftLocalDay(dateEndNextMs, -1).getTime(),
   };
 }
+
+// The preview and View action must use the same inclusive end date.
+export function resolveFilterDraft(
+  kind: "date" | "time",
+  draft: import("./photoFilters").DateTimeFilterState,
+  wasOvernight: boolean,
+) {
+  let { dateStart, dateEnd } = draft;
+  const overnight = draft.timeStart > draft.timeEnd;
+  if (kind === "date") {
+    if (dateStart > dateEnd) [dateStart, dateEnd] = [dateEnd, dateStart];
+    if (overnight && dateStart.getTime() === dateEnd.getTime())
+      dateEnd = shiftLocalDay(dateEnd, 1);
+  } else if (overnight !== wasOvernight) {
+    dateEnd = shiftLocalDay(dateEnd, overnight ? 1 : -1);
+  }
+  return { ...draft, dateStart, dateEnd };
+}

@@ -17,6 +17,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -26,6 +27,7 @@ import { Text } from "@/components/FixedText";
 import { DateFilterWheels, TimeFilterWheels } from "./DateTimeFilterWheels";
 // 2026-03-03 추가: LocationSelector 컴포넌트 import by yen
 
+import type { LocationPickerData } from "./LocationSelector";
 import LocationSelector from "./LocationSelector";
 
 import { useUserData } from "@/components/context/UserDataContext";
@@ -36,13 +38,14 @@ import ICON_LOCATION from "@/assets/icons/ic_location.svg";
 import ICON_TIME from "@/assets/icons/ic_time.svg";
 import { clampToToday, shiftMonthsClamped } from "@/components/dateUtil";
 
-import { shiftLocalDay } from "@/lib/photoDateTime";
+import { useMatchCount } from "./useMatchCount";
+import { resolveFilterDraft, shiftLocalDay } from "@/lib/photoDateTime";
 import { recordAnalyticsEvent } from "@/lib/analytics";
 
 const pad = (n: number) => `${n}`.padStart(2, "0");
 const fmtDate = (d: Date) =>
-  `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
-const fmtTime = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+  `${d.getFullYear()} / ${pad(d.getMonth() + 1)} / ${pad(d.getDate())}`;
+const fmtTime = (m: number) => `${pad(Math.floor(m / 60))} : ${pad(m % 60)}`;
 
 const today = clampToToday(new Date());
 const recent31DaysStart = new Date(
@@ -58,7 +61,7 @@ type DateTimeFilterValue = {
   timeEnd: number;
 };
 
-type DateTimeFilterProps = {
+type DateTimeFilterProps = LocationPickerData & {
   value?: DateTimeFilterValue;
   onChange?: (value: DateTimeFilterValue) => void;
   photos: Photo[]; // add photos here
@@ -82,6 +85,7 @@ type DateTimeFilterProps = {
     countries: string[];
     cities: string[];
     locationLabel: string;
+    noLocations: boolean;
   }) => void;
   /* 2026.06.23 [포인트3] 위치 메뉴 내부 버튼용 리워드 게이트 콜백을 LocationSelector로 전달 by yen */
   onLocationGate?: () => Promise<boolean>;
@@ -186,6 +190,9 @@ export default function DateTimeFilter({
   locationPreparing = false,
   updatingPlaces,
   availablePlaces,
+  locationSelection,
+  countMatches,
+  countInvalidation,
   onOpenLocationRequest,
   locationOpenToken = 0,
   interactionBlocked = false,
@@ -626,7 +633,9 @@ export default function DateTimeFilter({
   const { t } = useI18n();
   const { incrementDateFilter, incrementTimeFilter } = useUserData();
   /* 2026.04.22 위치 라벨 기본값도 다국어로 노출되도록 빈 상태를 두고 렌더 시 번역 fallback을 사용하도록 변경 by June */
-  const [locationLabel, setLocationLabel] = useState("");
+  const locationLabel = locationSelection.noLocations
+    ? t("noLocations")
+    : locationSelection.locationLabel || t("allLocations");
 
   const emitCountRef = useRef(0);
   /* 2026.10.19 emit할 값을 인자로 받는다 — 이전에는 렌더 클로저의 state를 읽어서,
@@ -695,6 +704,25 @@ export default function DateTimeFilter({
   const isDateRangeReversed = visibleDateStart > visibleDateEnd;
   const isSearchDisabled = searching || interactionBlocked || wheelsScrolling;
 
+  const pendingRange = useMemo(
+    () =>
+      resolveFilterDraft(
+        timeModalVisible ? "time" : "date",
+        { dateStart, dateEnd, timeStart, timeEnd },
+        isOvernight,
+      ),
+    [dateStart, dateEnd, timeStart, timeEnd, timeModalVisible, isOvernight],
+  );
+  const countLabel = useMatchCount(
+    { countMatches, countInvalidation },
+    (dateModalVisible || timeModalVisible) &&
+      !wheelsScrolling &&
+      !datePresetPending
+      ? pendingRange
+      : null,
+  );
+  const viewLabel = searching ? t("searching") : t("viewResults") + countLabel;
+
   const runDateSearch = () => {
     if (
       !dateDraftSnapshotRef.current ||
@@ -703,13 +731,6 @@ export default function DateTimeFilter({
       scrollingFields.current.size
     )
       return;
-    const [appliedStart, sortedEnd] = isDateRangeReversed
-      ? [dateEnd, dateStart]
-      : [dateStart, dateEnd];
-    const appliedEnd =
-      isOvernight && sortedEnd.getTime() === appliedStart.getTime()
-        ? shiftLocalDay(sortedEnd, 1)
-        : sortedEnd;
     console.log("[FilterSheet] search", { type: "date" });
     incrementDateFilter();
     /* 닫기와 같은 전환 잠금 — 닫히는 애니메이션 중 재오픈으로 시트가 꼬이지 않게 by Claude */
@@ -722,36 +743,26 @@ export default function DateTimeFilter({
       end: dateEnd,
       presetKey: chosenDatePresetRef.current,
     };
-    setDateStart(appliedStart);
-    setDateEnd(appliedEnd);
+    setDateStart(pendingRange.dateStart);
+    setDateEnd(pendingRange.dateEnd);
     cancelDatePreset();
     resetWheels();
     setDateModalVisible(false);
-    emitChange({
-      dateStart: appliedStart,
-      dateEnd: appliedEnd,
-      timeStart,
-      timeEnd,
-    });
+    emitChange(pendingRange);
   };
 
   const runTimeSearch = () => {
     const snapshot = timeDraftSnapshotRef.current;
     if (!snapshot || isSearchDisabled || scrollingFields.current.size) return;
-    const wasOvernight = snapshot.timeStart > snapshot.timeEnd;
-    const nextOvernight = timeStart > timeEnd;
-    const endDayOffset = Number(nextOvernight) - Number(wasOvernight);
-    const appliedEnd =
-      endDayOffset === 0 ? dateEnd : shiftLocalDay(dateEnd, endDayOffset);
     console.log("[FilterSheet] search", { type: "time" });
     incrementTimeFilter();
     transition.close("time");
     timeDraftSnapshotRef.current = null;
     closingTimeRef.current = { start: timeStart, end: timeEnd };
-    setDateEnd(appliedEnd);
+    setDateEnd(pendingRange.dateEnd);
     resetWheels();
     setTimeModalVisible(false);
-    emitChange({ dateStart, dateEnd: appliedEnd, timeStart, timeEnd });
+    emitChange(pendingRange);
   };
 
   /* 2026.04.15 렌더링 반복 시 콘솔 스팸으로 실제 에러 분석이 어려워져 ICON_DATE 디버그 로그를 제거 by June */
@@ -775,7 +786,8 @@ export default function DateTimeFilter({
         <FilterRow
           icon={<ICON_LOCATION width={50} height={50} />}
           label={t("selectLocation")}
-          value={locationLabel || t("allLocations")}
+          value={locationLabel}
+          emptySelection={locationSelection.noLocations}
           onPress={() => transition.request("location")}
           disabled={locationDisabled}
         />
@@ -796,12 +808,11 @@ export default function DateTimeFilter({
             <FilterActionButton
               label={t("all_times")}
               selected={selectedDatePreset === "all_times"}
-              lighter
               onPress={() => void applyDatePreset("all_times")}
             />
             <FilterActionButton
-              label={t(searching ? "searching" : "search")}
-              outlined
+              label={viewLabel}
+              primary
               disabled={isSearchDisabled}
               temporarilyBlocked={datePresetPending}
               onPress={runDateSearch}
@@ -870,8 +881,8 @@ export default function DateTimeFilter({
               }}
             />
             <FilterActionButton
-              label={t(searching ? "searching" : "search")}
-              outlined
+              label={viewLabel}
+              primary
               disabled={isSearchDisabled}
               onPress={runTimeSearch}
             />
@@ -899,7 +910,7 @@ export default function DateTimeFilter({
             {PRESETS.slice(index, index + 2).map((preset) => (
               <FilterButton
                 key={preset.label}
-                label={preset.label}
+                label={`${fmtTime(preset.s)} - ${fmtTime(preset.e)}`}
                 selected={selectedTimePreset === preset}
                 onPress={() => {
                   void recordAnalyticsEvent("tap_time_favorite", {
@@ -919,10 +930,10 @@ export default function DateTimeFilter({
         visible={locationModalVisible}
         onDismiss={() => transition.finish("location")}
         onClose={() => closeLocationSheet("selector")}
-        onSelectionChange={({ countries, cities, locationLabel }) => {
-          onLocationChange({ countries, cities, locationLabel });
-          setLocationLabel(locationLabel);
-        }}
+        onSelectionChange={onLocationChange}
+        locationSelection={locationSelection}
+        countMatches={countMatches}
+        countInvalidation={countInvalidation}
         photos={photos}
         isPreparing={locationPreparing}
         updatingPlaces={updatingPlaces}

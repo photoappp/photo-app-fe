@@ -709,8 +709,12 @@ const buildPlaceClause = (place?: PlaceFilter) => {
     /* 2026.10.19 도시는 정밀/근사 어느 쪽이든 선택값과 일치하면 매칭(같은 장소가 보강 전후로
        다른 이름을 갖는 동안에도 선택이 유지되도록). 위치를 모르는 사진은 'Others' 묶음이
        담당하므로 여기서 통과시키지 않는다 by Claude */
+    const cityMatch = `city IN (${placeholders}) OR city_approx IN (${placeholders})`;
+    // Match the separate "No location" selection alongside cities, as in applyLocationFilter.
     clauses.push(
-      `AND (city IN (${placeholders}) OR city_approx IN (${placeholders}))`,
+      place?.includeNoLocation
+        ? `AND (${noLocationSql} OR ${cityMatch})`
+        : `AND (${cityMatch})`,
     );
     args.push(...cities, ...cities);
   }

@@ -117,7 +117,12 @@ export function usePhotoPageReaders(
   const readInitialPage = useCallback(
     async (currentFilter: FilterState, targetCount: number) => {
       const initialDbResult = await readDb(currentFilter, targetCount, null);
-      if (initialDbResult.usedDb && initialDbResult.photos.length > 0) {
+      if (
+        initialDbResult.usedDb &&
+        (initialDbResult.photos.length > 0 ||
+          (currentFilter.noLocations &&
+            currentFilter.mediaKinds.includes("photos")))
+      ) {
         return {
           source: "db" as const,
           initialDbResult,

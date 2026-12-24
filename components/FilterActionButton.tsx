@@ -1,92 +1,131 @@
 import { Text } from "@/components/FixedText";
 import { LinearGradient } from "expo-linear-gradient";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, View } from "react-native";
 
 const normalColors = ["#064AD9", "#713CDD"] as const;
 const pressedColors = ["#0439A8", "#5729B5"] as const;
-const lightColors = ["#205DDD", "#804FE0"] as const;
-const lightPressedColors = ["#1D4DB1", "#683EBC"] as const;
 const disabledColors = ["#E7ECF5", "#E7ECF5"] as const;
-const buttonRadius = 15;
-const accentYellow = "#FFEB3B";
+const buttonRadius = 14;
+const blue = "#2454D6";
 
 export function FilterActionButton({
   label,
+  accessibilityLabel,
   onPress,
   selected,
-  outlined = false,
-  lighter = false,
+  primary = false,
   disabled = false,
   temporarilyBlocked = false,
 }: {
   label: string;
+  accessibilityLabel?: string;
   onPress: () => void;
   selected?: boolean;
-  outlined?: boolean;
-  lighter?: boolean;
+  primary?: boolean;
   disabled?: boolean;
   temporarilyBlocked?: boolean;
 }) {
-  const idleGradient = lighter ? lightColors : normalColors;
-  const pressedGradient = lighter ? lightPressedColors : pressedColors;
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{
         selected,
         disabled: disabled || temporarilyBlocked,
       }}
       disabled={disabled || temporarilyBlocked}
-      hitSlop={{ top: 4, bottom: 4, left: 0, right: 0 }}
+      style={primary && !disabled && styles.shadow}
       onPress={onPress}
     >
-      {({ pressed }) => (
-        <LinearGradient
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          colors={
-            disabled ? disabledColors : pressed ? pressedGradient : idleGradient
-          }
-          style={styles.body}
-        >
-          <Text
+      {({ pressed }) =>
+        primary ? (
+          <LinearGradient
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            colors={
+              disabled ? disabledColors : pressed ? pressedColors : normalColors
+            }
+            style={styles.body}
+          >
+            <Text
+              style={[
+                styles.label,
+                styles.primaryLabel,
+                disabled && styles.disabledLabel,
+              ]}
+            >
+              {label}
+            </Text>
+          </LinearGradient>
+        ) : (
+          <View
             style={[
-              styles.label,
-              pressed && styles.pressedLabel,
-              selected && styles.selectedLabel,
-              disabled && styles.disabledLabel,
+              styles.body,
+              styles.secondary,
+              pressed && styles.pressed,
+              disabled && styles.disabled,
             ]}
           >
-            {label}
-          </Text>
-          {outlined && <View pointerEvents="none" style={styles.outline} />}
-        </LinearGradient>
-      )}
+            {selected && (
+              <View style={[styles.check, disabled && styles.disabledCheck]} />
+            )}
+            <Text style={[styles.label, disabled && styles.disabledLabel]}>
+              {label}
+            </Text>
+          </View>
+        )
+      }
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   body: {
-    minHeight: 44,
+    minHeight: 48,
     padding: 8,
+    flexDirection: "row",
     justifyContent: "center",
     alignItems: "center",
     borderRadius: buttonRadius,
   },
-  outline: {
-    ...StyleSheet.absoluteFillObject,
+  shadow: {
     borderRadius: buttonRadius,
-    borderWidth: 2,
-    borderColor: accentYellow,
+    ...Platform.select({
+      web: { boxShadow: "0 3px 8px rgba(36, 84, 214, 0.18)" },
+      android: { elevation: 3, backgroundColor: "#064AD9", shadowColor: blue },
+      ios: {
+        shadowColor: blue,
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.18,
+        shadowRadius: 4,
+      },
+    }),
+  },
+  secondary: {
+    backgroundColor: "#EDF2FF",
+    borderWidth: 1,
+    borderColor: "#C7D7FF",
+    gap: 10,
+  },
+  pressed: { backgroundColor: "#DCE6FF" },
+  check: {
+    width: 8,
+    height: 15,
+    marginBottom: 4,
+    borderRightWidth: 2.5,
+    borderBottomWidth: 2.5,
+    borderColor: blue,
+    transform: [{ rotate: "45deg" }],
   },
   label: {
-    fontSize: 15,
-    fontWeight: "400",
-    color: "#FFFFFF",
+    flexShrink: 1,
+    fontSize: 16,
+    fontWeight: "600",
+    color: blue,
     textAlign: "center",
   },
-  pressedLabel: { color: "#DCEAFF", fontWeight: "700" },
-  selectedLabel: { color: accentYellow },
+  primaryLabel: { fontWeight: "700", color: "#FFEB3B" },
+  disabled: { backgroundColor: "#E7ECF5", borderColor: "#E7ECF5" },
+  disabledCheck: { borderColor: "#475569" },
   disabledLabel: { color: "#475569" },
 });

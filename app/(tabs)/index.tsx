@@ -1,4 +1,11 @@
 import {
+  readHomeFilters,
+  saveHomeFilters,
+} from "@/components/home/homeFilterStorage";
+import type { CountMatches } from "@/components/useMatchCount";
+import { firstLaunchRangeStart } from "@/components/home/firstLaunchRangeStart";
+import { checkPhotoAccess } from "@/components/home/checkPhotoAccess";
+import {
   useBackgroundPhotoSync,
   activePlaceRange,
 } from "@/components/home/useBackgroundPhotoSync";
@@ -246,6 +253,41 @@ type PhotoLoadStartSource = "idle" | "medialibrary";
 
 /** ---------- HomeScreen ---------- */
 
+function groupPlaces(rows: Awaited<ReturnType<typeof getDistinctPlaces>>) {
+  /* 2026.10.19 같은 장소가 보강 전후로 다른 이름(근사 'Suwon' / 정밀 '수원시')을 갖는 동안
+         목록에 두 번 나오지 않도록, 근사 이름을 묶음 기준으로 삼고 표시만 정밀 이름을 쓴다.
+         선택값(라벨)은 아래 cityAliases로 확장해 양쪽 이름 모두와 매칭된다 by Claude */
+  const groups = new Map<
+    string,
+    { country: string; label: string | null; names: Set<string> }
+  >();
+  for (const row of rows) {
+    if (!row.countryCode || row.countryCode === "XX") continue;
+    const country = countryDisplayName(row.countryCode);
+    if (!country) continue;
+    const groupKey = `${country}__${row.cityApprox ?? row.city ?? ""}`;
+    const group = groups.get(groupKey) ?? {
+      country,
+      label: null,
+      names: new Set<string>(),
+    };
+    if (row.city) group.names.add(row.city);
+    if (row.cityApprox) group.names.add(row.cityApprox);
+    /* 정밀 이름이 있으면 그것을 라벨로, 없으면 근사 이름 */
+    group.label = row.city ?? group.label ?? row.cityApprox ?? null;
+    groups.set(groupKey, group);
+  }
+
+  const options: { country: string; city: string | null }[] = [];
+  const aliases: Record<string, string[]> = {};
+  for (const group of groups.values()) {
+    options.push({ country: group.country, city: group.label });
+    if (group.label) aliases[group.label] = [...group.names];
+  }
+
+  return { options, aliases, hasCountries: groups.size > 0 };
+}
+
 export default function HomeScreen() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -424,6 +466,16 @@ export default function HomeScreen() {
     mediaKinds: [...ALL_MEDIA_KINDS],
   });
   const filterRef = useRef<FilterState>(filter);
+  const [restoredFilters, setRestoredFilters] = useState<boolean | null>(null);
+  const commitFilters = useCallback(
+    (next: FilterState) => {
+      filterRef.current = next;
+      setFilter(next);
+      void saveHomeFilters(next, t);
+    },
+    [t],
+  );
+
   const {
     mediaKindCacheSignature,
     matchingFilterKey,
@@ -516,9 +568,11 @@ export default function HomeScreen() {
      그 전에 읽어 둔 화면 목록도 낡았으므로, 새로 조회하기 전까지는 떠날 때 캐시에 저장하지 않음 by yen */
   /* 2026.11.15 조회 도중 DB가 바뀌는 경우까지 막기 위해 플래그 대신 데이터 버전으로 비교 by yen */
   const dataVersionRef = useRef(0);
+  const onCountInvalidated = useRef<(() => void) | null>(null);
   const visibleListVersionRef = useRef(0);
   const invalidateMediaKindCache = useCallback(() => {
     dataVersionRef.current += 1;
+    onCountInvalidated.current?.();
     mediaKindCacheRef.current = null;
     console.log("[MediaKind] cache invalidated", {
       version: dataVersionRef.current,
@@ -838,11 +892,14 @@ export default function HomeScreen() {
     });
   }, []);
 
-  const prepareFilterChange = useCallback((next: FilterState) => {
-    pendingTargetFilter.current = next;
-    setLocationSearchTargetTotalCount(null);
-    setFilter(next);
-  }, []);
+  const prepareFilterChange = useCallback(
+    (next: FilterState) => {
+      pendingTargetFilter.current = next;
+      setLocationSearchTargetTotalCount(null);
+      commitFilters(next);
+    },
+    [commitFilters],
+  );
 
   const pruneDisplayUriCacheForPhotos = useCallback((sourcePhotos: Photo[]) => {
     const keep = new Set(sourcePhotos.map((photo) => photo.uri));
@@ -1416,36 +1473,7 @@ export default function HomeScreen() {
         const rows = await getDistinctPlaces(placeRange);
         if (job !== activePlaceJob.current) return;
 
-        /* 2026.10.19 같은 장소가 보강 전후로 다른 이름(근사 'Suwon' / 정밀 '수원시')을 갖는 동안
-         목록에 두 번 나오지 않도록, 근사 이름을 묶음 기준으로 삼고 표시만 정밀 이름을 쓴다.
-         선택값(라벨)은 아래 cityAliases로 확장해 양쪽 이름 모두와 매칭된다 by Claude */
-        const groups = new Map<
-          string,
-          { country: string; label: string | null; names: Set<string> }
-        >();
-        for (const row of rows) {
-          if (!row.countryCode || row.countryCode === "XX") continue;
-          const country = countryDisplayName(row.countryCode);
-          if (!country) continue;
-          const groupKey = `${country}__${row.cityApprox ?? row.city ?? ""}`;
-          const group = groups.get(groupKey) ?? {
-            country,
-            label: null,
-            names: new Set<string>(),
-          };
-          if (row.city) group.names.add(row.city);
-          if (row.cityApprox) group.names.add(row.cityApprox);
-          /* 정밀 이름이 있으면 그것을 라벨로, 없으면 근사 이름 */
-          group.label = row.city ?? group.label ?? row.cityApprox ?? null;
-          groups.set(groupKey, group);
-        }
-
-        const options: { country: string; city: string | null }[] = [];
-        const aliases: Record<string, string[]> = {};
-        for (const group of groups.values()) {
-          options.push({ country: group.country, city: group.label });
-          if (group.label) aliases[group.label] = [...group.names];
-        }
+        const { options, aliases, hasCountries } = groupPlaces(rows);
 
         /* 2026.10.19 위치 정보가 없는 사진 묶음 — PicQly-T의 Others 항목과 동일 by Claude */
         if (await hasPhotosWithoutLocation(placeRange)) {
@@ -1456,7 +1484,7 @@ export default function HomeScreen() {
         cityAliasesRef.current = aliases;
         const key = job.key;
         setPlaceIndex((prev) =>
-          updatePlaceOptions(prev, key, options, groups.size > 0),
+          updatePlaceOptions(prev, key, options, hasCountries),
         );
       } catch (err) {
         console.log("place options load error:", err);
@@ -1748,6 +1776,35 @@ export default function HomeScreen() {
     [t],
   );
 
+  const countMatches = useCallback<CountMatches>(
+    async (draft) => {
+      const current = withLocationIgnoredForScreenshots({
+        ...filter,
+        ...draft,
+        noLocations: "countries" in draft ? false : filter.noLocations,
+      });
+      if (current.noLocations) return 0;
+      const place = buildDbPlaceFilter(current);
+      if (!place) return null;
+      const version = dataVersionRef.current;
+      const [state, total] = await Promise.all([
+        getPhotoSyncState(),
+        countPhotoMetadataByDateTime({
+          dateStartMs: dayStartMs(current.dateStart),
+          dateEndNextMs: dayEndNextMs(current.dateEnd),
+          timeStart: current.timeStart,
+          timeEnd: current.timeEnd,
+          mediaKinds: current.mediaKinds,
+          place,
+        }),
+      ]);
+      return state.hasNextPage || version !== dataVersionRef.current
+        ? null
+        : total;
+    },
+    [buildDbPlaceFilter, filter],
+  );
+
   const tryLoadPhotosFromDbForDateTime = useCallback(
     async (
       currentFilter: FilterState,
@@ -1760,6 +1817,17 @@ export default function HomeScreen() {
       const countFilterKey = matchingFilterKey(currentFilter);
       /* 2026.11.04 Screenshots 선택 중에는 장소 SQL 조건을 걸지 않음 by yen */
       currentFilter = withLocationIgnoredForScreenshots(currentFilter);
+      if (currentFilter.noLocations) {
+        return {
+          usedDb: true as const,
+          photos: [] as Photo[],
+          dbHasMore: false,
+          nextAfter: after,
+          isIndexComplete: true,
+          totalCount: 0,
+          matchingTotalCount: 0,
+        };
+      }
       if (!shouldStopPrefetch) {
         await showLocationSearchPhaseText(locationSearchPhaseLabels.db);
       }
@@ -2009,6 +2077,10 @@ export default function HomeScreen() {
         const currentFilter = withLocationIgnoredForScreenshots(
           filterRef.current,
         );
+        if (currentFilter.noLocations) {
+          setMapPhotos([]);
+          return;
+        }
         const place = buildDbPlaceFilter(currentFilter);
         if (!place) {
           /* 장소 조건을 SQL로 못 바꾸는 예외 경우에는 그리드에 로드된 사진으로 대체 */
@@ -2453,20 +2525,9 @@ export default function HomeScreen() {
   const ensurePhotoPermission = useCallback(
     async (requestOnFirstUse = false) => {
       try {
-        let permission = await MediaLibrary.getPermissionsAsync(false, [
-          "photo",
-        ]);
-        if (
-          requestOnFirstUse &&
-          permission.status === "undetermined" &&
-          permission.canAskAgain
-        ) {
-          permission = await MediaLibrary.requestPermissionsAsync(false, [
-            "photo",
-          ]);
-        }
-        setHasPhotoAccess(permission.granted);
-        if (!permission.granted) return false;
+        const access = await checkPhotoAccess(requestOnFirstUse);
+        setHasPhotoAccess(access.granted);
+        if (!access.granted) return null;
 
         /* 2026.05.26 Android는 사진 EXIF GPS 접근에 ACCESS_MEDIA_LOCATION이 필요 — 사진 권한 획득 후
          일회성으로 요청한다. iOS는 불필요하므로 건너뜀. 사용자가 거부해도 사진 로딩은 그대로 동작하며
@@ -2474,10 +2535,10 @@ export default function HomeScreen() {
         if (Platform.OS === "android") {
           await ensureLocationPermissionOnce();
         }
-        return true;
+        return access;
       } catch (error) {
         console.log("photo permission check failed", error);
-        return false;
+        return null;
       }
     },
     [ensureLocationPermissionOnce],
@@ -2508,20 +2569,11 @@ export default function HomeScreen() {
       | "permission_denied"
       | "skipped" = "skipped";
 
-    const initialFilterForLoad: FilterState = {
-      dateStart: defaultRangeStart,
-      dateEnd: new Date(),
-      timeStart: 0,
-      timeEnd: 1439,
-      countries: [],
-      cities: [],
-      /* 2026.11.04 첫 로드 중에 세그먼트를 바꿔도 반영되도록 현재 선택값 사용 by yen */
-      mediaKinds: filterRef.current.mediaKinds,
-    };
+    let initialFilterForLoad = filterRef.current;
     const requestId = beginPhotoLoad("idle", initialFilterForLoad);
 
-    const ok = await ensurePhotoPermission(true);
-    if (!ok) {
+    const access = await ensurePhotoPermission(true);
+    if (!access) {
       initialLoadPath = "permission_denied";
       requestInFlightRef.current = false;
       initialLoadStartedRef.current = false;
@@ -2541,6 +2593,32 @@ export default function HomeScreen() {
     setEmptyMessage(null);
 
     try {
+      if (access.firstFullAccess && !restoredFilters) {
+        const dateStart = await firstLaunchRangeStart(
+          defaultRangeStart,
+          initialFilterForLoad.dateEnd,
+        );
+        if (!isLatestPhotoLoad(requestId)) return;
+        if (dateStart !== defaultRangeStart) {
+          initialFilterForLoad = { ...initialFilterForLoad, dateStart };
+          filterRef.current = initialFilterForLoad;
+          setFilter(initialFilterForLoad);
+        }
+      }
+      // Restored cities need the same precise/approximate names as the picker
+      // before its background refresh has published the first set of options.
+      if (
+        initialFilterForLoad.mediaKinds.includes("photos") &&
+        initialFilterForLoad.cities.some(
+          (city) => !cityAliasesRef.current[city],
+        )
+      ) {
+        const rows = await getDistinctPlaces(
+          activePlaceRange(initialFilterForLoad),
+        );
+        if (!isLatestPhotoLoad(requestId)) return;
+        cityAliasesRef.current = groupPlaces(rows).aliases;
+      }
       const page = await readInitialPage(
         initialFilterForLoad,
         INITIAL_TARGET_COUNT,
@@ -2628,6 +2706,7 @@ export default function HomeScreen() {
     isLatestPhotoLoad,
     markLoadedBaseRange,
     defaultRangeStart,
+    restoredFilters,
     publishMatchingCount,
     skipStalePhotoLoad,
 
@@ -2705,6 +2784,7 @@ export default function HomeScreen() {
       if (!indexReadyForPagedQuery) listLoadedWhileIndexingRef.current = true;
       // Reusing calendar-day slices can drop the morning or evening at an overnight boundary.
       const canReuseDateSlices =
+        !currentFilter.noLocations &&
         !indexReadyForPagedQuery &&
         currentFilter.timeStart <= currentFilter.timeEnd;
 
@@ -2763,7 +2843,11 @@ export default function HomeScreen() {
       let nextCursor: string | null = null;
       let nextHasPage = false;
 
-      if (dbResult.usedDb && dbResult.photos.length > 0) {
+      if (
+        dbResult.usedDb &&
+        (dbResult.photos.length > 0 ||
+          withLocationIgnoredForScreenshots(currentFilter).noLocations)
+      ) {
         reloadPath = "db";
         sortedBase = dbResult.photos.slice(0, FILTER_RESET_TARGET_COUNT);
         await showLocationSearchPhaseText(locationSearchPhaseLabels.sort);
@@ -3154,10 +3238,34 @@ export default function HomeScreen() {
 
   /** 2026.03.03 사진 삭제 등으로 데이터 갱신 발생 시 새로고침 관련 추가 By June START */
   /** 초기 진입 이펙트 추가 2026.03.26 By June */
+  // Read once after the display language is initialized. Never persist the
+  // temporary defaults or run a search while the saved selection is pending.
   useEffect(() => {
-    if (didInitialLoad || hasPhotoAccess === false) return;
+    if (restoredFilters !== null) return;
+    let active = true;
+    void readHomeFilters(t)
+      .then((saved) => {
+        if (!active) return;
+        if (saved) {
+          filterRef.current = saved;
+          setFilter(saved);
+        }
+        setRestoredFilters(saved !== null);
+      })
+      .catch((error) => {
+        console.warn("Could not restore home filters", error);
+        if (active) setRestoredFilters(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [restoredFilters, t]);
+
+  useEffect(() => {
+    if (restoredFilters === null || didInitialLoad || hasPhotoAccess === false)
+      return;
     void loadInitialPhotos();
-  }, [didInitialLoad, hasPhotoAccess, loadInitialPhotos]);
+  }, [restoredFilters, didInitialLoad, hasPhotoAccess, loadInitialPhotos]);
 
   // Returning from system Settings can change access without remounting Home.
   useEffect(() => {
@@ -3165,7 +3273,7 @@ export default function HomeScreen() {
     let active = true;
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
-      void MediaLibrary.getPermissionsAsync(false, ["photo"])
+      void checkPhotoAccess()
         .then(({ granted }) => {
           if (!active || granted === hasPhotoAccess) return;
           setHasPhotoAccess(granted);
@@ -3262,72 +3370,21 @@ export default function HomeScreen() {
     [normalizeSelectionList],
   );
 
-  const normalizeEffectiveLocationSelection = useCallback(
-    (countriesInput?: string[], citiesInput?: string[]) => {
-      /* 2026.05.28 위치 필터는 raw 선택값이 달라도 실제 결과가 같을 수 있어 현재 후보 기준의 의미값으로 정규화 by June */
-      /* 2026.10.19 후보 집합을 '현재 로드된 사진'이 아니라 DB 전체 장소 목록에서 만든다.
-         장소 조건이 SQL로 내려간 뒤로 photosAll은 이미 걸러진 부분집합이다. 예를 들어 Germany만
-         선택된 상태에서는 로드된 사진의 국가가 {Germany} 하나뿐이라 '모든 후보를 덮는다'로 판정되어
-         선택이 []로 정규화됐고, All Locations로 바꿔도 이전 값과 같다고 보여(valueUnchanged)
-         재조회가 일어나지 않았다 — All Locations가 동작하지 않던 원인 by Claude */
-      const availableCountries = new Set<string>();
-      const availableCities = new Set<string>();
-
-      for (const option of dbPlaceOptions) {
-        const country = String(option.country ?? "").trim();
-        const city = String(option.city ?? "").trim();
-        if (country) availableCountries.add(country);
-        if (city) availableCities.add(city);
-      }
-
-      const normalizeAxis = (
-        values: string[] | undefined,
-        allValues: Set<string>,
-      ) => {
-        const source = values ?? [];
-        const selected = normalizeSelectionList(source).filter(
-          (value) => value && value !== "All",
-        );
-        const available = normalizeSelectionList([...allValues]);
-        const selectsAll = source.includes("All") || selected.length === 0;
-        const coversEveryAvailable =
-          available.length > 0 &&
-          available.every((value) => selected.includes(value));
-
-        if (selectsAll || coversEveryAvailable) return [];
-        return selected;
-      };
-
-      return {
-        countries: normalizeAxis(countriesInput, availableCountries),
-        cities: normalizeAxis(citiesInput, availableCities),
-      };
-    },
-    [dbPlaceOptions, normalizeSelectionList],
-  );
-
   const handleLocationChange = useCallback(
     (selections: LocationFilterState) => {
       const prev = filterRef.current;
       const nextCountries = selections.countries ?? prev.countries;
       const nextCities = selections.cities ?? prev.cities;
       const nextLocationLabel = selections.locationLabel ?? prev.locationLabel;
-      const prevEffective = normalizeEffectiveLocationSelection(
-        prev.countries,
-        prev.cities,
-      );
-      const nextEffective = normalizeEffectiveLocationSelection(
-        nextCountries,
-        nextCities,
-      );
+      // Selecting every listed city can still exclude photos without a city.
       const valueUnchanged =
-        areSelectionListsEqual(
-          prevEffective.countries,
-          nextEffective.countries,
-        ) && areSelectionListsEqual(prevEffective.cities, nextEffective.cities);
+        !!prev.noLocations === !!selections.noLocations &&
+        areSelectionListsEqual(prev.countries, nextCountries) &&
+        areSelectionListsEqual(prev.cities, nextCities);
       const labelUnchanged = prev.locationLabel === nextLocationLabel;
 
       if (valueUnchanged && labelUnchanged) {
+        void saveHomeFilters(prev, t);
         console.log("[Filter] unchanged", {
           type: "location",
           reason: "effective-selection-same",
@@ -3337,13 +3394,14 @@ export default function HomeScreen() {
 
       const nextFilter = {
         ...prev,
-        countries: nextEffective.countries,
-        cities: nextEffective.cities,
+        countries: nextCountries,
+        cities: nextCities,
         locationLabel: nextLocationLabel,
+        noLocations: selections.noLocations,
       };
 
       if (valueUnchanged) {
-        setFilter(nextFilter);
+        commitFilters(nextFilter);
         return;
       }
 
@@ -3358,8 +3416,9 @@ export default function HomeScreen() {
     },
     [
       areSelectionListsEqual,
+      commitFilters,
+      t,
       armLocationSearchWorkflowForFilter,
-      normalizeEffectiveLocationSelection,
       prepareFilterChange,
     ],
   );
@@ -3577,8 +3636,7 @@ export default function HomeScreen() {
       if (mediaKindsKey(prev.mediaKinds) === mediaKindsKey(mediaKinds)) return;
 
       const nextFilter = { ...prev, mediaKinds };
-      filterRef.current = nextFilter;
-      setFilter(nextFilter);
+      commitFilters(nextFilter);
       /* 2026.11.08 세그먼트를 바꾸면 이전 대기는 중단 by yen */
       stopMediaKindIndexWait();
 
@@ -3591,7 +3649,7 @@ export default function HomeScreen() {
       /* 2026.11.04 위치 조건이 있는 상태에서 Screenshots로 들어가거나 나오면 위치 적용 여부가 바뀌므로
          메모리 재필터 대신 재조회(메모리 사진은 위치 보강이 안 됐을 수 있음) by yen */
       const hasLocationSelection =
-        prev.countries.length > 0 || prev.cities.length > 0;
+        prev.noLocations || prev.countries.length > 0 || prev.cities.length > 0;
       const locationApplicabilityChanged =
         hasLocationSelection &&
         isLocationApplicableForMediaKinds(prev.mediaKinds) !==
@@ -3625,6 +3683,7 @@ export default function HomeScreen() {
       setEmptyMessage(nextVisible.length === 0 ? EMPTY_DEFAULT_MESSAGE : null);
     },
     [
+      commitFilters,
       lastLoadedBaseFullyLoadedRef,
       deriveVisiblePhotos,
       matchingFilterKey,
@@ -4010,6 +4069,7 @@ export default function HomeScreen() {
         prev.timeEnd === nextTimeEnd;
 
       if (valueUnchanged) {
+        void saveHomeFilters(prev, t);
         console.log("[Filter] unchanged", { type: "date-time" });
         return;
       }
@@ -4040,7 +4100,7 @@ export default function HomeScreen() {
       // The date/time signature effect arms the search once after this commit.
       prepareFilterChange(nextFilter);
     },
-    [normalizeDateOnly, prepareFilterChange],
+    [normalizeDateOnly, prepareFilterChange, t],
   );
 
   /* 2026.11.11 바쁠 때(검색/다른 로드 진행 중) 들어온 추가 로드 요청을 기억했다가 끝나면 실행 by yen */
@@ -4798,6 +4858,9 @@ export default function HomeScreen() {
                 photos={photosAll}
                 /* 2026.04.22 DateTimeFilter의 All Dates 프리셋이 DB 최소 날짜를 사용하도록 resolver prop을 연결하기 위해 추가 by June */
                 resolveOldestPhotoDate={resolveOldestPhotoDate}
+                locationSelection={filter}
+                countMatches={countMatches}
+                countInvalidation={onCountInvalidated}
                 onLocationChange={handleLocationChange}
                 /* Keep an open location sheet from applying changes after expiry. */
                 onLocationGate={async () =>

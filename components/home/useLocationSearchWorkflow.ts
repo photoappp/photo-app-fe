@@ -183,6 +183,7 @@ export function useLocationSearchWorkflow({
   useEffect(() => {
     const previousSignature = previousDateTimeFilterSignatureRef.current;
     if (
+      didInitialLoad &&
       previousSignature &&
       previousSignature !== currentDateTimeFilterSignature
     ) {
@@ -193,7 +194,11 @@ export function useLocationSearchWorkflow({
       armLocationSearchWorkflowForFilter();
     }
     previousDateTimeFilterSignatureRef.current = currentDateTimeFilterSignature;
-  }, [armLocationSearchWorkflowForFilter, currentDateTimeFilterSignature]);
+  }, [
+    armLocationSearchWorkflowForFilter,
+    currentDateTimeFilterSignature,
+    didInitialLoad,
+  ]);
 
   useEffect(() => {
     if (appStateStatus === "active") return;
