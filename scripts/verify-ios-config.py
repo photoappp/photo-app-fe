@@ -21,6 +21,15 @@ def check(name, actual, expected):
 
 
 bundle = target["bundleIdentifier"]
+scene = info["UIApplicationSceneManifest"]
+check("single window", scene["UIApplicationSupportsMultipleScenes"], False)
+roles = scene["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"]
+check("scene delegate", [role["UISceneDelegateClassName"] for role in roles], ["PicQlySceneDelegate"])
+swift = (ios / "PicQly/AppDelegate.swift").read_text("utf-8")
+for marker in ("@objc(PicQlySceneDelegate)", "UIWindowSceneDelegate", "UIWindow(windowScene:",
+               "willConnectTo session:", "sceneDidBecomeActive", "sceneDidEnterBackground"):
+    check(marker, marker in swift, True)
+check("one React startup", swift.count("factory.startReactNative("), 1)
 check("bundle", set(re.findall(r'PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;', project)), {bundle})
 check("Firebase bundle", firebase["BUNDLE_ID"], bundle)
 check("device family", set(re.findall(r'TARGETED_DEVICE_FAMILY = "?([^";]+)"?;', project)),

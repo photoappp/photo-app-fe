@@ -12,6 +12,7 @@ import sys
 import time
 import shutil
 import zipfile
+from picqly_scene import SceneError, verify_scene
 
 ROOT = Path(__file__).resolve().parent.parent
 CUTOFF = dt.datetime(2027, 4, 1, tzinfo=dt.timezone.utc)
@@ -207,6 +208,7 @@ def artifact(target):
     if target.suffix == ".xcarchive":
         plist = one((target / "Products/Applications").glob("*.app/Info.plist"))
         data = plistlib.loads(plist.read_bytes())
+        verify_scene(data, (plist.parent / "PicQly").read_bytes())
         review_package(data, archive_entries(plist.parent))
         if not any((target / "dSYMs").glob("*.dSYM")):
             warn("UNVERIFIED archive dSYMs; verify matching UUIDs before delivery")
@@ -223,6 +225,7 @@ def artifact(target):
             raise ValueError("oversized app plist")
         data = plistlib.loads(ipa.read(entry))
         prefix = entry.filename[:-len("Info.plist")]
+        verify_scene(data, ipa.read(prefix + "PicQly"))
         review_package(data, ((item.filename[len(prefix):], item.file_size, lambda item=item: ipa.read(item))
                               for item in ipa.infolist() if item.filename.endswith((".xcprivacy", "/Info.plist"))
                               and item.filename.startswith(prefix)))
@@ -291,6 +294,9 @@ def gate(mode, target=None):
     started = time.monotonic()
     try:
         inspect_target(mode, target)
+    except SceneError as exc:
+        print(f"[Scene] STOP: {exc}", file=sys.stderr)
+        return 1
     except Exception as exc:
         stop = dt.datetime.now(dt.timezone.utc) >= CUTOFF
         action = "중단" if stop else "2027-04-01 UTC부터 중단"
