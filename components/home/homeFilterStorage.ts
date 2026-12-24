@@ -46,6 +46,7 @@ export function saveHomeFilters(filter: FilterState, t: Translate) {
       selected,
     })),
     noLocations: !!noLocations,
+    citiesCleared: !!filter.citiesCleared,
   });
   pending = pending
     .then(() => AsyncStorage.setItem(key, value))
@@ -61,6 +62,7 @@ export async function readHomeFilters(
   if (raw === null) return null;
   const data = JSON.parse(raw);
   const { mediaKinds, timeStart, timeEnd, cities, noLocations } = data;
+  const citiesCleared = data.citiesCleared ?? false;
   const dateStart = parseISO(data.dateStart);
   const dateEnd = parseISO(data.dateEnd);
   if (
@@ -77,7 +79,9 @@ export async function readHomeFilters(
     !Array.isArray(cities) ||
     !cities.every((city) => typeof city === "string" && city.length) ||
     typeof noLocations !== "boolean" ||
-    (noLocations && (data.countries.length || cities.length))
+    typeof citiesCleared !== "boolean" ||
+    (citiesCleared && !noLocations) ||
+    (noLocations && ((!citiesCleared && data.countries.length) || cities.length))
   )
     throw new Error("Invalid saved home filters");
 
@@ -128,6 +132,9 @@ export async function readHomeFilters(
     countries,
     cities,
     noLocations,
-    locationLabel: describePlaceChoice({ countries, cities }, t),
+    citiesCleared,
+    locationLabel: noLocations
+      ? ""
+      : describePlaceChoice({ countries, cities }, t),
   };
 }

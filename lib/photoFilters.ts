@@ -16,6 +16,8 @@ export type LocationFilterState = {
   cityMemory?: [string, string[] | null][];
   locationLabel?: string;
   noLocations?: boolean;
+  // Preserve the country column when No Locations came from clearing cities.
+  citiesCleared?: boolean;
 };
 /* 2026.11.04 사진/스크린샷 세그먼트 선택값 추가 by yen */
 /* 2026.11.15 다중 선택 목록으로 변경(셋 다 선택 = 기존 All) by yen */

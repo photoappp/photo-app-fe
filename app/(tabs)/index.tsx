@@ -3386,6 +3386,7 @@ export default function HomeScreen() {
       if (
         valueUnchanged &&
         labelUnchanged &&
+        !!prev.citiesCleared === !!selections.citiesCleared &&
         prev.cityMemory === selections.cityMemory
       ) {
         void saveHomeFilters(prev, t);
@@ -3402,6 +3403,7 @@ export default function HomeScreen() {
         cities: nextCities,
         locationLabel: nextLocationLabel,
         noLocations: selections.noLocations,
+        citiesCleared: selections.citiesCleared,
         cityMemory: selections.cityMemory,
       };
 

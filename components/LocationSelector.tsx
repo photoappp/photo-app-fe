@@ -19,7 +19,8 @@ import {
   changePlaceDraft,
   canDeselectAll,
   emptyPlaceDraft,
-  describePlaceChoice,
+  openPlaceDraft,
+  confirmPlaceDraft,
   type PlaceDraft,
   type PlaceChoice,
   type PlaceOption,
@@ -65,20 +66,8 @@ export default function LocationSelector(props: Props) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const [edited, setEdited] = useState<PlaceDraft | null>(null);
-  const initial = useMemo<PlaceDraft>(
-    () => ({
-      cityMemory: locationSelection.cityMemory,
-      choice: {
-        countries: locationSelection.countries,
-        cities: locationSelection.cities,
-      },
-      all: {
-        countries:
-          !locationSelection.noLocations && !locationSelection.countries.length,
-        cities:
-          !locationSelection.noLocations && !locationSelection.cities.length,
-      },
-    }),
+  const initial = useMemo(
+    () => openPlaceDraft(locationSelection),
     [locationSelection],
   );
   const current = edited ?? initial;
@@ -112,11 +101,6 @@ export default function LocationSelector(props: Props) {
     [index, draft.countries, allChecked.countries],
   );
   const empty = emptyPlaceDraft(current, cities.length > 0);
-  const noLocations =
-    !allChecked.countries &&
-    !draft.countries.length &&
-    ((!allChecked.cities && !draft.cities.length) || !cities.length);
-  const incomplete = empty && !noLocations;
   const countLabel = useMatchCount(
     props,
     visible && !isPreparing && !empty ? draft : null,
@@ -146,18 +130,11 @@ export default function LocationSelector(props: Props) {
       ),
     );
   const apply = () => {
-    if (applying.current || searching || isPreparing || incomplete) return;
+    if (applying.current || searching || isPreparing) return;
     applying.current = true;
     void gated(() => {
-      const { countries, cities } = draft;
       incrementLocationFilter();
-      props.onSelectionChange({
-        cityMemory: current.cityMemory ?? [],
-        countries,
-        cities,
-        noLocations,
-        locationLabel: describePlaceChoice(draft, t),
-      });
+      props.onSelectionChange(confirmPlaceDraft(current, cities.length > 0, t));
       onClose();
     }).finally(() => {
       applying.current = false;
@@ -291,7 +268,7 @@ export default function LocationSelector(props: Props) {
                   : t("viewResults") + (empty ? " (0)" : countLabel)
               }
               primary
-              disabled={blocked || incomplete}
+              disabled={blocked}
               onPress={apply}
             />
           </View>

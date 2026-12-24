@@ -592,6 +592,36 @@ test("a cold start reads the last committed local range, categories and places w
   assert.equal([...store.values()][0], snapshot);
 });
 
+test("View (0) saves cleared cities without clearing the country column", async () => {
+  const { openPlaceDraft, confirmPlaceDraft, changePlaceDraft, indexPlaces } =
+    loadModule("../lib/locationSelection.ts", {});
+  const { open } = homeStorage();
+  const index = indexPlaces(
+    [
+      { country: "Canada", city: "Toronto" },
+      { country: "South Korea", city: "Daegu" },
+      { country: "Others", city: null },
+    ],
+    "Others",
+  );
+  for (const countries of [[], ["Canada"]]) {
+    const initial = openPlaceDraft({ countries, cities: [] });
+    const cleared = changePlaceDraft(index, initial, "cities");
+    const selection = confirmPlaceDraft(cleared, true, translate);
+    assert.equal(selection.noLocations, true);
+    await open().saveHomeFilters({ ...savedFilters, ...selection }, translate);
+    const restored = await open().readHomeFilters(translate);
+    assert.equal(restored.noLocations, true);
+    const draft = openPlaceDraft(restored);
+    assert.equal(draft.all.countries, !countries.length);
+    assert.deepEqual([...draft.choice.countries], countries);
+    assert.equal(draft.all.cities, false);
+    assert.equal(draft.choice.cities.length, 0);
+    const again = changePlaceDraft(index, draft, "cities");
+    assert.equal(confirmPlaceDraft(again, true, translate).noLocations, false);
+  }
+});
+
 test("rapid changes preserve the final state and distinguish all, none and untagged photos", async () => {
   const { open } = homeStorage();
   const { saveHomeFilters, readHomeFilters } = open();

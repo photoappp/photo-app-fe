@@ -52,6 +52,35 @@ export type PlaceDraft = {
   keepDeselect?: Partial<Record<keyof PlaceChoice, boolean>>;
 };
 
+export function openPlaceDraft(filter: LocationFilterState): PlaceDraft {
+  return {
+    cityMemory: filter.cityMemory,
+    choice: { countries: filter.countries, cities: filter.cities },
+    all: {
+      countries:
+        (!filter.noLocations || !!filter.citiesCleared) &&
+        !filter.countries.length,
+      cities: !filter.noLocations && !filter.cities.length,
+    },
+  };
+}
+
+export function confirmPlaceDraft(
+  draft: PlaceDraft,
+  hasCities: boolean,
+  t: Parameters<typeof describePlaceChoice>[1],
+): Required<LocationFilterState> {
+  const noLocations = emptyPlaceDraft(draft, hasCities);
+  return {
+    ...draft.choice,
+    cityMemory: draft.cityMemory ?? [],
+    noLocations,
+    citiesCleared:
+      noLocations && (draft.all.countries || draft.choice.countries.length > 0),
+    locationLabel: noLocations ? "" : describePlaceChoice(draft.choice, t),
+  };
+}
+
 function changeCountries(
   index: ReturnType<typeof indexPlaces>,
   draft: PlaceDraft,
