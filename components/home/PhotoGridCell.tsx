@@ -195,7 +195,7 @@ export const PhotoGridCell = React.memo(function PhotoGridCell({
   return (
     <Pressable
       style={styles.imageContainer}
-      hitSlop={checked === undefined ? undefined : imageMargin}
+      hitSlop={imageMargin}
       accessibilityRole={checked === undefined ? "button" : "checkbox"}
       accessibilityState={{ checked }}
       onLongPress={

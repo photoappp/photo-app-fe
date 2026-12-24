@@ -62,7 +62,7 @@ export default function ProShop({ back }: { back: () => void }) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={TRANSLATIONS[language].settingsBack}
-          style={s.back}
+          style={({ pressed }) => [s.back, pressed && s.pressed]}
           onPress={back}
         >
           <Image
@@ -147,7 +147,7 @@ export default function ProShop({ back }: { back: () => void }) {
             <Pressable
               accessibilityRole="button"
               disabled={busy}
-              style={s.action}
+              style={({ pressed }) => [s.action, pressed && s.pressed]}
               onPress={proStore.retry}
             >
               <Text style={[s.bold, { color: accent }]}>{t.retry}</Text>
@@ -156,7 +156,7 @@ export default function ProShop({ back }: { back: () => void }) {
           <Pressable
             accessibilityRole="button"
             disabled={busy}
-            style={s.action}
+            style={({ pressed }) => [s.action, pressed && s.pressed]}
             onPress={proStore.restore}
           >
             <Text style={[s.bold, { color: accent }]}>{t.restore}</Text>
@@ -230,5 +230,11 @@ const s = StyleSheet.create({
     justifyContent: "center",
     marginTop: 8,
   },
-  action: { minHeight: 48, paddingHorizontal: 12, justifyContent: "center" },
+  action: {
+    minWidth: 48,
+    minHeight: 48,
+    paddingHorizontal: 12,
+    justifyContent: "center",
+  },
+  pressed: { opacity: 0.6 },
 });

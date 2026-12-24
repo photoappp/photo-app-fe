@@ -34,13 +34,28 @@ const BOX_SIZE = 16;
 const LABEL_GAP = 4;
 const SCREENSHOT_INSET = 10;
 const SCREENSHOT_SPACE = BOX_SIZE + LABEL_GAP + 2 * SCREENSHOT_INSET;
+const SEGMENT_GAP = 2;
+const ROW_PADDING = 4;
+const ROW_BORDER = 1;
 
 export default function MediaKindSegment({ value, onChange, disabled }: Props) {
   const { t, language } = useI18n();
+  const [rowWidth, setRowWidth] = useState(0);
   const [screenshotWidth, setScreenshotWidth] = useState(0);
   const [labelWidth, setLabelWidth] = useState(0);
   const scale = PixelRatio.get();
   const sideMinimum = language === "ja" ? 70 : 76;
+  const screenshotBasis = Math.ceil(labelWidth) + SCREENSHOT_SPACE + 1;
+  const usableWidth =
+    rowWidth -
+    2 * (ROW_PADDING + ROW_BORDER) -
+    (OPTIONS.length - 1) * SEGMENT_GAP;
+  const equalWidth = usableWidth / OPTIONS.length;
+  const middleWidth = Math.max(
+    equalWidth,
+    Math.min(screenshotBasis, usableWidth - 2 * sideMinimum),
+  );
+  const sideWidth = (usableWidth - middleWidth) / 2;
   const availablePixels = (screenshotWidth - SCREENSHOT_SPACE) * scale;
   // React Native Web does not implement adjustsFontSizeToFit.
   const webSize =
@@ -52,7 +67,10 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
       : LABEL_SIZE;
 
   return (
-    <View style={styles.container}>
+    <View
+      style={styles.container}
+      onLayout={(event) => setRowWidth(event.nativeEvent.layout.width)}
+    >
       <Text
         aria-hidden
         numberOfLines={1}
@@ -106,16 +124,17 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
         return (
           <TouchableOpacity
             key={option.value}
+            hitSlop={{ left: SEGMENT_GAP / 2, right: SEGMENT_GAP / 2 }}
             style={[
               styles.segment,
-              isScreenshot
-                ? [
-                    styles.screenshot,
-                    labelWidth > 0 && {
-                      flexBasis: Math.ceil(labelWidth) + SCREENSHOT_SPACE + 1,
-                    },
-                  ]
-                : { flex: 1, minWidth: sideMinimum },
+              {
+                width:
+                  usableWidth > 0
+                    ? isScreenshot
+                      ? middleWidth
+                      : sideWidth
+                    : "33%",
+              },
             ]}
             onLayout={
               isScreenshot
@@ -167,18 +186,17 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
 const styles = StyleSheet.create({
   container: {
     flexDirection: "row",
-    gap: 2,
-    paddingHorizontal: 4,
+    gap: SEGMENT_GAP,
+    paddingHorizontal: ROW_PADDING,
     marginBottom: 12,
     borderRadius: 14,
-    borderWidth: 1,
+    borderWidth: ROW_BORDER,
     borderColor: "#CBD0DC",
     backgroundColor: "#F4F5FA",
   },
   segment: {
     minHeight: Platform.OS === "android" ? 48 : 44,
   },
-  screenshot: { flexShrink: 1, minWidth: 48 },
   screenshotLabel: {
     fontWeight: "bold",
     flexShrink: Platform.OS === "web" ? 0 : 1,

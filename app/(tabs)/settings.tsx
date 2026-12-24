@@ -307,7 +307,7 @@ export default function SimplifiedSettings() {
       case "theme":
         // 테마 토글 (Dark/Light)
         return (
-          <View style={styles.row}>
+          <View style={[styles.row, styles.themeRow]}>
             <Text style={[styles.label, { color: colors.text }]}>
               {item.title}
             </Text>
@@ -507,6 +507,7 @@ export default function SimplifiedSettings() {
         return (
           <FlatList
             data={data}
+            keyboardShouldPersistTaps="handled"
             keyExtractor={(item) => item.id}
             renderItem={renderMainItem}
             ListFooterComponent={
@@ -580,27 +581,16 @@ export default function SimplifiedSettings() {
       >
         <View style={[styles.header, { backgroundColor: "#fff" }]}>
           {/* 뒤로 가기 버튼 */}
-          {showBack ? (
-            <Pressable
-              hitSlop={10}
-              onPress={() => setScreen("main")}
-              style={styles.backBtn}
-            >
-              <Text style={{ fontSize: 16, color: "#000" }}>
-                ‹ {t.settingsBack}
-              </Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              hitSlop={10}
-              onPress={() => router.back()}
-              style={styles.backBtn}
-            >
-              <Text style={{ fontSize: 16, color: "#000" }}>
-                ‹ {t.settingsBack}
-              </Text>
-            </Pressable>
-          )}
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={{ left: 4, right: 4 }}
+            onPress={() => (showBack ? setScreen("main") : router.back())}
+            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
+          >
+            <Text style={{ fontSize: 16, color: "#000" }}>
+              ‹ {t.settingsBack}
+            </Text>
+          </Pressable>
 
           {/* 화면 제목 */}
           <Text
@@ -685,9 +675,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: Platform.OS === "android" ? 8 : 12,
+    paddingHorizontal: 10,
   },
 
   // 헤더 제목 스타일
@@ -704,8 +692,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 2,
-    minWidth: 60,
+    minWidth: 72,
+    paddingHorizontal: 6,
+    minHeight: 48,
   },
+  pressed: { opacity: 0.6 },
 
   // 설정 행 공통 스타일
   row: {
@@ -749,10 +740,15 @@ const styles = StyleSheet.create({
   unit: { fontSize: 14 },
 
   // 토글 버튼 그룹 스타일
+  themeRow: { paddingVertical: 7 },
   toggleGroup: { flexDirection: "row", gap: 8 },
 
   // 토글 버튼 스타일
   toggleBtn: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: "center",
+    justifyContent: "center",
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderWidth: 1,
@@ -795,7 +791,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     flexWrap: "nowrap",
     paddingHorizontal: 15,
-    paddingVertical: 7.5,
+    paddingVertical: 5.5,
     borderTopWidth: 1,
     borderColor: "#ccc",
     alignItems: "center",
@@ -824,8 +820,8 @@ const styles = StyleSheet.create({
   // 링크 영역 스타일
   links: { flexDirection: "row", alignItems: "center", flexShrink: 1 },
   footerLink: {
-    minHeight: 44,
-    minWidth: 44,
+    minHeight: 48,
+    minWidth: 48,
     paddingHorizontal: 8,
     flexShrink: 1,
     alignItems: "center",

@@ -42,6 +42,7 @@ type PendingAccess = {
 };
 
 interface RewardGateContextType {
+  finishShopTransition: () => void;
   locationUnlockedUntil: number;
   showSettingsBanner: boolean;
   requestAccess: (
@@ -110,6 +111,11 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   const [unlockedUntil, setUnlockedUntil] = useState<number | null>(null);
   const [feature, setFeature] = useState<RewardFeatureKey | null>(null);
   const [popupVisible, setPopupVisible] = useState(false);
+  const [shopCover, setShopCover] = useState<{
+    feature: RewardFeatureKey;
+    status: RewardedAdStatus;
+  } | null>(null);
+  const finishShopTransition = useCallback(() => setShopCover(null), []);
   const [adStatus, setAdStatus] = useState<RewardedAdStatus>("preparing");
   const [openTimedOut, setOpenTimedOut] = useState(false);
   const earnedUntil = useRef(0);
@@ -346,6 +352,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
     finishPending(false);
   };
 
+  const status = openTimedOut ? "unavailable" : adStatus;
   const openShop = () => {
     if (
       !pending.current ||
@@ -354,6 +361,9 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
       presentationInFlight.current
     )
       return;
+    // Home aborts its access request on blur. Keep the same popup mounted
+    // until the native stack has covered the gallery, without keeping access pending.
+    setShopCover({ feature: pending.current.feature, status });
     closePopup();
     router.push("/shop");
   };
@@ -371,28 +381,34 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<RewardGateContextType>(
     () => ({
+      finishShopTransition,
       locationUnlockedUntil: owned ? Infinity : (unlockedUntil ?? 0),
       showSettingsBanner: initialCheckComplete && !owned && unlockedUntil === 0,
       requestAccess,
     }),
-    [unlockedUntil, requestAccess, owned, initialCheckComplete],
+    [
+      unlockedUntil,
+      requestAccess,
+      owned,
+      initialCheckComplete,
+      finishShopTransition,
+    ],
   );
 
-  const status = openTimedOut ? "unavailable" : adStatus;
   return (
     <RewardGateContext.Provider value={value}>
       {children}
-      {Platform.OS === "android" && !popupVisible && (
+      {Platform.OS === "android" && !popupVisible && !shopCover && (
         <AndroidAdBackdrop presenting={feature !== null} />
       )}
       <RewardPopup
-        visible={popupVisible}
-        isLocation={feature === "location"}
-        status={status}
+        visible={popupVisible || !!shopCover}
+        isLocation={(shopCover?.feature ?? feature) === "location"}
+        status={shopCover?.status ?? status}
         onRetry={retryAd}
         onWatchAd={watchAd}
         onUpgrade={openShop}
-        onClose={closePopup}
+        onClose={shopCover ? finishShopTransition : closePopup}
       />
     </RewardGateContext.Provider>
   );

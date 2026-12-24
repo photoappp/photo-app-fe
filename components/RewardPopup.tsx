@@ -169,7 +169,7 @@ export default function RewardPopup({
                 ) : null}
               </View>
               <TouchableOpacity
-                activeOpacity={0.9}
+                activeOpacity={0.75}
                 onPress={onWatchAd}
                 disabled={watchDisabled}
                 accessibilityRole="button"

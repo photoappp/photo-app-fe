@@ -216,7 +216,7 @@ export default function PhotoDetailViewer({
         />
         <TouchableOpacity
           onPress={onPressShare}
-          hitSlop={8}
+          style={styles.footerAction}
           accessibilityRole="button"
         >
           <Ionicons name="share-outline" size={24} color="#fff" />
@@ -230,14 +230,14 @@ export default function PhotoDetailViewer({
         {onPressDelete && Platform.OS !== "web" ? (
           <TouchableOpacity
             onPress={onPressDelete}
-            hitSlop={8}
+            style={styles.footerAction}
             accessibilityRole="button"
             accessibilityLabel={t("delete")}
           >
             <Ionicons name="trash-outline" size={24} color="#fff" />
           </TouchableOpacity>
         ) : (
-          <View style={{ width: 24 }} />
+          <View style={styles.footerAction} />
         )}
       </View>
     );
@@ -512,16 +512,18 @@ const styles = StyleSheet.create({
   },
   footer: {
     width: "100%",
-    paddingHorizontal: 28,
+    paddingHorizontal: 16,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-  metaWrap: {
-    flex: 1,
+  footerAction: {
+    width: 48,
+    height: 48,
     alignItems: "center",
-    paddingHorizontal: 12,
+    justifyContent: "center",
   },
+  metaWrap: { flex: 1, alignItems: "center" },
   metaTxt: {
     color: "#fff",
     fontSize: 18,

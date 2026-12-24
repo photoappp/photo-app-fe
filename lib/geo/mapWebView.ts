@@ -24,7 +24,12 @@ export function createMapSource(cartoApiKey: string | undefined) {
           .leaflet-top.leaflet-left {
             top: 4%;
             left: 2%;
-        }
+          }
+          .leaflet-bar.leaflet-control-zoom a {
+            width: 48px;
+            height: 48px;
+            line-height: 48px;
+          }
             // 2026-03-18 custom marker style by yen
             .custom-marker {
               display: flex !important;

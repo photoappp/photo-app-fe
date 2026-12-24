@@ -363,7 +363,7 @@ const styles = StyleSheet.create({
   actions: { flex: 1, flexDirection: "row", gap: 8, maxWidth: 340 },
   action: {
     flex: 1,
-    height: 44,
+    height: Platform.OS === "android" ? 48 : 44,
     paddingHorizontal: 6,
     borderRadius: 14,
     backgroundColor: "#FFFFFF",

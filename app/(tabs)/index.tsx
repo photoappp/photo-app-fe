@@ -4939,7 +4939,7 @@ export default function HomeScreen() {
                   ) : null}
                   <View style={styles.locationSearchModalActions}>
                     <TouchableOpacity
-                      activeOpacity={0.95}
+                      activeOpacity={0.75}
                       onPress={() => void handleLocationSearchConfirm()}
                     >
                       <LinearGradient
@@ -4954,7 +4954,7 @@ export default function HomeScreen() {
                       </LinearGradient>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      activeOpacity={0.9}
+                      activeOpacity={0.75}
                       onPress={handleLocationSearchDecline}
                     >
                       <LinearGradient
@@ -5018,7 +5018,7 @@ export default function HomeScreen() {
                     {t(locationSearchPhaseText)}
                   </Text>
                   <TouchableOpacity
-                    activeOpacity={0.95}
+                    activeOpacity={0.75}
                     onPress={handleLocationSearchCancel}
                   >
                     <LinearGradient

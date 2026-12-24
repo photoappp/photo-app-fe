@@ -323,9 +323,9 @@ const styles = StyleSheet.create({
     color: ink,
   },
   close: {
-    height: 44,
-    width: 44,
-    borderRadius: 22,
+    height: 48,
+    width: 48,
+    borderRadius: 24,
     backgroundColor: "#f6f6f5",
     justifyContent: "center",
     alignItems: "center",

@@ -111,7 +111,10 @@ export function FilterSheet({
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>{title}</Text>
               <Pressable
-                style={styles.sheetClose}
+                style={({ pressed }) => [
+                  styles.sheetClose,
+                  pressed && styles.closePressed,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel={closeLabel}
                 onPress={() => onClose("header")}
@@ -150,6 +153,7 @@ export function FilterButton({
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected }}
+      hitSlop={{ left: 4, right: 4, top: 0, bottom: 0 }}
       onPress={onPress}
       style={styles.pairedBtn}
     >
@@ -321,6 +325,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  closePressed: { opacity: 0.6 },
   sheetRow: { flexDirection: "row", gap: 10 },
   pairedBtn: { flex: 1, minWidth: 0, borderRadius: 15 },
   presetTxt: {

@@ -125,7 +125,7 @@ export function LanguageProvider({
           {translateText(state.noticeLanguage, "languageLoadFailed")}
         </Text>
         <Pressable
-          style={styles.button}
+          style={({ pressed }) => [styles.button, pressed && styles.pressed]}
           accessibilityRole="button"
           onPress={() => {
             try {
@@ -184,6 +184,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
   },
   errorText: { color: "#273247", fontSize: 17, textAlign: "center" },
+  pressed: { opacity: 0.7 },
   button: {
     minHeight: 48,
     justifyContent: "center",
