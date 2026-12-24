@@ -1,3 +1,26 @@
+diff --git a/node_modules/react-native-google-mobile-ads/android/app-json.gradle b/node_modules/react-native-google-mobile-ads/android/app-json.gradle
+--- a/node_modules/react-native-google-mobile-ads/android/app-json.gradle
++++ b/node_modules/react-native-google-mobile-ads/android/app-json.gradle
+@@ -28,6 +28,19 @@
+     rootProject.logger.warn ignored.toString()
+   }
+ 
++  // PicQly uses the Expo plugin as the single source of the native app ID.
++  def entries = json?.expo?.plugins?.findAll { it instanceof List && it[0] == jsonRoot }
++  def expoId = entries?.size() == 1 ? entries[0][1]?.androidAppId : null
++  if (!(expoId instanceof String) || !(expoId ==~ /ca-app-pub-[0-9]{16}~[0-9]{10}/)) {
++    throw new GradleException("Expected one valid Expo AdMob androidAppId in app.json.")
++  }
++  def nativeConfig = json[jsonRoot] ?: [:]
++  if (nativeConfig.containsKey("android_app_id") && nativeConfig.android_app_id != expoId) {
++    throw new GradleException("Native and Expo AdMob Android app IDs disagree.")
++  }
++  nativeConfig.android_app_id = expoId
++  json[jsonRoot] = nativeConfig
++
+   if (json && json[jsonRoot]) {
+     String jsonStr = JsonOutput.toJson(JsonOutput.toJson(json[jsonRoot]))
+ 
 diff --git a/node_modules/react-native-google-mobile-ads/android/src/main/java/io/invertase/googlemobileads/ReactNativeGoogleMobileAdsFullScreenAdModule.kt b/node_modules/react-native-google-mobile-ads/android/src/main/java/io/invertase/googlemobileads/ReactNativeGoogleMobileAdsFullScreenAdModule.kt
 --- a/node_modules/react-native-google-mobile-ads/android/src/main/java/io/invertase/googlemobileads/ReactNativeGoogleMobileAdsFullScreenAdModule.kt
 +++ b/node_modules/react-native-google-mobile-ads/android/src/main/java/io/invertase/googlemobileads/ReactNativeGoogleMobileAdsFullScreenAdModule.kt

@@ -171,7 +171,7 @@ For the two-hour reward, `OPENED` records demand for the next ad but defers load
 
 Only an earned callback grants access. Closing removes the presentation listeners while retaining the original show's one-shot reward listener for late delivery. `[RewardedAd]` diagnostics correlate attempt and show IDs with load and presentation timings, deferred requests, discarded inventory and late rewards.
 
-The Android bridge patch for `react-native-google-mobile-ads` 16.3.3 forwards confirmed show failures. The patch and the `expo-network` dependency require a new native build on the applicable platforms.
+The Android patch for `react-native-google-mobile-ads` 16.3.3 forwards confirmed show failures and reads the Expo plugin's `androidAppId` from `app.json` into the library's native `android_app_id` setting. Keep the ID in the Expo plugin only. A missing, malformed or conflicting ID stops configuration. After upgrading the library, check the Gradle configuration log and packaged manifest separately. Native changes require a new build.
 
 After the UMP privacy form closes, an eligible replacement load can resume once any invalidated SDK load has reported its result. Previously exhausted load cycles still require manual recovery. Android's Expo config plugin reapplies navigation-bar hiding on activity resume and window focus, including discoverable app dialog windows on Android 10 and later. The SDK's immersive option handles the separate rewarded ad activity. These window changes require a new Android build. Dialog visibility on older Android versions and transitions in both navigation modes still need device verification.
 
