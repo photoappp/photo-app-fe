@@ -31,6 +31,10 @@ npx tsc --noEmit --noUnusedLocals --noUnusedParameters
 npm test
 ```
 
+After changing dependencies, also run `npx expo install --check`, `npx expo-doctor` and `python scripts/verify-ios-config.py`. On macOS, use `python3` if needed. Compare the versions in `constants/settings.ts` with the resolved versions in `package-lock.json` and check that each patch filename matches its installed package.
+
+The cleanup review at `369e498` found no unused files, resources or APIs that could be safely removed. TypeScript with unused-symbol checks, Expo lint, Prettier and all 89 Node tests passed. These checks did not include a new Android build or device testing.
+
 `npm run format:check` checks without writing. `npm run format` applies the pinned Prettier 3.6.2 rules in `.prettierrc.json`. Both use the same file patterns in `package.json`. They cover JS, CJS, TS and TSX source files in the root and selected source directories, plus `app.json`, `eas.json`, `firebase.json`, `package.json` and `tsconfig.json`. Native projects, geographic JSON data, lockfiles, generated `expo-env.d.ts` and build outputs are outside this scope.
 
 ## Configuration
@@ -236,13 +240,15 @@ Android 1.0.9 (45) is configured in `app.json`. On December 24, 2026, Play Conso
 
 The local 1.0.9 (45) release pair from `8cfe42e` has SHA-256 prefixes `8796d747` (APK) and `73387873` (AAB). Both predate the tablet category width fix, the reward popup transition change and the expanded touch targets. The S3 width measurements below cover only the tablet fix.
 
+The December 24 rebuild from `a16fe96` includes all three changes. The APK (`a79343f8`) and AAB (`6b958e1d`) passed local artifact verification with production ads and the two-hour reward. Both predate the shared dependency updates in `369e498`. Rebuild Android to include those updates. The separate iOS SDK 27.2 verification did not validate Android runtime behavior.
+
 On December 21, 2026, Play reported High DEX optimization, R8 Full Mode, optimized resource shrinking and 12 MB of uncompressed DEX for build 43. The R8 and edge-to-edge recommendations still named 1.0.6 (42). Check for recommendations specific to 43 after rollout.
 
 For build 43, Play's automated checks finished with nine changes ready for review, covering one full production rollout and eight localized full descriptions. All 12 app content declarations were complete. Managed publishing was off. The December 22 console check confirmed full rollout of build 43. Build 44 was not yet listed.
 
 The local Android 1.0.8 (44) release pair from `e8e34dd` uses production AdMob, Google UMP and a two-hour reward. The AAB (SHA-256 prefix `65713093`) targets SDK 36 and declares Play Billing. Both artifacts predate the Shop safe-area fix described below.
 
-The later Android 1.0.8 (44) release from `b5f83cf` includes the Shop and Android map Back fixes and separates QA and production ad caches. Its verified release APK (`82cad59d`) and AAB (`24541a92`) use live ads and a two-hour reward. The subsequent photo selection, filter wheel and thumbnail changes were tested in working-tree QA builds. Those changes require a new release build for distribution.
+The later Android 1.0.8 (44) release from `b5f83cf` includes the Shop and Android map Back fixes and separates QA and production ad caches. Its verified release APK (`82cad59d`) and AAB (`24541a92`) use live ads and a two-hour reward. The subsequent photo selection, filter wheel and thumbnail changes were tested in working-tree QA builds and included in the locally verified release pair from `8ae1607` (APK `7a2c4ee5`, AAB `5d866a4a`).
 
 Release notes and descriptions cover en-US, de-DE, es-ES, fr-FR, ja-JP, ko-KR, zh-CN and zh-TW. German is a store listing language only. The descriptions explain date and time searches, location filters, map groups, selection of visible photos, deletion of originals, the two-hour banner-free reward and permanent Pro access with purchase restoration. All eight descriptions were verified after saving. App names and short descriptions were unchanged.
 
@@ -258,7 +264,7 @@ The iOS photo library prompt explains date, time and location searches, map view
 
 The EAS pre-install hook runs `scripts/check-store-ads.cjs`. The unused local version migration script and its pending flag were removed. Registering a TestFlight build does not change the Android version in `app.json`.
 
-PicQly uses Expo SDK 54 with React Native 0.81.5. Run `npx expo install --check` and `npx expo-doctor` after dependency changes. The checked-in iOS target is maintained manually, while Android uses prebuild. The generic Expo Doctor warning for unsynchronized native folders is disabled. Run `python scripts/verify-ios-config.py` alongside Doctor. EAS runs this check before iOS dependency installation. It compares bundle and Firebase identifiers, device family, phone orientation, appearance, scheme, architecture, frameworks, AdMob and permission settings. Review native assets, iPad orientations and plugin changes separately. Do not regenerate the iOS project to clear a warning.
+PicQly uses Expo SDK 54 with React Native 0.81.5. The checked-in iOS target is maintained manually, while Android uses prebuild. The generic Expo Doctor warning for unsynchronized native folders is disabled. EAS runs the separate [native configuration check](#local-checks) before iOS dependency installation. It compares bundle and Firebase identifiers, device family, phone orientation, appearance, scheme, architecture, frameworks, AdMob and permission settings. Review native assets, iPad orientations and plugin changes separately. Do not regenerate the iOS project to clear a warning.
 
 The production, store and TestFlight iOS profiles select `macos-tahoe-26.6-xcode-27.2`. Check the inherited image with `python scripts/verify-apple-sdk.py image testflight` and confirm the actual runner and exported IPA separately. Changing the image leaves existing TestFlight builds unchanged.
 
