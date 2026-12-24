@@ -1,4 +1,18 @@
 gradle.beforeProject { project ->
+    // AGP can invoke Ninja directly. Limit its pool independently of Gradle workers.
+    ['com.android.application', 'com.android.library'].each { pluginId ->
+        project.pluginManager.withPlugin(pluginId) {
+            project.androidComponents.finalizeDsl { dsl ->
+                if (project.path == ':app' || dsl.externalNativeBuild.cmake.path != null) {
+                    dsl.defaultConfig.externalNativeBuild.cmake.arguments.addAll([
+                        '-DCMAKE_JOB_POOLS:STRING=picqly_native=2',
+                        '-DCMAKE_JOB_POOL_COMPILE:STRING=picqly_native',
+                        '-DCMAKE_JOB_POOL_LINK:STRING=picqly_native'
+                    ])
+                }
+            }
+        }
+    }
     if (project.path != ':app') return
     project.pluginManager.withPlugin('com.android.application') {
         def qa = System.getenv('EXPO_PUBLIC_PICQLY_QA_APK') == 'true'
@@ -29,6 +43,7 @@ gradle.beforeProject { project ->
         }
         // A QA bundle must never be reused for a live-ad build or vice versa.
         project.tasks.matching { it.name == 'createBundleReleaseJsAndAssets' }.configureEach {
+            inputs.property('picqlyPreparation', System.getenv('PICQLY_PREP_INPUTS') ?: '')
             inputs.property('picqlyLocalAds', qa ? 'qa-test' : 'live')
             inputs.property('picqlyAndroidBanner', System.getenv('EXPO_PUBLIC_ADMOB_ANDROID_BANNER_ID') ?: '')
             inputs.property('picqlyAndroidRewarded', System.getenv('EXPO_PUBLIC_ADMOB_ANDROID_REWARDED_ID') ?: '')
@@ -42,5 +57,30 @@ gradle.beforeProject { project ->
                 previousFonts.files.each { font -> java.nio.file.Files.delete(font.toPath()) }
             }
         }
+    }
+}
+
+// Keep task timings local. No command lines, credentials or environment dumps.
+def reportDir = System.getenv('PICQLY_BUILD_REPORT_DIR')
+if (reportDir && gradle.parent == null) {
+    def starts = new java.util.concurrent.ConcurrentHashMap()
+    def tasks = new java.util.concurrent.ConcurrentLinkedQueue()
+    gradle.taskGraph.beforeTask { task -> starts.put(task.path, System.nanoTime()) }
+    gradle.taskGraph.afterTask { task, state ->
+        def start = starts.remove(task.path)
+        if (start != null) {
+            def outcome = state.failure ? 'FAILED' : (state.skipMessage ?: 'EXECUTED')
+            tasks.add([path: task.path, outcome: outcome,
+                       ms: (System.nanoTime() - start).intdiv(1000000L)])
+        }
+    }
+    gradle.buildFinished {
+        def jvm = java.lang.management.ManagementFactory.runtimeMXBean
+        def ranked = tasks.toList().sort { a, b -> b.ms <=> a.ms }
+        def report = [daemonPid: jvm.pid, daemonStarted: jvm.startTime,
+                      workers: gradle.startParameter.maxWorkerCount,
+                      cacheEnabled: gradle.startParameter.buildCacheEnabled,
+                      outcomes: ranked.countBy { it.outcome }, tasks: ranked]
+        new File(reportDir, 'gradle-tasks.json').setText(groovy.json.JsonOutput.toJson(report), 'UTF-8')
     }
 }

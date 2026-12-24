@@ -1,6 +1,21 @@
-const { withAppBuildGradle } = require("expo/config-plugins");
+const {
+  withAppBuildGradle,
+  withGradleProperties,
+} = require("expo/config-plugins");
 
 module.exports = function withAndroidReleaseOptimization(config) {
+  config = withGradleProperties(config, (mod) => {
+    const settings = {
+      "org.gradle.caching": "true",
+      "org.gradle.jvmargs": "-Xmx2048m -XX:MaxMetaspaceSize=768m",
+    };
+    for (const [key, value] of Object.entries(settings)) {
+      const rows = mod.modResults.filter((row) => row.key === key);
+      if (!rows.length) mod.modResults.push({ type: "property", key, value });
+      for (const row of rows) row.value = value;
+    }
+    return mod;
+  });
   return withAppBuildGradle(config, (mod) => {
     const gradle = mod.modResults;
     const defaults =

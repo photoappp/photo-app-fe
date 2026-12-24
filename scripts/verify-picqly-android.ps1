@@ -160,6 +160,12 @@ function Read-R8Metrics($Zip) {
 
 $artifacts = [ordered]@{}
 $timer = [Diagnostics.Stopwatch]::StartNew()
+$copyTimer = [Diagnostics.Stopwatch]::new()
+function Copy-AndroidExport([string]$LiteralPath, [string]$Destination) {
+    $copyTimer.Start()
+    try { Copy-Item -LiteralPath $LiteralPath -Destination $Destination }
+    finally { $copyTimer.Stop() }
+}
 $mapping = 'android/app/build/outputs/mapping/release/mapping.txt'
 $archivedMapping = Join-Path $OutputDir 'mapping.txt'
 $baseName = 'PicQlyV' + $Record.versionName.Replace('.', '')
@@ -167,12 +173,12 @@ if ($qa) { $baseName += '-QA' }
 $sourceMap = 'android/app/build/generated/sourcemaps/react/release/index.android.bundle.map'
 if (-not (Test-Path -LiteralPath $sourceMap -PathType Leaf)) { throw 'Missing matching Hermes source map.' }
 $savedSourceMap = Join-Path $OutputDir 'index.android.bundle.map'
-Copy-Item -LiteralPath $sourceMap -Destination $savedSourceMap
+Copy-AndroidExport -LiteralPath $sourceMap -Destination $savedSourceMap
 $Record.hermesSourceMapSha256 = (Get-FileHash -LiteralPath $savedSourceMap -Algorithm SHA256).Hash
 $symbols = 'android/app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip'
 if (Test-Path -LiteralPath $symbols -PathType Leaf) {
     $savedSymbols = Join-Path $OutputDir 'native-debug-symbols.zip'
-    Copy-Item -LiteralPath $symbols -Destination $savedSymbols
+    Copy-AndroidExport -LiteralPath $symbols -Destination $savedSymbols
     $Record.nativeDebugSymbolsSha256 = (Get-FileHash -LiteralPath $savedSymbols -Algorithm SHA256).Hash
 }
 $configuration = 'android/app/build/outputs/mapping/release/configuration.txt'
@@ -180,11 +186,11 @@ if (!(Select-String -LiteralPath $configuration -SimpleMatch 'proguard-android-o
     (Select-String -LiteralPath $configuration -Pattern '^\s*-(dontoptimize|dontshrink|dontobfuscate)\b' -Quiet)) {
     throw 'Unexpected merged R8 rules for the release variant.'
 }
-Copy-Item -LiteralPath $configuration -Destination (Join-Path $OutputDir 'configuration.txt')
+Copy-AndroidExport -LiteralPath $configuration -Destination (Join-Path $OutputDir 'configuration.txt')
 if (-not (Select-String -LiteralPath $mapping -Pattern '^\S+ -> \S+:$' -Quiet)) {
     throw 'The release mapping is missing class records.'
 }
-Copy-Item -LiteralPath $mapping -Destination $archivedMapping
+Copy-AndroidExport -LiteralPath $mapping -Destination $archivedMapping
 $Record.mappingSha256 = (Get-FileHash -LiteralPath $archivedMapping -Algorithm SHA256).Hash
 # R8 can inline the two UMP calls into the RN bridge and remove the facade.
 # Require the mapped bridge and consent type in DEX, plus proof of the call sites.
@@ -266,7 +272,7 @@ foreach ($format in 'apk', 'aab') {
         $abiCounts = Assert-Payload $zip $umpClasses
     } finally { $zip.Dispose() }
     $destination = Join-Path $OutputDir "$baseName.$format"
-    Copy-Item -LiteralPath $native -Destination $destination
+    Copy-AndroidExport -LiteralPath $native -Destination $destination
     [IO.File]::SetLastWriteTimeUtc($destination, [DateTime]::UtcNow)
     $exported = Get-Item -LiteralPath $destination
     $sha256 = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
@@ -281,6 +287,7 @@ foreach ($format in 'apk', 'aab') {
 }
 $Record.artifacts = $artifacts
 $Record.artifactVerification = 'passed'
+$Record.exportCopySeconds = [math]::Round($copyTimer.Elapsed.TotalSeconds, 3)
 $Record.verificationAndExportSeconds = [math]::Round($timer.Elapsed.TotalSeconds, 2)
 $Record | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $OutputDir 'build-verification.json')
 Write-Output "Verified Android artifacts: $OutputDir"
