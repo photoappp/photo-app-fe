@@ -67,6 +67,7 @@ export default function LocationSelector(props: Props) {
   const [edited, setEdited] = useState<PlaceDraft | null>(null);
   const initial = useMemo<PlaceDraft>(
     () => ({
+      cityMemory: locationSelection.cityMemory,
       choice: {
         countries: locationSelection.countries,
         cities: locationSelection.cities,
@@ -107,8 +108,8 @@ export default function LocationSelector(props: Props) {
     [visible, fallback, availablePlaces, noLocation],
   );
   const cities = useMemo(
-    () => citiesFor(index, draft.countries),
-    [index, draft.countries],
+    () => citiesFor(index, draft.countries, allChecked.countries),
+    [index, draft.countries, allChecked.countries],
   );
   const empty = emptyPlaceDraft(current, cities.length > 0);
   const noLocations =
@@ -151,6 +152,7 @@ export default function LocationSelector(props: Props) {
       const { countries, cities } = draft;
       incrementLocationFilter();
       props.onSelectionChange({
+        cityMemory: current.cityMemory ?? [],
         countries,
         cities,
         noLocations,

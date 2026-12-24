@@ -40,6 +40,11 @@ export function saveHomeFilters(filter: FilterState, t: Translate) {
         : { code: countryCodeForDisplayName(name), name },
     ),
     cities,
+    cityMemory: filter.cityMemory?.map(([name, selected]) => ({
+      name,
+      code: countryCodeForDisplayName(name),
+      selected,
+    })),
     noLocations: !!noLocations,
   });
   pending = pending
@@ -90,7 +95,31 @@ export async function readHomeFilters(
         : entry.name;
     },
   );
+  const cityMemory: NonNullable<FilterState["cityMemory"]> = [];
+  if (data.cityMemory !== undefined) {
+    if (!Array.isArray(data.cityMemory)) throw new Error("Invalid city memory");
+    for (const entry of data.cityMemory) {
+      if (
+        typeof entry?.name !== "string" ||
+        !entry.name ||
+        (entry.code !== null && typeof entry.code !== "string") ||
+        (entry.selected !== null &&
+          (!Array.isArray(entry.selected) ||
+            !entry.selected.every(
+              (city: unknown) => typeof city === "string" && city.length,
+            )))
+      )
+        throw new Error("Invalid saved city selection");
+      cityMemory.push([
+        entry.code
+          ? (countryDisplayName(entry.code) ?? entry.name)
+          : entry.name,
+        entry.selected,
+      ]);
+    }
+  }
   return {
+    cityMemory,
     dateStart,
     dateEnd,
     timeStart,

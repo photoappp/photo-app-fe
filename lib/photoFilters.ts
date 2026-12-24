@@ -12,6 +12,8 @@ export type DateTimeFilterState = {
 export type LocationFilterState = {
   countries: string[];
   cities: string[];
+  // Only hidden countries. null means all cities, [] means none.
+  cityMemory?: [string, string[] | null][];
   locationLabel?: string;
   noLocations?: boolean;
 };

@@ -3383,7 +3383,11 @@ export default function HomeScreen() {
         areSelectionListsEqual(prev.cities, nextCities);
       const labelUnchanged = prev.locationLabel === nextLocationLabel;
 
-      if (valueUnchanged && labelUnchanged) {
+      if (
+        valueUnchanged &&
+        labelUnchanged &&
+        prev.cityMemory === selections.cityMemory
+      ) {
         void saveHomeFilters(prev, t);
         console.log("[Filter] unchanged", {
           type: "location",
@@ -3398,6 +3402,7 @@ export default function HomeScreen() {
         cities: nextCities,
         locationLabel: nextLocationLabel,
         noLocations: selections.noLocations,
+        cityMemory: selections.cityMemory,
       };
 
       if (valueUnchanged) {

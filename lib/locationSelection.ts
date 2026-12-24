@@ -2,7 +2,6 @@ import type { LocationFilterState } from "./photoFilters";
 
 export type PlaceChoice = Pick<LocationFilterState, "countries" | "cities">;
 export type PlaceOption = { country: string; city: string | null };
-export const unrestricted: PlaceChoice = { countries: [], cities: [] };
 
 export function describePlaceChoice(
   { countries, cities }: PlaceChoice,
@@ -37,38 +36,71 @@ export function indexPlaces(places: PlaceOption[], noLocation: string) {
 export function citiesFor(
   index: ReturnType<typeof indexPlaces>,
   countries: string[],
+  allCountries = false,
 ) {
   const cities = new Set<string>();
-  for (const country of countries.length ? countries : index.countries) {
+  for (const country of allCountries ? index.countries : countries) {
     index.byCountry.get(country)?.forEach((city) => cities.add(city));
   }
   return [...cities].sort();
 }
 
-// Empty arrays mean unrestricted, just as in the photo and map queries.
-export function togglePlace(
-  index: ReturnType<typeof indexPlaces>,
-  choice: PlaceChoice,
-  axis: keyof PlaceChoice,
-  value: string,
-): PlaceChoice {
-  const prev = choice[axis];
-  const next = prev.includes(value)
-    ? prev.filter((v) => v !== value)
-    : [...prev, value].sort();
-  if (axis === "cities") return { ...choice, cities: next };
-  const allowed = new Set(citiesFor(index, next));
-  return {
-    countries: next,
-    cities: choice.cities.filter((city) => allowed.has(city)),
-  };
-}
-
 export type PlaceDraft = {
+  cityMemory?: LocationFilterState["cityMemory"];
   choice: PlaceChoice;
   all: Record<keyof PlaceChoice, boolean>;
   keepDeselect?: Partial<Record<keyof PlaceChoice, boolean>>;
 };
+
+function changeCountries(
+  index: ReturnType<typeof indexPlaces>,
+  draft: PlaceDraft,
+  countries: string[],
+  allCountries: boolean,
+  keepDeselect: boolean,
+): PlaceDraft {
+  const before = new Set(
+    draft.all.countries ? index.countries : draft.choice.countries,
+  );
+  const after = new Set(allCountries ? index.countries : countries);
+  const memory = new Map(draft.cityMemory);
+  const checked = new Set(draft.choice.cities);
+  const selected = new Set<string>();
+  for (const country of before) {
+    const options = index.byCountry.get(country);
+    if (after.has(country) || !options?.size) continue;
+    memory.set(
+      country,
+      draft.all.cities
+        ? null
+        : [...options].filter((city) => checked.has(city)),
+    );
+  }
+  let allCities = draft.all.cities;
+  for (const country of after) {
+    const saved = memory.get(country);
+    const options = index.byCountry.get(country);
+    if (!options?.size) continue;
+    if (saved !== undefined) memory.delete(country);
+    const useAll = saved === undefined ? draft.all.cities : saved === null;
+    if (useAll) {
+      for (const city of options) selected.add(city);
+    } else {
+      allCities = false;
+      const wanted = saved ? new Set(saved) : checked;
+      for (const city of options) if (wanted.has(city)) selected.add(city);
+    }
+  }
+  return {
+    cityMemory: [...memory],
+    choice: { countries, cities: allCities ? [] : [...selected].sort() },
+    all: { countries: allCountries, cities: allCities },
+    keepDeselect: {
+      countries: keepDeselect,
+      cities: !!draft.keepDeselect?.cities && selected.size > 0,
+    },
+  };
+}
 
 export function canDeselectAll(
   values: string[],
@@ -101,35 +133,38 @@ export function changePlaceDraft(
     const values =
       axis === "countries"
         ? index.countries
-        : citiesFor(index, choice.countries);
+        : citiesFor(index, choice.countries, all.countries);
+    if (!values.length) return draft;
+    const selectAll = !canDeselectAll(values, draft, axis);
+    if (axis === "countries") {
+      return changeCountries(index, draft, [], selectAll, false);
+    }
     return {
-      choice: { ...choice, [axis]: unrestricted[axis] },
-      all: { ...all, [axis]: !canDeselectAll(values, draft, axis) },
+      cityMemory: draft.cityMemory,
+      choice: { ...choice, cities: [] },
+      all: { ...all, [axis]: selectAll },
       keepDeselect: { ...draft.keepDeselect, [axis]: false },
     };
   }
 
   // Expand only the edited column. The other column can still follow new entries.
-  const previous = all[axis]
-    ? {
-        ...choice,
-        [axis]:
-          axis === "countries"
-            ? index.countries
-            : citiesFor(index, choice.countries),
-      }
-    : choice;
-  const next = togglePlace(index, previous, axis, value);
-  // Keep the clear action available without treating unchecked items as selected.
-  const keepDeselect = {
-    ...draft.keepDeselect,
-    [axis]:
-      next[axis].length > 0 && (all[axis] || !!draft.keepDeselect?.[axis]),
-  };
-  if (!next.cities.length) keepDeselect.cities = false;
+  const previous = !all[axis]
+    ? choice[axis]
+    : axis === "countries"
+      ? index.countries
+      : citiesFor(index, choice.countries, all.countries);
+  const next = previous.includes(value)
+    ? previous.filter((item) => item !== value)
+    : [...previous, value].sort();
+  const keepDeselect =
+    next.length > 0 && (all[axis] || !!draft.keepDeselect?.[axis]);
+  if (axis === "countries") {
+    return changeCountries(index, draft, next, false, keepDeselect);
+  }
   return {
-    choice: next,
-    keepDeselect,
-    all: { ...all, [axis]: false },
+    ...draft,
+    choice: { ...choice, cities: next },
+    keepDeselect: { ...draft.keepDeselect, cities: keepDeselect },
+    all: { ...all, cities: false },
   };
 }

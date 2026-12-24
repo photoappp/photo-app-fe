@@ -77,11 +77,16 @@ test("Android build keeps shared release tasks, signing and verification", () =>
     ":app:assembleRelease",
     ":app:bundleRelease",
     "--build-cache",
-    "--max-workers=2",
+    "Start-SunnyAndroidSession",
+    "--max-workers=$($sunnySession.Workers)",
+    "Stop-SunnyAndroidSession",
     "verify-picqly-android.ps1",
     "ReleaseMutex()",
   ])
     assert.ok(wrapper.includes(token), token);
+  const optimizer = fs.readFileSync("scripts/android-optimizer.ps1", "utf8");
+  assert.match(optimizer, /\$workers = \[Math\]::Min\(2,/);
+  assert.match(optimizer, /if \(\$free -lt 6GB\) \{ \$workers = 1 \}/);
   assert.doesNotMatch(
     wrapper,
     /--clean|--rerun-tasks|reactNativeArchitectures/,

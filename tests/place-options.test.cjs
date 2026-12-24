@@ -252,7 +252,7 @@ for (const platform of ["android", "ios"])
   );
 
 test("country selections narrow the city list and removing a country drops only invalid cities", () => {
-  const { indexPlaces, togglePlace, unrestricted, citiesFor } = loadModule(
+  const { indexPlaces, changePlaceDraft, citiesFor } = loadModule(
     "../lib/locationSelection.ts",
     {},
   );
@@ -266,18 +266,27 @@ test("country selections narrow the city list and removing a country drops only 
     "None",
   );
   assert.equal(index.countries.join(","), "Canada,Japan,None");
-  const select = (choice, axis, v) => togglePlace(index, choice, axis, v);
-  let choice = select(unrestricted, "countries", "Canada");
-  assert.equal(citiesFor(index, choice.countries).join(","), "Toronto");
-  choice = select(choice, "countries", "Japan");
-  choice = select(choice, "cities", "Tokyo");
-  choice = select(choice, "cities", "Toronto");
-  choice = select(choice, "countries", "Japan");
-  assert.equal(choice.cities.join(","), "Toronto");
-  choice = select(choice, "cities", "Toronto");
-  assert.equal(choice.cities.length, 0);
-  assert.equal(choice.countries.join(","), "Canada");
-  assert.deepEqual(select(choice, "countries", "Canada"), unrestricted);
+  let draft = {
+    choice: { countries: [], cities: [] },
+    all: { countries: false, cities: false },
+  };
+  const select = (axis, value) => {
+    draft = changePlaceDraft(index, draft, axis, value);
+  };
+  select("countries", "Canada");
+  assert.equal(citiesFor(index, draft.choice.countries).join(","), "Toronto");
+  select("countries", "Japan");
+  select("cities", "Tokyo");
+  select("cities", "Toronto");
+  select("countries", "Japan");
+  assert.equal(draft.choice.cities.join(","), "Toronto");
+  select("cities", "Toronto");
+  assert.equal(draft.choice.cities.length, 0);
+  assert.equal(draft.choice.countries.join(","), "Canada");
+  select("countries", "Canada");
+  assert.equal(draft.choice.countries.length + draft.choice.cities.length, 0);
+  select("countries", "Japan");
+  assert.equal(draft.choice.cities.join(","), "Tokyo");
 });
 
 test("location preview counts all matching photos beyond a page and agrees with search", async () => {
@@ -365,6 +374,39 @@ test("date and time previews resolve reversed days and overnight changes exactly
   }
 });
 
+test("cities follow checked countries including the last deselection", () => {
+  const { indexPlaces, changePlaceDraft, citiesFor, emptyPlaceDraft } =
+    loadModule("../lib/locationSelection.ts", {});
+  const index = indexPlaces(
+    [
+      { country: "Canada", city: "Toronto" },
+      { country: "South Korea", city: "Daegu" },
+      { country: "Others", city: null },
+    ],
+    "Others",
+  );
+  const all = {
+    choice: { countries: [], cities: [] },
+    all: { countries: true, cities: true },
+  };
+  const toggle = (draft, country) =>
+    changePlaceDraft(index, draft, "countries", country);
+  const visible = (draft) =>
+    citiesFor(index, draft.choice.countries, draft.all.countries).join();
+  const both = toggle(all, "Others");
+  assert.equal(visible(both), "Daegu,Toronto");
+  const canada = toggle(both, "South Korea");
+  assert.equal(visible(canada), "Toronto");
+  const none = toggle(canada, "Canada");
+  assert.equal(visible(none), "");
+  assert.equal(emptyPlaceDraft(none, false), true);
+  const others = toggle(none, "Others");
+  assert.equal(visible(others), "");
+  assert.equal(emptyPlaceDraft(others, false), false);
+  assert.equal(visible(toggle(all)), "");
+  assert.equal(visible(toggle(none)), "Daegu,Toronto");
+});
+
 test("the two All buttons change only their own column and follow the country scope", () => {
   const {
     indexPlaces,
@@ -403,7 +445,7 @@ test("the two All buttons change only their own column and follow the country sc
   assert.equal(both.choice.countries.length + both.choice.cities.length, 0);
   for (const axis of ["countries", "cities"]) {
     const values =
-      axis === "countries" ? index.countries : citiesFor(index, []);
+      axis === "countries" ? index.countries : citiesFor(index, [], true);
     const partialSelection = changePlaceDraft(index, both, axis, values[0]);
     assert.equal(canDeselectAll(values, partialSelection, axis), true);
     assert.equal(partialSelection.choice[axis].includes(values[0]), false);
@@ -418,7 +460,7 @@ test("the two All buttons change only their own column and follow the country sc
     assert.equal(emptyPlaceDraft(none, true), true);
     assert.equal(
       canDeselectAll(
-        axis === "countries" ? index.countries : citiesFor(index, []),
+        axis === "countries" ? index.countries : citiesFor(index, [], true),
         none,
         axis,
       ),
@@ -442,6 +484,59 @@ test("the two All buttons change only their own column and follow the country sc
   const fewer = changePlaceDraft(index, both, "countries", "Japan");
   assert.ok(fewer.all.cities && !fewer.all.countries);
   assert.equal(fewer.choice.countries.join(), "Canada,Others");
+});
+
+test("Canada remembers individual cities and later Select All across country toggles and restarts", async () => {
+  const { indexPlaces, changePlaceDraft, citiesFor } = loadModule(
+    "../lib/locationSelection.ts",
+    {},
+  );
+  const index = indexPlaces(
+    [
+      { country: "Canada", city: "Toronto" },
+      { country: "Canada", city: "Vancouver" },
+      { country: "South Korea", city: "Daegu" },
+    ],
+    "Others",
+  );
+  const toggle = (draft, country) =>
+    changePlaceDraft(index, draft, "countries", country);
+  const checked = (draft) =>
+    (draft.all.cities
+      ? citiesFor(index, draft.choice.countries, draft.all.countries)
+      : draft.choice.cities
+    ).join();
+  const all = {
+    choice: { countries: [], cities: [] },
+    all: { countries: true, cities: true },
+  };
+  const canada = toggle(all, "South Korea");
+  const toronto = changePlaceDraft(index, canada, "cities", "Vancouver");
+  const hidden = toggle(toronto, "Canada");
+  assert.equal(checked(hidden), "");
+  assert.equal(checked(toggle(hidden, "Canada")), "Toronto");
+  const restored = toggle(hidden);
+  assert.equal(checked(restored), "Daegu,Toronto");
+  const both = changePlaceDraft(index, restored, "cities");
+  assert.equal(checked(toggle(toggle(both))), "Daegu,Toronto,Vancouver");
+  const { open } = homeStorage();
+  await open().saveHomeFilters(
+    {
+      ...savedFilters,
+      ...hidden.choice,
+      noLocations: true,
+      cityMemory: hidden.cityMemory,
+    },
+    translate,
+  );
+  const saved = await open().readHomeFilters(translate);
+  const reopened = {
+    choice: { countries: saved.countries, cities: saved.cities },
+    cityMemory: saved.cityMemory,
+    all: { countries: false, cities: false },
+  };
+  assert.equal(checked(toggle(reopened, "Canada")), "Toronto");
+  assert.equal(checked(toggle(reopened)), "Daegu,Toronto");
 });
 
 function homeStorage() {
