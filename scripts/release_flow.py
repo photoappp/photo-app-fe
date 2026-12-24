@@ -254,13 +254,13 @@ def cloud_stage(stage):
 
 # Android warning preflight. Keep only fixed diagnostic labels and counts.
 WARNING_RULES = [(label, re.compile(pattern, re.I)) for label, pattern in (
-    ("R8: inspect resolved dependencies and stack maps", r"warning:\s*R8\b|R8:\s*warning|invalid stack map|expected stack map"),
+    ("R8: inspect resolved dependencies and stack maps", r"warning:\s*R8\b|^warning:.*\bR8:|R8:\s*warning|invalid stack map|expected stack map"),
+    ("Compiler: review deprecated APIs and casts", r"^w: |unchecked cast|deprecated API|warning: \[(?:deprecation|unchecked)\]"),
     ("SDK: check tools and repository metadata", r"SDK XML|unexpected element.*(?:abi|extension-level)"),
-    ("Gradle: review deprecated DSL", r"properties should be assigned|deprecated Gradle features|has been deprecated"),
     ("JDK: check toolchain resolver", r"toolchain.*(?:missing|deprecated|without|not found)|invalid Java installation"),
+    ("Gradle: review deprecated DSL", r"properties should be assigned|^deprecated Gradle features|has been deprecated"),
     ("Manifest: inspect merger report", r"AndroidManifest\.xml.*warning|was tagged .*to replace"),
     ("Metro: check cache and environment", r"bundler cache is empty|NO_COLOR.*FORCE_COLOR"),
-    ("Compiler: review deprecated APIs and casts", r"^w: |unchecked cast|deprecated API|warning: \[(?:deprecation|unchecked)\]"),
     ("Other: inspect original diagnostic", r"^\s*warn(?:ing)?[: ]|:\s*warning:"),
 )]
 
@@ -281,7 +281,12 @@ def scan_android_log(path):
                     complete = True
                 if line.startswith("BUILD FAILED"):
                     complete = False
-                if not line or line.startswith(("> Task ", "Downloading ")):
+                if line.startswith("> Task "):
+                    if re.search(r":minify\S*WithR8\s+(?:FROM-CACHE|UP-TO-DATE|SKIPPED|NO-SOURCE)\b", line, re.I):
+                        key = "UNVERIFIED: cached or skipped R8 task"
+                        counts[key] = counts.get(key, 0) + 1
+                    continue
+                if not line or line.startswith("Downloading "):
                     continue
                 for label, rule in WARNING_RULES:
                     if rule.search(line):
@@ -344,9 +349,10 @@ def android_warnings(previous, log=None):
         flag("Previous profile had failed tasks")
     if metrics and not metrics.get("observed", {}).get("compile"):
         flag("UNVERIFIED: no freshly executed compile task recorded last time")
-    if previous.get("warningReview", {}).get("findings") and not metrics.get("observed", {}).get("r8"):
-        if any("R8:" in k for k in previous["warningReview"]["findings"]):
-            flag("UNVERIFIED: prior R8 warning without a fresh R8 execution")
+    pending_r8 = "UNVERIFIED: prior R8 warning without a fresh R8 execution"
+    prior = previous.get("warningReview", {}).get("findings", {})
+    if not metrics.get("observed", {}).get("r8") and any("R8:" in k or k == pending_r8 for k in prior):
+        flag(pending_r8)
     automatic = log is None
     if automatic:
         # Inspect only a bounded set of project-owned delivery locations.
