@@ -7,6 +7,9 @@ param(
     [string]$BundletoolJar
 )
 
+. (Join-Path $PSScriptRoot 'android-optimizer.ps1')
+$sunnySession = Start-SunnyAndroidSession
+try {
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/android-build-support.ps1"
 Set-StrictMode -Version Latest
@@ -179,7 +182,7 @@ try {
     try {
         Invoke-Logged '.\gradlew.bat' ($tasks + @(
             '--init-script', "$PSScriptRoot/picqly-android-local.init.gradle", '--no-configuration-cache', '--console=plain',
-            '--daemon', '--build-cache', '--max-workers=2', '-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=768m'
+            '--daemon', '--build-cache', "--max-workers=$($sunnySession.Workers)", '-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=768m'
         )) (Join-Path $run gradle.log)
     } finally { Pop-Location }
     $record.compileSeconds = [math]::Round($timer.Elapsed.TotalSeconds, 2)
@@ -208,4 +211,8 @@ try {
         $timing.Remove('started')
         $timing | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run 'build-timing.json')
     }
+}
+
+} finally {
+    Stop-SunnyAndroidSession $sunnySession
 }

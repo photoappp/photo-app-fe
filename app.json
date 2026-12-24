@@ -9,6 +9,7 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "plugins": [
+      "./plugins/withSunnyAndroidOptimizer.cjs",
       "./plugins/withShopCurrency.cjs",
       "./plugins/withOptionalPortrait.cjs",
       "./plugins/withAndroidReleaseOptimization.cjs",
