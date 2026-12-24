@@ -1,4 +1,5 @@
 import { getAdNetwork, subscribeAdNetwork } from "@/lib/ads/adNetwork";
+import { earnedAccessDurationMs } from "./adBuildProfile";
 import { AppState, Platform } from "react-native";
 import {
   AdEventType,
@@ -15,6 +16,7 @@ import {
 const RETRY_DELAYS_MS = [6000, 12000];
 const AD_MAX_AGE_MS = 60 * 60 * 1000;
 const SHOW_TO_OPEN_TIMEOUT_MS = 8000;
+const PREPARE_AHEAD_MS = 5 * 60 * 1000;
 
 export type RewardedAdStatus =
   | "preparing"
@@ -43,12 +45,13 @@ type Attempt = {
   unsubscribe: () => void;
   showId?: number;
   opened: boolean;
-  closed: boolean;
-  earned: boolean;
+  startedAt: number;
+  shownAt?: number;
+  cancelReward?: () => void;
 };
 
 type RewardedAdHandlers = {
-  onRewardEarned: (id: number) => void;
+  onRewardEarned: (id: number, until?: number) => void;
   onClosed: (id: number) => void;
   onShowStarted: (id: number) => void;
   onOpened: (id: number) => void;
@@ -76,10 +79,13 @@ let sequence = 0;
 let consentRevision = 0;
 let privacyOpen = false;
 let recovering = false;
+let pro = false;
+let accessUntil: number | null = null;
 let wakeTimer: ReturnType<typeof setTimeout> | undefined;
 let openTimer: ReturnType<typeof setTimeout> | undefined;
 
 function trace(slot: Slot, event: string, error?: unknown) {
+  const start = slot.attempt?.shownAt ?? slot.attempt?.startedAt;
   console.info("[RewardedAd]", {
     event,
     attempt: slot.attempt?.id,
@@ -89,12 +95,24 @@ function trace(slot: Slot, event: string, error?: unknown) {
     requests: slot.attempts,
     platform: Platform.OS,
     timestamp: Date.now(),
+    elapsedMs: start === undefined ? undefined : Date.now() - start,
     // Avoid SDK response objects or messages that may include request data.
     code:
       typeof error === "object" && error !== null && "code" in error
         ? error.code
         : undefined,
   });
+}
+
+export function setRewardedAccess(owned: boolean, until: number | null) {
+  if (pro === owned && accessUntil === until) return;
+  pro = owned;
+  accessUntil = until;
+  trace(
+    current,
+    pro ? "pro-paused" : until === null ? "checking-access" : "access-updated",
+  );
+  reconcile();
 }
 
 function isExpired(slot: Slot) {
@@ -104,6 +122,9 @@ function isExpired(slot: Slot) {
 function canRequest() {
   const consent = getAdsConsentState();
   return (
+    !pro &&
+    accessUntil !== null &&
+    accessUntil - Date.now() <= PREPARE_AHEAD_MS &&
     hasAdUnitConfiguration &&
     consent.allowed === true &&
     !consent.privacyOptionsOpen &&
@@ -115,6 +136,8 @@ function canRequest() {
 
 function isCurrentReady() {
   return (
+    accessUntil !== null &&
+    accessUntil <= Date.now() &&
     !presentation &&
     current.state === "loaded" &&
     !isExpired(current) &&
@@ -127,6 +150,7 @@ function publishStatus() {
   const consent = getAdsConsentState();
   let status: RewardedAdStatus = "unavailable";
   if (presentation) status = "presenting";
+  else if (accessUntil === null) status = "preparing";
   else if (isCurrentReady()) status = "ready";
   else if (!hasAdUnitConfiguration || getAdNetwork() === "offline")
     status = "unavailable";
@@ -170,6 +194,23 @@ function reconcile() {
   wakeTimer = undefined;
   if (!handlers) return;
 
+  const delay = (accessUntil ?? 0) - Date.now() - PREPARE_AHEAD_MS;
+  if (pro || accessUntil === null || delay > 0) {
+    // Let native loads settle and keep genuine show callbacks attached.
+    // Preserve retry budgets and terminal errors across entitlement changes.
+    for (const slot of [current, next]) {
+      if (slot.state !== "loaded") continue;
+      trace(slot, pro ? "discard-pro" : "discard-benefit");
+      releaseAttempt(slot);
+      Object.assign(slot, createSlot(true));
+    }
+    if (!pro && accessUntil !== null && delay > 0) {
+      wakeTimer = setTimeout(reconcile, Math.min(delay, 2147483647));
+    }
+    publishStatus();
+    return;
+  }
+
   // Replace only inventory invalidated by a completed privacy change.
   // The native SDK still owns any earlier load until it reports an outcome.
   if (
@@ -187,6 +228,9 @@ function reconcile() {
     if (slot.state === "loaded") deadlines.push(slot.loadedAt + AD_MAX_AGE_MS);
     if (slot.state !== "idle" || !slot.demanded || !canRequest()) continue;
     if (slot === current && presentation) continue;
+    // OPENED owns next demand. A two-hour grant outlives the creative.
+    if (slot === next && presentation && earnedAccessDurationMs > AD_MAX_AGE_MS)
+      continue;
     if (slot.retryAt > Date.now()) deadlines.push(slot.retryAt);
     else issueLoad(slot);
   }
@@ -229,6 +273,8 @@ function handleShowError(slot: Slot, attempt: Attempt, error: unknown) {
   if (presentation !== attempt || attempt.showId === undefined) return;
   const showId = attempt.showId;
   trace(slot, "show-error", error);
+  attempt.cancelReward?.();
+  attempt.cancelReward = undefined;
   clearOpenTimer();
   presentation = undefined;
   const code =
@@ -247,6 +293,42 @@ function handleShowError(slot: Slot, attempt: Attempt, error: unknown) {
   reconcile();
 }
 
+// A late reward needs only its original show identity, never the slot or the UI.
+function listenForReward(
+  ad: RewardedAd,
+  id: number,
+  showId: number,
+  shownAt: number,
+) {
+  let listening = true;
+  const cancel = () => {
+    if (!listening) return;
+    listening = false;
+    unsubscribe();
+  };
+  const unsubscribe = ad.addAdEventListener(
+    RewardedAdEventType.EARNED_REWARD,
+    () => {
+      if (!listening) return;
+      cancel();
+      const now = Date.now();
+      accessUntil = now + earnedAccessDurationMs;
+      console.info("[RewardedAd]", {
+        event: "earned",
+        attempt: id,
+        show: showId,
+        timestamp: now,
+        elapsedMs: now - shownAt,
+        afterClose: presentation?.showId !== showId,
+        platform: Platform.OS,
+      });
+      handlers?.onRewardEarned(showId, accessUntil);
+      reconcile();
+    },
+  );
+  return cancel;
+}
+
 function issueLoad(slot: Slot) {
   const ad = RewardedAd.createForAdRequest(AdUnitIds.rewarded);
   const attempt: Attempt = {
@@ -255,20 +337,8 @@ function issueLoad(slot: Slot) {
     consentRevision,
     unsubscribe: () => {},
     opened: false,
-    closed: false,
-    earned: false,
+    startedAt: Date.now(),
   };
-
-  const unsubscribeEarned = ad.addAdEventListener(
-    RewardedAdEventType.EARNED_REWARD,
-    () => {
-      if (attempt.showId === undefined || attempt.earned) return;
-      attempt.earned = true;
-      trace(slot, "earned");
-      handlers?.onRewardEarned(attempt.showId);
-      if (attempt.closed) unsubscribeEarned();
-    },
-  );
 
   const lifecycleSubscriptions = [
     ad.addAdEventListener(RewardedAdEventType.LOADED, () => {
@@ -298,6 +368,8 @@ function issueLoad(slot: Slot) {
         next.state === "idle"
       ) {
         next.demanded = true;
+        if (earnedAccessDurationMs > AD_MAX_AGE_MS)
+          trace(next, "deferred-until-outcome");
       }
       handlers?.onOpened(attempt.showId);
       reconcile();
@@ -309,13 +381,12 @@ function issueLoad(slot: Slot) {
     ad.addAdEventListener(AdEventType.CLOSED, () => {
       if (presentation !== attempt || attempt.showId === undefined) return;
       trace(slot, "closed");
-      attempt.closed = true;
       clearOpenTimer();
       presentation = undefined;
       // The SDK does not expose a terminal reward callback for an unearned
       // dismissal. Keep only the earned listener for a genuine late callback.
-      lifecycleSubscriptions.forEach((unsubscribe) => unsubscribe());
-      if (attempt.earned) unsubscribeEarned();
+      lifecycleSubscriptions.splice(0).forEach((unsubscribe) => unsubscribe());
+      slot.attempt = undefined;
       current = next;
       next = createSlot();
       if (current.state === "idle" && !current.demanded) {
@@ -327,7 +398,7 @@ function issueLoad(slot: Slot) {
   ];
   attempt.unsubscribe = () => {
     lifecycleSubscriptions.forEach((unsubscribe) => unsubscribe());
-    unsubscribeEarned();
+    attempt.cancelReward?.();
   };
   slot.attempt = attempt;
   slot.state = "loading";
@@ -400,6 +471,9 @@ export function prepareExpiredRewardedAd() {
 export async function retryRewardedAd() {
   const consent = getAdsConsentState();
   if (
+    pro ||
+    accessUntil === null ||
+    accessUntil > Date.now() ||
     !handlers ||
     recovering ||
     presentation ||
@@ -470,6 +544,7 @@ export function showRewardedAd() {
   current.state = "showing";
   presentation = attempt;
   attempt.showId = showId;
+  attempt.shownAt = Date.now();
   handlers?.onShowStarted(showId);
   publishStatus();
   trace(slot, "show");
@@ -482,6 +557,12 @@ export function showRewardedAd() {
   }, SHOW_TO_OPEN_TIMEOUT_MS);
 
   try {
+    attempt.cancelReward = listenForReward(
+      attempt.ad,
+      attempt.id,
+      showId,
+      attempt.shownAt,
+    );
     void attempt.ad
       .show({ immersiveModeEnabled: Platform.OS === "android" })
       .catch((error) => handleShowError(slot, attempt, error));

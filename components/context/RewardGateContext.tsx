@@ -23,12 +23,12 @@ import {
   loadRewardedAd,
   prepareExpiredRewardedAd,
   retryRewardedAd,
+  setRewardedAccess,
   type RewardedAdStatus,
   showRewardedAd,
 } from "@/lib/ads/rewardedAd";
 
-// The extended-date prompt may be requested while its date sheet is closing.
-
+// Map and location search share a grant. Date and time filters are always free.
 type RewardFeatureKey = "map" | "location";
 
 type PendingAccess = {
@@ -104,7 +104,7 @@ function AndroidAdBackdrop({ presenting }: { presenting: boolean }) {
 }
 
 export function RewardGateProvider({ children }: { children: ReactNode }) {
-  const { owned } = usePro();
+  const { owned, initialCheckComplete } = usePro();
   // Keep the banner unmounted until the persisted reward has been checked.
   const [unlockedUntil, setUnlockedUntil] = useState<number | null>(null);
   const [feature, setFeature] = useState<RewardFeatureKey | null>(null);
@@ -146,14 +146,18 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
     access?.resolve(granted);
   }, []);
 
+  useLayoutEffect(() => {
+    setRewardedAccess(owned, initialCheckComplete ? unlockedUntil : null);
+    if (owned) {
+      waitingForCommit.current = false;
+      finishPending(true);
+    }
+  }, [owned, initialCheckComplete, unlockedUntil, finishPending]);
+
   useEffect(() => {
     void restoreEarnedAccess().then(() => {
       setUnlockedUntil((current) => current ?? 0);
     });
-    if (owned) {
-      finishPending(true);
-      return;
-    }
     const stopRewarded = loadRewardedAd({
       onStatus: setAdStatus,
       onShowStarted: (id) => {
@@ -179,8 +183,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
           setPopupVisible(true);
         }
       },
-      onRewardEarned: (id) => {
-        const until = Date.now() + earnedAccessDurationMs;
+      onRewardEarned: (id, until = Date.now() + earnedAccessDurationMs) => {
         earnedUntil.current = until;
         setUnlockedUntil(until);
         if (!codexSideRewardPreview) {
@@ -226,7 +229,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
       pending.current?.resolve(false);
       pending.current = null;
     };
-  }, [finishPending, restoreEarnedAccess, owned]);
+  }, [finishPending, restoreEarnedAccess]);
 
   useEffect(() => {
     if (!unlockedUntil) return;
@@ -356,10 +359,10 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   const value = useMemo<RewardGateContextType>(
     () => ({
       locationUnlockedUntil: owned ? Infinity : (unlockedUntil ?? 0),
-      showSettingsBanner: !owned && unlockedUntil === 0,
+      showSettingsBanner: initialCheckComplete && !owned && unlockedUntil === 0,
       requestAccess,
     }),
-    [unlockedUntil, requestAccess, owned],
+    [unlockedUntil, requestAccess, owned, initialCheckComplete],
   );
 
   const status = openTimedOut ? "unavailable" : adStatus;

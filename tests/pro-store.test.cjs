@@ -231,3 +231,163 @@ test("already owned callback needs independent confirmation", async () => {
   assert.equal(store.snapshot().owned, false);
   assert.equal(store.snapshot().notice, "failed");
 });
+
+test("the initial ownership check settles on error without dropping cached Pro", async () => {
+  const store = api.createProStore({
+    cached: () => true,
+    addListener: () => ({ remove() {} }),
+    ownership: async () => {
+      throw new Error("offline");
+    },
+  });
+  const stop = store.start();
+  assert.equal(store.snapshot().initialCheckComplete, false);
+  await settle();
+  assert.equal(store.snapshot().initialCheckComplete, true);
+  assert.equal(store.snapshot().known, false);
+  assert.equal(store.snapshot().owned, true);
+  stop();
+});
+
+test("Shop joins startup, publishes the price early and locks checkout until ownership settles", async () => {
+  let release;
+  let reads = 0,
+    prices = 0,
+    buys = 0;
+  const store = api.createProStore({
+    cached: () => false,
+    addListener: () => ({ remove() {} }),
+    ownership: () => {
+      reads++;
+      return new Promise((resolve) => {
+        release = resolve;
+      });
+    },
+    quote: async () => {
+      prices++;
+      return original;
+    },
+    buy: async () => {
+      buys++;
+      return "submitted";
+    },
+  });
+  const stop = store.start();
+  store.shop(true);
+  store.shop(true);
+  await settle();
+  assert.equal(store.snapshot().quote, original);
+  await store.buy(original);
+  assert.equal(buys, 0);
+  release("free");
+  await settle();
+  assert.equal(store.snapshot().busy, false);
+  assert.deepEqual([reads, prices], [1, 1]);
+  stop();
+});
+
+test("a previous Shop session cannot replace a newer quote", async () => {
+  const { store, native } = await shop();
+  let release;
+  native.quote = () =>
+    new Promise((resolve) => {
+      release = resolve;
+    });
+  store.shop(false);
+  store.shop(true);
+  await settle();
+  store.shop(false);
+  const updated = { ...original, key: "new" };
+  native.quote = async () => updated;
+  store.shop(true);
+  await settle();
+  release(original);
+  await settle();
+  assert.equal(store.snapshot().quote, updated);
+  assert.equal(store.snapshot().busy, false);
+});
+
+test("newer ownership callback beats a stale free result, even when follow-up fails", async () => {
+  const { store, emit, native } = await shop();
+  let release;
+  native.ownership = () =>
+    new Promise((resolve) => {
+      release = resolve;
+    });
+  const check = store.retry();
+  emit("owned");
+  native.ownership = async () => {
+    throw Error("offline");
+  };
+  release("free");
+  await check;
+  await settle();
+  assert.equal(store.snapshot().owned, true);
+  assert.equal(store.snapshot().known, false);
+  assert.equal(store.snapshot().quote, null);
+});
+
+test("only an explicit restore or terminal result clears an interrupted submission", async () => {
+  const { store, native, buys } = await shop({
+    ownership: async () => "submitted",
+  });
+  native.ownership = async () => "free";
+  await store.retry();
+  await store.buy(original);
+  assert.equal(buys.length, 0);
+  assert.equal(store.snapshot().pending, true);
+  await store.restore();
+  assert.equal(store.snapshot().pending, false);
+  await store.buy(original);
+  assert.equal(buys.length, 1);
+});
+
+test("confirmed pending survives restore and later approval, refund and cancellation reconcile", async () => {
+  const { store, native, emit, reads } = await shop({
+    ownership: async () => "pending",
+  });
+  await store.restore();
+  assert.equal(store.snapshot().pending, true);
+  native.ownership = async () => "owned";
+  emit("refresh");
+  await settle();
+  assert.equal(store.snapshot().owned, true);
+  assert.equal(store.snapshot().pending, false);
+  native.ownership = async (restore) => {
+    reads.push(restore);
+    return "free";
+  };
+  store.foreground(false);
+  store.foreground(true);
+  store.foreground(true);
+  await settle();
+  assert.equal(store.snapshot().owned, false);
+  assert.equal(store.snapshot().quote, original);
+  assert.deepEqual(reads, [false]);
+  await store.buy(original);
+  emit("cancelled");
+  await settle();
+  assert.equal(store.snapshot().pending, false);
+  assert.equal(store.snapshot().notice, "cancelled");
+});
+
+test("foreground during store authentication preserves explicit restore and shares the price refresh", async () => {
+  const { store, native } = await shop({ ownership: async () => "submitted" });
+  let prices = 0;
+  native.quote = async () => {
+    prices++;
+    return original;
+  };
+  native.ownership = async (restore) => {
+    if (restore) {
+      store.foreground(false);
+      store.foreground(true);
+    }
+    return "free";
+  };
+  await store.restore();
+  await settle();
+  assert.equal(store.snapshot().pending, false);
+  assert.equal(store.snapshot().notice, "none");
+  assert.equal(prices, 1);
+});

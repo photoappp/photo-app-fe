@@ -2,6 +2,7 @@ import ExpoModulesCore
 import StoreKit
 
 private let sku = "picqly_pro_lifetime"
+private let requestStarted = sku + ".requestStarted"
 private enum StoreError: Error { case unavailable, unverified }
 
 public final class PicQlyProModule: Module {
@@ -28,7 +29,7 @@ public final class PicQlyProModule: Module {
     }
     AsyncFunction("ownership") { (restore: Bool) async throws -> String in
       if restore { try await AppStore.sync() }
-      return try await Self.reconcile()
+      return try await Self.reconcile(restoring: restore)
     }
     AsyncFunction("quote") { () async throws -> [String: String] in
       let item = try await Self.product()
@@ -41,15 +42,28 @@ public final class PicQlyProModule: Module {
       let parts = expected.components(separatedBy: "|")
       guard parts.count == 3, parts[0] == sku else { throw StoreError.unavailable }
       if current["currency"] == parts[1], current["key"] != expected { return "changedPrice" }
-      switch try await item.purchase() {
-      case .userCancelled: return "cancelled"
+      let defaults = UserDefaults.standard
+      defaults.set(Date(), forKey: requestStarted)
+      defaults.set("submitted", forKey: sku)
+      let outcome: Product.PurchaseResult
+      do {
+        outcome = try await item.purchase()
+      } catch StoreKitError.userCancelled {
+        Self.clearRequest()
+        return "cancelled"
+      }
+      switch outcome {
+      case .userCancelled:
+        Self.clearRequest()
+        return "cancelled"
       case .pending:
-        UserDefaults.standard.set("pending", forKey: sku)
+        defaults.set("pending", forKey: sku)
         return "pending"
       case .success(let result):
         let transaction = try Self.checked(result)
         guard transaction.revocationDate == nil else { throw StoreError.unverified }
-        UserDefaults.standard.set("owned", forKey: sku)
+        defaults.set("owned", forKey: sku)
+        defaults.removeObject(forKey: requestStarted)
         await transaction.finish()
         return "owned"
       @unknown default: throw StoreError.unavailable
@@ -77,7 +91,12 @@ public final class PicQlyProModule: Module {
     return tx
   }
 
-  private static func reconcile() async throws -> String {
+  private static func clearRequest() {
+    UserDefaults.standard.set("free", forKey: sku)
+    UserDefaults.standard.removeObject(forKey: requestStarted)
+  }
+
+  private static func reconcile(restoring: Bool = false) async throws -> String {
     var unfinished: [Transaction] = []
     for await result in Transaction.unfinished where result.unsafePayloadValue.productID == sku {
       unfinished.append(try checked(result))
@@ -88,9 +107,27 @@ public final class PicQlyProModule: Module {
       if tx.revocationDate == nil { owned = true }
     }
     let defaults = UserDefaults.standard
-    let unresolved = defaults.string(forKey: sku) == "pending" && unfinished.isEmpty
-    let state = owned ? "owned" : (unresolved ? "pending" : "free")
+    // Never finish an unrevoked purchase that could not yet be delivered.
+    if !owned && unfinished.contains(where: { $0.revocationDate == nil }) {
+      throw StoreError.unavailable
+    }
+    let previous = defaults.string(forKey: sku)
+    var state = owned ? "owned" : "free"
+    if !owned && (previous == "pending" || previous == "submitted") {
+      // A historical refund must not clear a newer approval request.
+      let started = defaults.object(forKey: requestStarted) as? Date
+      let revoked = started.map { start in
+        unfinished.contains { $0.purchaseDate >= start && $0.revocationDate != nil }
+      } ?? false
+      if !revoked {
+        if previous == "pending" { state = "pending" }
+        else if !restoring { state = "submitted" }
+      }
+    }
     defaults.set(state, forKey: sku)
+    if state == "free" || state == "owned" {
+      defaults.removeObject(forKey: requestStarted)
+    }
     for tx in unfinished where owned || tx.revocationDate != nil {
       await tx.finish()
     }

@@ -11,7 +11,7 @@ const { outputText } = ts.transpileModule(readFileSync(source, "utf8"), {
   fileName: source,
 });
 
-function createHarness() {
+function createHarness(duration = 60000, initialUntil = 0) {
   let time = 1;
   let nextTimer = 0;
   let consent = {
@@ -30,6 +30,7 @@ function createHarness() {
   const adEvents = { OPENED: "opened", CLOSED: "closed", ERROR: "error" };
   const rewardedEvents = { LOADED: "loaded", EARNED_REWARD: "earned" };
   const dependencies = {
+    "./adBuildProfile": { earnedAccessDurationMs: duration },
     "expo-network": {
       NetworkStateType: { UNKNOWN: "unknown" },
       getNetworkStateAsync: async () => ({ isConnected: true }),
@@ -116,6 +117,7 @@ function createHarness() {
     },
     clearTimeout: (id) => timers.delete(id),
   });
+  exports.setRewardedAccess(false, initialUntil);
   const stop = exports.loadRewardedAd({
     onRewardEarned: (id) => rewards.push(id),
     onShowStarted: (id) => shows.push(id),
@@ -133,6 +135,8 @@ function createHarness() {
     shows,
     closed,
     stop,
+    access: exports.setRewardedAccess,
+    app: dependencies["react-native"].AppState,
     status: () => status,
     retry: exports.retryRewardedAd,
     show: exports.showRewardedAd,
@@ -232,4 +236,87 @@ test("close never grants a reward, and duplicate late reward stays with the orig
   assert.deepEqual(h.rewards, [h.shows[0]]);
   h.ads[1].emit("earned");
   assert.deepEqual(h.rewards, h.shows);
+});
+
+const hour = 3600000;
+const lead = 300000;
+
+test("startup waits for access checks, Pro retires inventory even when a load finishes late", async (t) => {
+  const h = createHarness(2 * hour, null);
+  t.after(h.stop);
+  await flush();
+  assert.equal(h.ads.length, 0);
+  h.access(true, 0);
+  assert.equal(h.ads.length, 0);
+  h.access(false, 0);
+  assert.equal(h.ads.length, 1);
+  h.access(true, 0);
+  h.ads[0].emit("loaded");
+  assert.equal(h.ads[0].callback("closed"), undefined);
+  await h.retry();
+  assert.equal(h.ads.length, 1);
+  h.access(false, 0);
+  assert.equal(h.ads.length, 2);
+});
+
+test("production defers next until five minutes before expiry without auto-show", async (t) => {
+  const h = createHarness(2 * hour);
+  t.after(h.stop);
+  await flush();
+  const [ad] = h.ads;
+  ad.emit("loaded");
+  h.show();
+  ad.emit("opened");
+  assert.equal(h.ads.length, 1);
+  ad.emit("earned");
+  assert.equal(ad.callback("earned"), undefined);
+  ad.emit("closed");
+  assert.equal(ad.callback("opened"), undefined);
+  await h.advance(2 * hour - lead - 1);
+  assert.equal(h.ads.length, 1);
+  await h.advance(1);
+  assert.equal(h.ads.length, 2);
+  h.ads[1].emit("loaded");
+  h.show();
+  assert.equal(h.shows.length, 1);
+  await h.advance(lead);
+  h.access(false, 0);
+  assert.equal(h.status(), "ready");
+  assert.equal(h.ads.length, 2);
+  assert.equal(h.shows.length, 1);
+});
+
+test("restored benefit respects background and consent at the preparation boundary", async (t) => {
+  const h = createHarness(2 * hour, 1 + hour);
+  t.after(h.stop);
+  await flush();
+  h.app.currentState = "background";
+  await h.advance(hour - lead);
+  assert.equal(h.ads.length, 0);
+  h.app.currentState = "active";
+  h.consent(false, false);
+  assert.equal(h.ads.length, 0);
+  h.consent(true, false);
+  h.consent(true, false);
+  assert.equal(h.ads.length, 1);
+});
+
+test("unearned close resumes deferred demand and late reward retires the new load", async (t) => {
+  const h = createHarness(2 * hour);
+  t.after(h.stop);
+  await flush();
+  const [ad] = h.ads;
+  ad.emit("loaded");
+  h.show();
+  ad.emit("opened");
+  ad.emit("closed");
+  assert.equal(h.ads.length, 2);
+  assert.deepEqual(h.rewards, []);
+  ad.emit("earned");
+  ad.emit("earned");
+  h.ads[1].emit("loaded");
+  assert.equal(h.ads[1].callback("loaded"), undefined);
+  assert.deepEqual(h.rewards, h.shows);
+  await h.advance(2 * hour - lead);
+  assert.equal(h.ads.length, 3);
 });

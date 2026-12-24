@@ -6,6 +6,7 @@ import com.android.billingclient.api.BillingClient.BillingResponseCode as Code
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.functions.Coroutine
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -22,6 +23,7 @@ private const val PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAubs+
 class PicQlyProModule : Module() {
   private val context get() = requireNotNull(appContext.reactContext)
   private val prefs get() = context.getSharedPreferences("picqly.pro", 0)
+  private var resultRevision = 0L
   private val key by lazy {
     KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(Base64.decode(PUBLIC_KEY, Base64.DEFAULT)))
   }
@@ -38,6 +40,10 @@ class PicQlyProModule : Module() {
           Code.USER_CANCELED -> "cancelled"
           else -> "failed"
         }
+        resultRevision++
+        if (status == "cancelled" || status == "failed") {
+          prefs.edit().remove("submitted").apply()
+        }
         sendEvent("changed", mapOf("status" to status))
       }.build()
   }
@@ -53,9 +59,9 @@ class PicQlyProModule : Module() {
         purchase.purchaseState == Purchase.PurchaseState.PURCHASED && verified(purchase)
       }.getOrDefault(false)
     }
-    AsyncFunction("ownership") Coroutine { _: Boolean ->
+    AsyncFunction("ownership") Coroutine { restore: Boolean ->
       connect()
-      ownership()
+      ownership(restore)
     }
     AsyncFunction("quote") Coroutine { ->
       connect()
@@ -71,32 +77,50 @@ class PicQlyProModule : Module() {
       val params = BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(details.build())).build()
       withContext(Dispatchers.Main) {
         val activity = requireNotNull(appContext.currentActivity)
+        val revision = resultRevision
         when (client.launchBillingFlow(activity, params).responseCode) {
-          Code.OK -> "submitted"
+          Code.OK -> {
+            if (revision == resultRevision) prefs.edit().putBoolean("submitted", true).apply()
+            "submitted"
+          }
           Code.ITEM_ALREADY_OWNED -> "confirm"
           Code.USER_CANCELED -> "cancelled"
           else -> "failed"
         }
       }
     }
-    OnDestroy { if (billing.isInitialized()) client.endConnection() }
+    OnDestroy {
+      synchronized(billing) {
+        connecting?.cancel()
+        if (billing.isInitialized()) client.endConnection()
+      }
+    }
   }
 
+  // Ownership and product queries share one setup, including a failed setup.
+  private var connecting: CompletableDeferred<Unit>? = null
+
   private suspend fun connect() {
-    if (client.isReady) return
-    suspendCancellableCoroutine<Unit> { continuation ->
-      client.startConnection(object : BillingClientStateListener {
-        override fun onBillingSetupFinished(result: BillingResult) {
-          if (continuation.isActive) {
-            if (result.responseCode == Code.OK) continuation.resume(Unit)
-            else continuation.resumeWithException(IllegalStateException("Play setup failed"))
-          }
+    val setup = synchronized(billing) {
+      if (client.isReady) return
+      connecting?.takeIf { it.isActive } ?: CompletableDeferred<Unit>().also { pending ->
+        connecting = pending
+        try {
+          client.startConnection(object : BillingClientStateListener {
+            override fun onBillingSetupFinished(result: BillingResult) {
+              if (result.responseCode == Code.OK) pending.complete(Unit)
+              else pending.completeExceptionally(IllegalStateException("Play setup failed"))
+            }
+            override fun onBillingServiceDisconnected() {
+              pending.completeExceptionally(IllegalStateException("Play disconnected"))
+            }
+          })
+        } catch (error: Exception) {
+          pending.completeExceptionally(error)
         }
-        override fun onBillingServiceDisconnected() {
-          if (continuation.isActive) continuation.resumeWithException(IllegalStateException("Play disconnected"))
-        }
-      })
+      }
     }
+    setup.await()
   }
 
   private suspend fun product(): ProductDetails = suspendCancellableCoroutine { c ->
@@ -127,7 +151,7 @@ class PicQlyProModule : Module() {
     }
   }
 
-  private suspend fun ownership(): String {
+  private suspend fun ownership(restore: Boolean = false): String {
     val purchases = suspendCancellableCoroutine<List<Purchase>> { c ->
       val params = QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.INAPP).build()
       client.queryPurchasesAsync(params) { result, items ->
@@ -139,11 +163,16 @@ class PicQlyProModule : Module() {
     val purchase = matches.firstOrNull { it.purchaseState == Purchase.PurchaseState.PURCHASED }
     if (purchase == null) {
       check(matches.all { it.purchaseState == Purchase.PurchaseState.PENDING })
-      check(prefs.edit().remove("receipt").remove("signature").commit())
+      // A foreground query may run before the Play UI delivers its result.
+      val unresolved = matches.isEmpty() && !restore && prefs.getBoolean("submitted", false)
+      val edit = prefs.edit().remove("receipt").remove("signature")
+      if (!unresolved) edit.remove("submitted")
+      check(edit.commit())
+      if (unresolved) return "submitted"
       return if (matches.isEmpty()) "free" else "pending"
     }
     check(verified(purchase))
-    check(prefs.edit().putString("receipt", purchase.originalJson).putString("signature", purchase.signature).commit())
+    check(prefs.edit().remove("submitted").putString("receipt", purchase.originalJson).putString("signature", purchase.signature).commit())
     if (!purchase.isAcknowledged) {
       val params = AcknowledgePurchaseParams.newBuilder().setPurchaseToken(purchase.purchaseToken).build()
       val result = suspendCancellableCoroutine<BillingResult> { c ->

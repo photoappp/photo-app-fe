@@ -11,6 +11,9 @@ let handlers: Handlers | undefined;
 let sequence = 0;
 let presenting = false;
 
+// The web preview has no native inventory to schedule.
+export function setRewardedAccess(_owned: boolean, _until: number | null) {}
+
 export function loadRewardedAd(next: Handlers) {
   handlers = next;
   next.onStatus(codexSideRewardPreview ? "ready" : "unavailable");
