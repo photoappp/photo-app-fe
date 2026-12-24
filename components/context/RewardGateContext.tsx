@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { router } from "expo-router";
 import { Animated, AppState, Easing, Platform, StyleSheet } from "react-native";
 import {
   createContext,
@@ -345,6 +346,18 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
     finishPending(false);
   };
 
+  const openShop = () => {
+    if (
+      !pending.current ||
+      !popupVisible ||
+      waitingForCommit.current ||
+      presentationInFlight.current
+    )
+      return;
+    closePopup();
+    router.push("/shop");
+  };
+
   const retryAd = () => {
     if (
       !pending.current ||
@@ -378,6 +391,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
         status={status}
         onRetry={retryAd}
         onWatchAd={watchAd}
+        onUpgrade={openShop}
         onClose={closePopup}
       />
     </RewardGateContext.Provider>

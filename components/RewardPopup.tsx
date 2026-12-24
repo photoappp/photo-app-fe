@@ -1,5 +1,5 @@
 /* 2026.06.23 버튼 클릭 시 노출되는 공용 리워드(광고 시청) 팝업 UI by yen
-   - 디자인: 상단 그라데이션 헤더(선물 아이콘) + 혜택 목록 + Watch Ad 버튼
+   - 디자인: 상단 그라데이션 헤더(선물 아이콘) + 혜택 목록 + 광고 시청 및 Pro 버튼
    - 게이트 로직은 RewardGateContext가 담당하고, 이 컴포넌트는 표시만 담당해 재사용 가능하게 분리 */
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -16,6 +16,7 @@ import {
 import { Text } from "@/components/FixedText";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useI18n } from "@/components/context/useI18n";
+import { PRO_TEXT } from "@/constants/pro";
 import type { RewardedAdStatus } from "@/lib/ads/rewardedAd";
 
 const rewardBackdropColor = "rgba(0,0,0,0.45)";
@@ -44,6 +45,7 @@ type Props = {
   isLocation: boolean;
   status: RewardedAdStatus;
   onWatchAd: () => void;
+  onUpgrade: () => void;
   onClose: () => void;
   onRetry: () => void;
 };
@@ -53,6 +55,7 @@ export default function RewardPopup({
   isLocation,
   status,
   onWatchAd,
+  onUpgrade,
   onClose,
   onRetry,
 }: Props) {
@@ -191,6 +194,17 @@ export default function RewardPopup({
                     </>
                   )}
                 </LinearGradient>
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="button"
+                onPress={onUpgrade}
+                disabled={status === "presenting"}
+                activeOpacity={0.8}
+                style={[styles.watchButton, styles.upgradeButton]}
+              >
+                <Text style={[styles.watchButtonText, styles.upgradeText]}>
+                  {PRO_TEXT[language].upgrade}
+                </Text>
               </TouchableOpacity>
               <View style={styles.retrySlot}>
                 {(status === "retryable" || status === "loadFailed") && (
@@ -337,6 +351,15 @@ const styles = StyleSheet.create({
   },
   watchButtonWrap: {
     marginTop: 6,
+  },
+  upgradeButton: {
+    marginTop: 12,
+    backgroundColor: "#F7F5FC",
+    borderWidth: 1,
+    borderColor: "#C4B5FD",
+  },
+  upgradeText: {
+    color: "#5B3D99",
   },
   watchButton: {
     flexDirection: "row",

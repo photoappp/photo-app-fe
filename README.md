@@ -130,6 +130,8 @@ Deleting one photo can replace several rows in the five-column grid. When photos
 
 **Settings → Upgrade to Pro**, directly below **User Data**, opens the Shop in all seven app languages. A single purchase removes the Settings banner and grants permanent map and location search access. The row reads **PicQly Pro** when owned. Free users keep the existing rewarded access. The Shop does not show a banner.
 
+The map and location search reward popups also offer **Upgrade to Pro** below **Watch Ad** in all seven languages. This button works while the ad loads or after a load failure. It closes the pending access request and opens the same Shop directly, without playing an ad, granting access or starting checkout. Back returns to the gallery. The existing ad retry action and reward duration are unchanged.
+
 - Both stores use `picqly_pro_lifetime` at **US$4.99** in the United States. There is no subscription, consumption or cross-store account sync.
 - On December 17, 2026, Google Play showed the backward-compatible `lifetime` Buy option as active in 174 countries and regions. The Galaxy Jump2 could not retrieve the price during the [build 40 internal test](#google-play-internal-testing-december-17-2026). On December 19, the [sideloaded build 41](#android-105-41-december-19-2026) displayed ₩7,500 and completed a Google Play test purchase. A fresh Play Store installation still needs verification.
 - At initial setup, [App Store Connect](https://appstoreconnect.apple.com/apps/6747699314/distribution/iaps/6848736958) showed PicQly Pro as a non-consumable in **Prepare for Submission**. The US price and automatic pricing for 174 other storefronts were saved. All 175 territories available at setup were selected, with automatic inclusion of future territories off. The display name and description were verified in English (US), Korean, Japanese, Simplified Chinese, Traditional Chinese, French (France) and Spanish (Spain).
@@ -264,7 +266,17 @@ The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loop
 
 The Node tests use simulated store responses and ad events. They cover early price display with checkout locked, stale quotes after reopening Shop, interrupted checkout, foreground return during restore, and loss of Pro ownership. The rewarded tests advance a simulated two-hour clock to the five-minute preparation boundary and check background, consent, Pro and late reward handling. The one-minute QA profile exercises a different preload schedule.
 
-Before Git delivery, all 89 Node tests passed along with TypeScript (including unused locals and parameters), Expo lint and Prettier. The Android Pro module compiled locally with `:picqly-pro:compileReleaseKotlin`. The Shop and ad changes still need iOS compilation and device checks for store transactions, ad playback and the two-hour grant. Earlier device results below refer to the builds identified in each entry.
+Before Git delivery, all 89 Node tests passed along with TypeScript (including unused locals and parameters), Expo lint and Prettier. The Android Pro module compiled locally with `:picqly-pro:compileReleaseKotlin`. The two-hour grant and iOS purchase and ad flows still need device checks.
+
+### SUAAT S3, December 24, 2026
+
+The custom Android 1.0.8 (44) QA APK based on `36e34c7` (SHA-256 prefix `a86515c4`) used a two-minute reward with the standard popup text. All four filters survived a cold start. Selecting Seoul and Toronto excluded Tokyo from the results and the map. Removing the three QA images returned the library to 41 photos.
+
+The Settings banner stayed hidden during the reward and its next request began 120.2 seconds after the grant. The location prompt returned after expiry. Recordings showed 10–12 dark frames on each of four test ad entries and a brief gray background while map tiles loaded.
+
+After license tester registration, Google Play completed a no-charge test purchase at the displayed CA$6.99 price. Pro remained active after a cold start, the banner was absent and **Restore Purchases** returned `owned`. This APK predates the popup's Shop shortcut.
+
+The full web preview could not resolve `ImageItem` in `react-native-image-viewing`. The isolated Korean map reward popup showed both buttons. Check both shortcuts and back navigation on Android and iOS in the next device run.
 
 ### Android 1.0.8 (44) and shared location changes
 
@@ -392,11 +404,11 @@ Before purchase, Restore Purchases reported no purchases at 11:17 EST. Play Bill
 
 Both Android QA APKs reported 1.0.4 (40) and used test ads. The installed SHA-256 hashes distinguished the builds. The comparison covered the same deletion and Settings transitions on a Galaxy Jump2 (SM-M336K).
 
-| Recorded behavior | Commit `877fb67` (hash prefix `86761ACC`) | Working tree based on `877fb67` (hash prefix `F7475780`) |
-| --- | --- | --- |
-| Two test photos deleted from the grid | One blank grid frame | No blank grid frame observed |
-| One test photo deleted from the viewer | One blank grid frame | No blank grid frame observed |
-| Settings banner | One or two black frames | No black frames across three Settings entries and two returns from the Shop |
+| Recorded behavior                      | Commit `877fb67` (hash prefix `86761ACC`) | Working tree based on `877fb67` (hash prefix `F7475780`)                    |
+| -------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------------- |
+| Two test photos deleted from the grid  | One blank grid frame                      | No blank grid frame observed                                                |
+| One test photo deleted from the viewer | One blank grid frame                      | No blank grid frame observed                                                |
+| Settings banner                        | One or two black frames                   | No black frames across three Settings entries and two returns from the Shop |
 
 On the updated build, **Total Photos** matched Android MediaStore at 1,135 after adding three test images, 1,133 after batch deletion and 1,132 after individual deletion. Narrowing the search to 23 matches left the library count at 1,132. Only the test images were deleted. These observations cover the sampled Android transitions with test ads. iOS and live ad rendering were outside this check.
 
@@ -485,4 +497,4 @@ The local Android QA APK from November 30, 2026 (`1.0.0 (32)`) was installed on 
 - `components/` contains shared UI and app providers.
 - `lib/db/`, `lib/services/`, and `lib/geo/` contain the photo index, sync, and offline location lookup. `lib/photoList.ts` contains the photo ordering, deduplication, and page merge functions.
 - `modules/photo-sync/` contains the Android and iOS native photo-sync implementation. Its Android module also registers `PhotoGridCommitView` for the Home grid.
-- `components/ProShop.tsx` renders the Shop with translations from `constants/pro.ts`. `components/usePro.ts` connects the app lifecycle and UI to `lib/proStore.ts`. The Android and iOS purchase bridges live in `modules/pro/`.
+- Settings and the reward popup route (`app/(tabs)/shop.tsx`) share `components/ProShop.tsx` and translations from `constants/pro.ts`. `components/usePro.ts` connects the app lifecycle and UI to `lib/proStore.ts`. The Android and iOS purchase bridges live in `modules/pro/`.
