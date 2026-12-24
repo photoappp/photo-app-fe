@@ -31,6 +31,7 @@ module.exports = function withAndroidReleaseOptimization(config) {
   config = withGradleProperties(config, (mod) => {
     const settings = {
       "org.gradle.caching": "true",
+      "android.r8.optimizedResourceShrinking": "true",
       "org.gradle.jvmargs": "-Xmx2048m -XX:MaxMetaspaceSize=768m",
     };
     for (const [key, value] of Object.entries(settings)) {
