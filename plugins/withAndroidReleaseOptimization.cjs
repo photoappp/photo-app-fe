@@ -1,4 +1,5 @@
 const {
+  CodeGenerator,
   withAppBuildGradle,
   withGradleProperties,
 } = require("expo/config-plugins");
@@ -29,6 +30,19 @@ module.exports = function withAndroidReleaseOptimization(config) {
       defaults,
       'getDefaultProguardFile("proguard-android-optimize.txt")',
     );
+    // Firebase App requests 21.5.0. Constrain it only if present and allow newer SDKs.
+    gradle.contents = CodeGenerator.mergeContents({
+      src: gradle.contents,
+      tag: "picqly-play-services-auth",
+      anchor: /^dependencies\s*\{\s*$/,
+      offset: 1,
+      comment: "//",
+      newSrc: `    constraints {
+        implementation("com.google.android.gms:play-services-auth:21.5.1") {
+            because("Avoid invalid constructor stack maps in Play services Auth 21.5.0 during R8 optimization")
+        }
+    }`,
+    }).contents;
     return mod;
   });
 };

@@ -4,6 +4,30 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 
 const windows = { skip: process.platform !== "win32" };
+test("Android prebuild keeps one Auth constraint and optimized R8 rules", async () => {
+  const optimize = require("../plugins/withAndroidReleaseOptimization.cjs");
+  const apply = async (contents) => {
+    const mod = optimize({}).mods.android.appBuildGradle;
+    const result = await mod({ modResults: { language: "groovy", contents } });
+    return result.modResults.contents;
+  };
+  const source = [
+    'proguardFiles getDefaultProguardFile("proguard-android.txt")',
+    "dependencies {",
+    '    implementation("com.facebook.react:react-android")',
+    "}",
+  ].join("\n");
+  const once = await apply(source);
+  assert.equal(await apply(once), once);
+  assert.match(
+    once,
+    /constraints\s*\{\s*implementation\("com\.google\.android\.gms:play-services-auth:21\.5\.1"\)/,
+  );
+  assert.match(once, /proguard-android-optimize\.txt/);
+  assert.doesNotMatch(once, /dontwarn|ignorewarnings|resolutionStrategy\.force/);
+  await assert.rejects(apply(source.replace("dependencies {", "other {")));
+});
+
 test(
   "Android build separates QA, production and ephemeral report paths",
   windows,
