@@ -211,6 +211,8 @@ The wrapper always applies dependency patches and checks the package, certificat
 
 #### Local Android build reuse and diagnostics
 
+Compare the five slowest executed tasks and executed/up-to-date counts in `android/.gradle/sunny-android/timings.jsonl` before a repeat build. The December 24 Both runs ranged from 64 to 407 executed tasks. A new daemon alone does not explain that difference.
+
 Use `-Mode Both` for a single Gradle invocation when both formats are needed. The wrapper enables the build cache and daemon with a 2 GiB heap and 768 MiB Metaspace. The Windows wrapper uses at most two Gradle workers. It uses one when available physical or virtual memory falls below 6 GiB, memory cannot be read, or an existing one-worker limit applies. The local init script requests a two-slot compile/link pool per configured Ninja build. Keep the checkout path and native intermediates stable. The first run with new CMake arguments may recompile native code for all four ABIs.
 
 Only Expo prebuild can be skipped by the preparation stamp in `dist/picqly-android-preparation.json`. It requires a previous successful native check, installed npm lock evidence and matching hashes of the resolved Expo config, profile, environment, Node installation, dependency metadata, plugins, patches, module registrations, config assets and generated Android files. Gradle and CMake output directories are excluded. Keep `scripts/android-preparation.cjs` in sync with new config inputs. Gradle still evaluates compilation and bundling, and every run retains the Shop, advertising, signing, R8 and artifact checks.

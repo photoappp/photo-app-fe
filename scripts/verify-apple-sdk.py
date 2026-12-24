@@ -109,6 +109,10 @@ def inspect_target(mode, target):
 
 
 def gate(mode, target=None):
+    if os.getenv("EAS_BUILD_ID") or os.getenv("GITHUB_RUN_ID"):
+        sys.dont_write_bytecode = True
+        from release_flow import cloud_stage
+        cloud_stage(mode)
     try:
         inspect_target(mode, target)
     except Exception as exc:
@@ -144,6 +148,8 @@ def main():
         parser.error("EAS CLI unavailable")
     if os.name == "nt" and re.search(r'[%!^&|<>"]', str(ipa)):
         parser.error("unsupported Windows IPA path for EAS command")
+    subprocess.run([sys.executable, "-B", str(ROOT / "scripts/release_flow.py"), "upload", str(ipa)],
+                   cwd=ROOT, check=True)
     return subprocess.call([cli, "submit", "--platform", "ios", "--profile", args.profile,
                             "--path", str(ipa), "--non-interactive", "--no-auto-testflight-setup"],
                            cwd=ROOT)

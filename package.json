@@ -3,6 +3,7 @@
   "main": "expo-router/entry",
   "version": "1.0.0",
   "scripts": {
+    "ios:build:guarded": "python -B scripts/release_flow.py eas",
     "ios:submit:verified": "python scripts/verify-apple-sdk.py submit",
     "eas-build-on-success": "( [ \"$EAS_BUILD_PLATFORM\" = android ] || python3 scripts/verify-apple-sdk.py eas-ipa )",
     "eas-build-post-install": "node scripts/verify-shop-currency.cjs && ( [ \"$EAS_BUILD_PLATFORM\" = android ] || python3 scripts/verify-apple-sdk.py eas-runner )",
