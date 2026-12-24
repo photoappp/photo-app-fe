@@ -16,7 +16,8 @@ ENV['RCT_NEW_ARCH_ENABLED'] ||= '0' if podfile_properties['newArchEnabled'] == '
 ENV['EX_DEV_CLIENT_NETWORK_INSPECTOR'] ||= podfile_properties['EX_DEV_CLIENT_NETWORK_INSPECTOR']
 ENV['RCT_USE_RN_DEP'] ||= '1' if podfile_properties['ios.buildReactNativeFromSource'] != 'true' && podfile_properties['newArchEnabled'] != 'false'
 ENV['RCT_USE_PREBUILT_RNCORE'] ||= '1' if podfile_properties['ios.buildReactNativeFromSource'] != 'true' && podfile_properties['newArchEnabled'] != 'false'
-platform :ios, podfile_properties['ios.deploymentTarget'] || '15.1'
+ios_minimum = podfile_properties['ios.deploymentTarget'] || '15.1'
+platform :ios, ios_minimum
 
 prepare_react_native_project!
 
@@ -63,5 +64,18 @@ target 'PicQly' do
       :mac_catalyst_enabled => false,
       :ccache_enabled => ccache_enabled?(podfile_properties),
     )
+
+    # Xcode 27 rejects older deployment targets on resource bundles too.
+    installer.pods_project.targets.each do |pod|
+      pod.build_configurations.each do |configuration|
+        settings = configuration.build_settings
+        version = settings['IPHONEOS_DEPLOYMENT_TARGET']
+        next unless version && Gem::Version.correct?(version)
+
+        if Gem::Version.new(version) < Gem::Version.new(ios_minimum)
+          settings['IPHONEOS_DEPLOYMENT_TARGET'] = ios_minimum
+        end
+      end
+    end
   end
 end

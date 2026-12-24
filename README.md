@@ -258,6 +258,14 @@ The iOS photo library prompt explains date, time and location searches, map view
 
 The EAS pre-install hook runs `scripts/check-store-ads.cjs`. The unused local version migration script and its pending flag were removed. Registering a TestFlight build does not change the Android version in `app.json`.
 
+PicQly uses Expo SDK 54 with React Native 0.81.5. Run `npx expo install --check` and `npx expo-doctor` after dependency changes. The checked-in iOS target is maintained manually, while Android uses prebuild. The generic Expo Doctor warning for unsynchronized native folders is disabled. Run `python scripts/verify-ios-config.py` alongside Doctor. EAS runs this check before iOS dependency installation. It compares bundle and Firebase identifiers, device family, phone orientation, appearance, scheme, architecture, frameworks, AdMob and permission settings. Review native assets, iPad orientations and plugin changes separately. Do not regenerate the iOS project to clear a warning.
+
+The production, store and TestFlight iOS profiles select `macos-tahoe-26.6-xcode-27.2`. Check the inherited image with `python scripts/verify-apple-sdk.py image testflight` and confirm the actual runner and exported IPA separately. Changing the image leaves existing TestFlight builds unchanged.
+
+The Podfile raises older numeric iOS deployment targets, including resource bundles, to the app's existing 15.1 minimum. Higher targets stay unchanged. Keep `ios/.xcode.env` in LF format as specified in `.gitattributes` so Xcode can source it during Shop verification even when EAS archives a Windows checkout.
+
+The [December 24, 2026 verification build](https://expo.dev/accounts/sunnyinnovation05s-team/projects/picqly/builds/23079b89-2a49-4022-86c7-25c293372abf) passed all 17 enabled Expo Doctor checks and the separate iOS configuration check. The dependency update aligned 11 packages with SDK 54. The shared Prettier script is now `format:files` to avoid a binary name conflict. The signed IPA reported `DTSDKName=iphoneos27.2`, `DTXcode=2720` and `MinimumOSVersion=15.1`. This verification reused 1.0.8 (53) without an Apple upload. The existing TestFlight build 53 still uses SDK 26.0.
+
 The iOS SDK check uses Python 3.9+ and `scripts/verify-apple-sdk.py`. The Xcode target checks the runner during archives and Release device builds. EAS checks the iOS runner after installation and the IPA after a successful device build. The script warns if Xcode 27 or SDK 27 cannot be verified as minimum versions. From April 1, 2027 UTC, the same condition blocks the checked operation.
 
 For a local check without uploading, run `python scripts/verify-apple-sdk.py artifact <path-to-ipa-or-xcarchive>`. For an authorized upload, `npm run ios:submit:verified -- <path-to-ipa> --profile production` checks and submits that specific file. Confirm the EAS project, Apple account and submission profile first.
