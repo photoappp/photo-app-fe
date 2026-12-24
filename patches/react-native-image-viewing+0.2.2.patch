@@ -1,20 +1,24 @@
 diff --git a/node_modules/react-native-image-viewing/dist/ImageViewing.js b/node_modules/react-native-image-viewing/dist/ImageViewing.js
-index 3d7641a..373421d 100644
 --- a/node_modules/react-native-image-viewing/dist/ImageViewing.js
 +++ b/node_modules/react-native-image-viewing/dist/ImageViewing.js
-@@ -18,11 +18,21 @@ const DEFAULT_BG_COLOR = "#000";
- const DEFAULT_DELAY_LONG_PRESS = 800;
+@@ -19,9 +19,24 @@
  const SCREEN = Dimensions.get("screen");
  const SCREEN_WIDTH = SCREEN.width;
 -function ImageViewing({ images, keyExtractor, imageIndex, visible, onRequestClose, onLongPress = () => { }, onImageIndexChange, animationType = DEFAULT_ANIMATION_TYPE, backgroundColor = DEFAULT_BG_COLOR, presentationStyle, swipeToCloseEnabled, doubleTapToZoomEnabled, delayLongPress = DEFAULT_DELAY_LONG_PRESS, HeaderComponent, FooterComponent, }) {
-+function ImageViewing({ images, keyExtractor, imageIndex, visible, onRequestClose, onLongPress = () => { }, onImageIndexChange, animationType = DEFAULT_ANIMATION_TYPE, backgroundColor = DEFAULT_BG_COLOR, presentationStyle, swipeToCloseEnabled, doubleTapToZoomEnabled, delayLongPress = DEFAULT_DELAY_LONG_PRESS, HeaderComponent, FooterComponent, overlay, }) {
++const noop = () => {};
++function ImageViewing({ images, keyExtractor, imageIndex, visible, onRequestClose, onLongPress = noop, onImageIndexChange, animationType = DEFAULT_ANIMATION_TYPE, backgroundColor = DEFAULT_BG_COLOR, presentationStyle, swipeToCloseEnabled, doubleTapToZoomEnabled, delayLongPress = DEFAULT_DELAY_LONG_PRESS, HeaderComponent, FooterComponent, overlay, }) {
      const imageList = useRef(null);
-     const [opacity, onRequestCloseEnhanced] = useRequestClose(onRequestClose);
+-    const [opacity, onRequestCloseEnhanced] = useRequestClose(onRequestClose);
++    const [opacity, close] = useRequestClose(onRequestClose);
++    const closeRef = useRef(close);
++    closeRef.current = close;
++    const onRequestCloseEnhanced = useCallback(() => closeRef.current(), []);
      const [currentImageIndex, onScroll] = useImageIndexChange(imageIndex, SCREEN);
      const [headerTransform, footerTransform, toggleBarsVisible] = useAnimatedComponents();
 +    useEffect(() => {
 +        var _a;
-+        if (!visible) {
++        // A settled swipe is echoed by the parent. Only external jumps need scrolling.
++        if (!visible || imageIndex === currentImageIndex) {
 +            return;
 +        }
 +        (_a = imageList.current) === null || _a === void 0 ? void 0 : _a.scrollToIndex({
@@ -24,20 +28,59 @@ index 3d7641a..373421d 100644
 +    }, [imageIndex, visible]);
      useEffect(() => {
          if (onImageIndexChange) {
-             onImageIndexChange(currentImageIndex);
-@@ -61,6 +71,8 @@ function ImageViewing({ images, keyExtractor, imageIndex, visible, onRequestClos
-         imageIndex: currentImageIndex,
+@@ -46,5 +61,5 @@
+     })) : (<ImageDefaultHeader onRequestClose={onRequestCloseEnhanced}/>)}
+         </Animated.View>
+-        <VirtualizedList ref={imageList} data={images} horizontal pagingEnabled windowSize={2} initialNumToRender={1} maxToRenderPerBatch={1} showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} initialScrollIndex={imageIndex} getItem={(_, index) => images[index]} getItemCount={() => images.length} getItemLayout={(_, index) => ({
++        <VirtualizedList ref={imageList} data={images} horizontal pagingEnabled windowSize={3} initialNumToRender={1} maxToRenderPerBatch={2} showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} initialScrollIndex={imageIndex} getItem={(_, index) => images[index]} getItemCount={() => images.length} getItemLayout={(_, index) => ({
+         length: SCREEN_WIDTH,
+         offset: SCREEN_WIDTH * index,
+@@ -62,4 +77,6 @@
      })}
            </Animated.View>)}
 +        {/* 2026.12.01 같은 화면(Modal) 안에서 사진 위를 덮는 레이어(iOS 슬라이드쇼) — 두 번째 Modal을 띄우지 않기 위해 추가 by yen */}
 +        {overlay}
        </View>
      </Modal>);
- }
-@@ -82,5 +94,5 @@ const styles = StyleSheet.create({
-         bottom: 0,
+@@ -83,4 +100,4 @@
      },
  });
 -const EnhancedImageViewing = (props) => (<ImageViewing key={props.imageIndex} {...props}/>);
 +const EnhancedImageViewing = (props) => (<ImageViewing {...props}/>);
  export default EnhancedImageViewing;
+diff --git a/node_modules/react-native-image-viewing/dist/components/ImageItem/ImageItem.ios.js b/node_modules/react-native-image-viewing/dist/components/ImageItem/ImageItem.ios.js
+--- a/node_modules/react-native-image-viewing/dist/components/ImageItem/ImageItem.ios.js
++++ b/node_modules/react-native-image-viewing/dist/components/ImageItem/ImageItem.ios.js
+@@ -19,5 +19,9 @@
+ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPress, swipeToCloseEnabled = true, doubleTapToZoomEnabled = true, }) => {
+     const scrollViewRef = useRef(null);
+-    const [loaded, setLoaded] = useState(false);
++    const [displayed, setDisplayed] = useState(null);
++    const requested = useRef(imageSrc);
++    requested.current = imageSrc;
++    // The page key identifies the asset. Keep its mounted preview until the file loads.
++    const layers = displayed && displayed.uri !== imageSrc.uri ? [displayed, imageSrc] : [imageSrc];
+     const [scaled, setScaled] = useState(false);
+     const imageDimensions = useImageDimensions(imageSrc);
+@@ -61,7 +65,13 @@
+         onScroll,
+     })}>
+-        {(!loaded || !imageDimensions) && <ImageLoading />}
++        {(!displayed || !imageDimensions) && <View style={StyleSheet.absoluteFill}><ImageLoading /></View>}
+         <TouchableWithoutFeedback onPress={doubleTapToZoomEnabled ? handleDoubleTap : undefined} onLongPress={onLongPressHandler} delayLongPress={delayLongPress}>
+-          <Animated.Image source={imageSrc} style={imageStylesWithOpacity} onLoad={() => setLoaded(true)}/>
++          <View style={styles.listItem}>
++            {layers.map(source => (
++              <Animated.Image key={source.uri} source={source} style={[styles.layer, imageStylesWithOpacity]} onLoad={() => {
++                  if (requested.current.uri === source.uri) setDisplayed(source);
++              }}/>
++            ))}
++          </View>
+         </TouchableWithoutFeedback>
+       </ScrollView>
+@@ -69,4 +79,5 @@
+ };
+ const styles = StyleSheet.create({
++    layer: { position: "absolute", left: 0, top: 0 },
+     listItem: {
+         width: SCREEN_WIDTH,

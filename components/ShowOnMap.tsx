@@ -51,14 +51,18 @@ type Props = {
   preparingLocations?: boolean;
 };
 
-const resolveDetailUri = async (sourceUri: string) => {
+const resolveDetailUri = async (sourceUri: string, localOnly = false) => {
   if (!sourceUri) return sourceUri;
   try {
     if (sourceUri.startsWith("ph://")) {
       const assetId = getAssetIdFromPhUri(sourceUri);
       if (!assetId) return sourceUri;
-      const info = await MediaLibrary.getAssetInfoAsync(assetId);
-      return info?.localUri ?? info?.uri ?? sourceUri;
+      const info = await MediaLibrary.getAssetInfoAsync(assetId, {
+        shouldDownloadFromNetwork: !localOnly,
+      });
+      return (
+        info?.localUri ?? (localOnly ? sourceUri : (info?.uri ?? sourceUri))
+      );
     }
     return sourceUri;
   } catch {
@@ -77,7 +81,9 @@ export default function MapView({
   const { slideshowTime } = useSlideshowTime();
   const [visible, setVisible] = useState(false);
   const [detailVisible, setDetailVisible] = useState(false);
-  const [detailImages, setDetailImages] = useState<{ uri: string }[]>([]);
+  const [detailImages, setDetailImages] = useState<
+    { uri: string; sourceUri: string }[]
+  >([]);
   const [detailIndex, setDetailIndex] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const [slideshowOn, setSlideshowOn] = useState(false);
@@ -192,7 +198,7 @@ export default function MapView({
           for (const { index, uri } of updates) {
             if (!prev[index] || prev[index].uri === uri) continue;
             if (next === prev) next = prev.slice();
-            next[index] = { uri };
+            next[index] = { ...prev[index], uri };
           }
           return next;
         });
@@ -263,6 +269,7 @@ export default function MapView({
         setDetailLoading(detailMeta[0].sourceUri.startsWith("ph://"));
         setDetailImages(
           detailMeta.map(({ sourceUri }: { sourceUri: string }) => ({
+            sourceUri,
             uri: sourceUri,
           })),
         );

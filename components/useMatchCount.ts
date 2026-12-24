@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import type { DateTimeFilterState } from "@/lib/photoFilters";
 import type { PlaceChoice } from "@/lib/locationSelection";
+import { useI18n } from "./context/useI18n";
 
 type Draft = PlaceChoice | DateTimeFilterState;
-export type CountMatches = (draft: Draft) => Promise<number | null>;
+type MatchCount = number | "pending" | null;
+export type CountMatches = (draft: Draft) => Promise<MatchCount>;
 export type CountProps = {
   countMatches: CountMatches;
   countInvalidation: RefObject<(() => void) | null>;
@@ -16,6 +18,7 @@ export function useMatchCount(
   places?: readonly unknown[],
   updatingPlaces?: boolean,
 ) {
+  const { t } = useI18n();
   const [revision, setRevision] = useState(0);
   const active = draft !== null;
   const request = useMemo(
@@ -24,7 +27,7 @@ export function useMatchCount(
   );
   const [result, setResult] = useState<{
     request: typeof request;
-    count: number | null;
+    count: MatchCount;
   }>();
   useEffect(() => {
     if (!active) return;
@@ -37,7 +40,7 @@ export function useMatchCount(
   }, [active, countInvalidation]);
   useEffect(() => {
     const currentDraft = request.draft;
-    if (!currentDraft) return;
+    if (!currentDraft || request.updatingPlaces) return;
     let current = true;
     const timer = setTimeout(() => {
       request.countMatches(currentDraft).then(
@@ -56,8 +59,7 @@ export function useMatchCount(
       clearTimeout(timer);
     };
   }, [request]);
-  const count = result?.request === request ? result.count : undefined;
-  return count === null
-    ? ""
-    : " (" + (count === undefined ? "…" : count.toLocaleString()) + ")";
+  const count = result?.request === request ? result.count : "pending";
+  if (count === null) return "";
+  return ` (${count === "pending" ? t("checkingPhotoCount") : count.toLocaleString()})`;
 }

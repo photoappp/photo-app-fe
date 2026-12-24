@@ -66,6 +66,7 @@ export const TRANSLATIONS = {
     allCities: "All Cities",
     /* 2026.10.19 필터 시트의 검색 버튼 — 조건 변경은 이 버튼을 눌러야 적용된다 (PicQly-T와 동일) by Claude */
     viewResults: "View",
+    checkingPhotoCount: "Checking...",
     searching: "Searching…",
     invalidDateRange: "Start date is after the end date.",
     play: "Play",
@@ -243,6 +244,7 @@ export const TRANSLATIONS = {
     allCities: "모든 도시",
     /* 2026.10.19 필터 시트의 검색 버튼 — 조건 변경은 이 버튼을 눌러야 적용된다 (PicQly-T와 동일) by Claude */
     viewResults: "보기",
+    checkingPhotoCount: "확인 중...",
     searching: "검색 중…",
     invalidDateRange: "시작일이 종료일보다 늦습니다.",
     play: "플레이",
@@ -393,6 +395,7 @@ export const TRANSLATIONS = {
     allCities: "すべての都市",
     /* 2026.10.19 필터 시트의 검색 버튼 — 조건 변경은 이 버튼을 눌러야 적용된다 (PicQly-T와 동일) by Claude */
     viewResults: "表示",
+    checkingPhotoCount: "確認中...",
     searching: "検索中…",
     invalidDateRange: "開始日が終了日より後になっています。",
     play: "プレイ",
@@ -539,6 +542,7 @@ export const TRANSLATIONS = {
     allCities: "所有城市",
     /* 2026.10.19 필터 시트의 검색 버튼 — 조건 변경은 이 버튼을 눌러야 적용된다 (PicQly-T와 동일) by Claude */
     viewResults: "查看",
+    checkingPhotoCount: "確認中...",
     searching: "搜尋中…",
     invalidDateRange: "開始日期晚於結束日期。",
     play: "播放",
@@ -682,6 +686,7 @@ export const TRANSLATIONS = {
     allCities: "所有城市",
     /* 2026.10.19 필터 시트의 검색 버튼 — 조건 변경은 이 버튼을 눌러야 적용된다 (PicQly-T와 동일) by Claude */
     viewResults: "查看",
+    checkingPhotoCount: "确认中...",
     searching: "搜索中…",
     invalidDateRange: "开始日期晚于结束日期。",
     play: "播放",
@@ -832,6 +837,7 @@ export const TRANSLATIONS = {
     allCities: "Toutes les villes",
     /* 2026.10.19 필터 시트의 검색 버튼 — 조건 변경은 이 버튼을 눌러야 적용된다 (PicQly-T와 동일) by Claude */
     viewResults: "Voir",
+    checkingPhotoCount: "Vérification...",
     searching: "Recherche…",
     invalidDateRange: "La date de début est postérieure à la date de fin.",
     play: "Lecture",
@@ -985,6 +991,7 @@ export const TRANSLATIONS = {
     allCities: "Todas las ciudades",
     /* 2026.10.19 필터 시트의 검색 버튼 — 조건 변경은 이 버튼을 눌러야 적용된다 (PicQly-T와 동일) by Claude */
     viewResults: "Ver",
+    checkingPhotoCount: "Comprobando...",
     searching: "Buscando…",
     invalidDateRange: "La fecha de inicio es posterior a la de fin.",
     play: "Reproducir",

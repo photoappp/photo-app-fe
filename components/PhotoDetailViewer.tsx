@@ -33,7 +33,7 @@ const ImageViewingComponent = ImageViewing as unknown as ComponentType<
 
 type Props = {
   visible: boolean;
-  images: { uri: string }[];
+  images: { uri: string; sourceUri?: string }[];
   imageIndex: number;
   onImageIndexChange?: (index: number) => void;
   onRequestClose: () => void;
@@ -382,6 +382,9 @@ export default function PhotoDetailViewer({
       ) : null}
       <ImageViewingComponent
         images={images}
+        keyExtractor={(_, index) =>
+          images[index].sourceUri ?? images[index].uri
+        }
         imageIndex={imageIndex}
         visible={viewerModalVisible}
         onRequestClose={onRequestClose}

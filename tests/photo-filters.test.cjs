@@ -208,6 +208,93 @@ test("map opens first photo before adjacent reads and shares them across swipes"
   assert.deepEqual(reads, ["ph://0", "ph://1", "ph://2"]);
 });
 
+test("swipes prepare only immediate local neighbors and share a pending lookup on reversal", async () => {
+  const reads = [];
+  let release;
+  const slow = new Promise((resolve) => {
+    release = resolve;
+  });
+  const items = ["a", "b", "c", "d"].map((id) => ({ sourceUri: "ph://" + id }));
+  const show = load("photoViewer").createDetailWindow(
+    items,
+    async (uri, localOnly) => {
+      reads.push([uri, localOnly]);
+      if (uri === "ph://c") await slow;
+      return uri + "-local";
+    },
+  );
+  const seen = [];
+  let index = 1;
+  const visit = (i) =>
+    show(
+      i,
+      () => index === i,
+      (updates) => seen.push(...updates.map((u) => u.uri)),
+    );
+  const first = visit(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(reads, [
+    ["ph://b", false],
+    ["ph://c", true],
+    ["ph://a", true],
+  ]);
+  index = 2;
+  const second = visit(2);
+  release();
+  await Promise.all([first, second]);
+  assert.deepEqual(seen, [
+    "ph://b-local",
+    "ph://c-local",
+    "ph://d-local",
+    "ph://b-local",
+  ]);
+  index = 1;
+  await visit(1);
+  assert.equal(reads.length, 4);
+});
+
+test("swiping onto a cloud-only photo can request its original after local preparation", async () => {
+  const reads = [];
+  const items = [{ sourceUri: "ph://a" }, { sourceUri: "ph://b" }];
+  const show = load("photoViewer").createDetailWindow(
+    items,
+    async (uri, localOnly) => {
+      reads.push([uri, localOnly]);
+      return localOnly ? uri : uri + "-original";
+    },
+  );
+  await show(
+    0,
+    () => true,
+    () => {},
+  );
+  const seen = [];
+  await show(
+    1,
+    () => true,
+    (updates) => seen.push(updates[0].uri),
+  );
+  assert.deepEqual(reads, [
+    ["ph://a", false],
+    ["ph://b", true],
+    ["ph://b", false],
+  ]);
+  assert.equal(seen[0], "ph://b-original");
+});
+
+test("viewer patch keeps the loaded iOS layer and skips scroll echoes", () => {
+  const patch = readFileSync(
+    require.resolve("../patches/react-native-image-viewing+0.2.2.patch"),
+    "utf8",
+  );
+  const { parsePatchFile } = require("patch-package/dist/patch/parse");
+  assert.equal(parsePatchFile(patch).length, 2);
+  assert.match(patch, /if \(!visible \|\| imageIndex === currentImageIndex\)/);
+  assert.match(patch, /\[displayed, imageSrc\]/);
+  assert.match(patch, /key=\{source.uri\}/);
+  assert.match(patch, /requested.current.uri === source.uri/);
+});
+
 test("closing a map cluster suppresses late updates and adjacent reads", async () => {
   let active = true;
   let count = 0;

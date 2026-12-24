@@ -1606,10 +1606,11 @@ export default function HomeScreen() {
   const {
     viewerImages,
     setViewerDetailUriMap,
-    resolveViewerDetailUri,
     handleSlideshow,
     handleViewerPlayPress,
   } = useViewerPlayback({
+    viewerVisible: viewerVisible && hasPhotoAccess === true,
+    viewerIndex,
     viewerPhotoUris,
     displayUriMap,
     resolvedUriCacheRef,
@@ -1799,7 +1800,7 @@ export default function HomeScreen() {
         }),
       ]);
       return state.hasNextPage || version !== dataVersionRef.current
-        ? null
+        ? "pending"
         : total;
     },
     [buildDbPlaceFilter, filter],
@@ -3339,17 +3340,10 @@ export default function HomeScreen() {
       setViewerVisible(true);
       /* 2026.05.27 선택한 사진의 위치 메타 유무를 즉시 확인하기 위한 진단 로그 추가 by June */
       void debugPhotoLocationMeta(item);
-      /* 2026.04.22 상세 보기 진입 시 선택 사진만 고해상도 URI를 비동기 보강해 리스트 전체 메모리 사용 없이 상세 품질을 확보하기 위해 추가 by June */
-      void resolveViewerDetailUri(item.uri);
       /* 2026.05.06 사용자가 선택한 사진의 위치정보는 즉시 우선 보강해 상세 진입 직후 공백 시간을 줄이기 위해 추가 by June */
       void prioritizePhotoLocation(item);
-      /* 2026.04.22 좌우 스와이프 첫 체감을 개선하기 위해 인접 1장의 URI도 선행 보강하되 범위를 최소화해 메모리 피크를 제한 by June */
-      const next = photosRef.current[index + 1];
-      if (next?.uri) {
-        void resolveViewerDetailUri(next.uri);
-      }
     },
-    [debugPhotoLocationMeta, prioritizePhotoLocation, resolveViewerDetailUri],
+    [debugPhotoLocationMeta, prioritizePhotoLocation],
   );
 
   const normalizeDateOnly = useCallback((value: Date) => {
@@ -5076,7 +5070,6 @@ export default function HomeScreen() {
             if (nextViewerUri) {
               const nextViewerPhoto = viewerByUri?.get(nextViewerUri);
               void prioritizePhotoLocation(nextViewerPhoto);
-              void resolveViewerDetailUri(nextViewerUri);
             }
           }}
           primaryButtonMode={slideshowOn ? "pause" : "play"}

@@ -1,5 +1,11 @@
 import { getAssetIdFromPhUri } from "@/lib/photoAssetId";
-import { useState, useCallback, useMemo, type RefObject } from "react";
+import {
+  useEffect,
+  useState,
+  useCallback,
+  useMemo,
+  type RefObject,
+} from "react";
 import { Platform } from "react-native";
 import * as MediaLibrary from "expo-media-library";
 import type { Photo } from "@/types/Photo";
@@ -7,7 +13,12 @@ import type { useHomeSlideshow } from "@/components/useHomeSlideshow";
 
 import { upsertDisplayUriCacheRows } from "@/lib/db/photoMetadataDb";
 import { recordAnalyticsEvent } from "@/lib/analytics";
+import { createDetailWindow } from "@/lib/photoViewer";
+
+type ViewerSource = { uri: string; sourceUri: string };
 export function useViewerPlayback({
+  viewerIndex,
+  viewerVisible,
   viewerPhotoUris,
   displayUriMap,
   resolvedUriCacheRef,
@@ -17,6 +28,8 @@ export function useViewerPlayback({
   slideshowOn,
   prioritizePhotoLocation,
 }: {
+  viewerIndex: number;
+  viewerVisible: boolean;
   viewerPhotoUris: string[];
   displayUriMap: Record<string, string>;
   resolvedUriCacheRef: RefObject<Map<string, string>>;
@@ -28,21 +41,31 @@ export function useViewerPlayback({
 }) {
   /* 2026.04.22 썸네일 리스트는 경량 URI를 유지하고 상세 뷰어에서만 고해상도 URI를 점진 교체하기 위해 뷰어 전용 URI 맵 상태를 추가 by June */
   const [viewerDetailUriMap, setViewerDetailUriMap] = useState<
-    Record<string, string>
+    Record<string, ViewerSource>
   >({});
-  // ImageViewing 에 넘길 images 배열 (형식: { uri: string }[])
-  const viewerImages = useMemo(
-    /* 2026.04.22 상세 진입 후 해상도 보강된 URI가 있으면 뷰어에서 우선 사용하도록 병합해 썸네일/상세 로딩 경로를 분리하기 위해 수정 by June */
+  const items = useMemo(
+    () => viewerPhotoUris.map((sourceUri) => ({ sourceUri })),
+    [viewerPhotoUris],
+  );
+  const previews = useMemo(
     () =>
-      viewerPhotoUris.map((uri) => ({
-        uri: viewerDetailUriMap[uri] ?? displayUriMap[uri] ?? uri,
+      items.map(({ sourceUri }) => ({
+        sourceUri,
+        uri: displayUriMap[sourceUri] ?? sourceUri,
       })),
-    [displayUriMap, viewerDetailUriMap, viewerPhotoUris],
+    [displayUriMap, items],
+  );
+  const viewerImages = useMemo(
+    () =>
+      previews.map(
+        (preview) => viewerDetailUriMap[preview.sourceUri] ?? preview,
+      ),
+    [previews, viewerDetailUriMap],
   );
 
   /* 2026.04.15 iOS에서 ph:// URI를 file://(localUri)로 정규화해 RCTImageURLLoaders 충돌 에러를 회피하기 위해 추가 by June */
   const resolveDisplayUri = useCallback(
-    async (uri: string) => {
+    async (uri: string, localOnly = false) => {
       if (Platform.OS !== "ios") return uri;
       if (!uri.startsWith("ph://")) return uri;
 
@@ -52,7 +75,9 @@ export function useViewerPlayback({
       try {
         const assetId = getAssetIdFromPhUri(uri);
         if (!assetId) return uri;
-        const info = await MediaLibrary.getAssetInfoAsync(assetId);
+        const info = await MediaLibrary.getAssetInfoAsync(assetId, {
+          shouldDownloadFromNetwork: !localOnly,
+        });
         const resolved = info?.localUri ?? "";
         if (!resolved.startsWith("file://")) {
           return uri;
@@ -79,17 +104,56 @@ export function useViewerPlayback({
     [resolvedUriCacheRef],
   );
 
-  /* 2026.04.22 사용자가 사진을 눌렀을 때 해당 항목만 고해상도 URI로 보강해 리스트 전체 변환 없이 상세 품질을 확보하기 위해 뷰어 전용 로더를 추가 by June */
+  const publishDetails = useCallback((updates: ViewerSource[]) => {
+    setViewerDetailUriMap((prev) => {
+      let next = prev;
+      for (const source of updates) {
+        const { sourceUri, uri } = source;
+        if (uri === sourceUri || prev[sourceUri]?.uri === uri) continue;
+        if (next === prev) next = { ...prev };
+        next[sourceUri] = source;
+      }
+      return next;
+    });
+  }, []);
   const resolveViewerDetailUri = useCallback(
     async (sourceUri: string) => {
-      const resolved = await resolveDisplayUri(sourceUri);
-      setViewerDetailUriMap((prev) => {
-        if (prev[sourceUri] === resolved) return prev;
-        return { ...prev, [sourceUri]: resolved };
-      });
+      const uri = await resolveDisplayUri(sourceUri);
+      publishDetails([{ sourceUri, uri }]);
     },
-    [resolveDisplayUri],
+    [resolveDisplayUri, publishDetails],
   );
+
+  const loadWindow = useMemo(
+    () => createDetailWindow(items, resolveDisplayUri),
+    [items, resolveDisplayUri],
+  );
+  useEffect(() => {
+    if (!viewerVisible || slideshowOn || Platform.OS !== "ios") return;
+    let active = true;
+    void loadWindow(
+      viewerIndex,
+      () => active,
+      (updates) => {
+        publishDetails(
+          updates.map(({ index, uri }) => ({
+            sourceUri: items[index].sourceUri,
+            uri,
+          })),
+        );
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [
+    items,
+    loadWindow,
+    publishDetails,
+    slideshowOn,
+    viewerIndex,
+    viewerVisible,
+  ]);
 
   const prepareAndStartSlideshow = useCallback(
     async (params?: { startIndex?: number; sourceUris?: string[] }) => {
@@ -158,7 +222,6 @@ export function useViewerPlayback({
   return {
     viewerImages,
     setViewerDetailUriMap,
-    resolveViewerDetailUri,
     handleSlideshow,
     handleViewerPlayPress,
   };
