@@ -230,7 +230,7 @@ Build 36 (1.0.1) from `49df593` passed signing, test-ad and packaged UMP checks.
 
 The local release wrapper reads the Android version and code from `expo.android` in `app.json`. The December 19 submission included eight localized store listing changes, release notes in all eight store languages and the Data safety update. Before the next upload, 1.0.6 (42) was available in all 178 regions and 41 was inactive.
 
-Android 1.0.8 (44) is configured in `app.json`. At preflight, Play Console showed 1.0.7 (43) from `6d29028` fully rolled out in all 178 regions, with 43 the highest uploaded version code. The Android change leaves iOS versioning unchanged.
+Android 1.0.9 (45) is configured in `app.json`. On December 24, 2026, Play Console showed 1.0.8 (44) fully rolled out in all 178 regions and 44 as the highest uploaded code across tracks. The new Android candidate includes the reward popup shortcut to Shop from `54d6994`. iOS versioning is unchanged.
 
 On December 21, 2026, Play reported High DEX optimization, R8 Full Mode, optimized resource shrinking and 12 MB of uncompressed DEX for build 43. The R8 and edge-to-edge recommendations still named 1.0.6 (42). Check for recommendations specific to 43 after rollout.
 
