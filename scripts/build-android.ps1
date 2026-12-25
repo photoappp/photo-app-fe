@@ -8,7 +8,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'android-optimizer.ps1')
-$sunnySession = Start-SunnyAndroidSession
+$sunnySession = Start-SunnyAndroidSession -QaApk:($Mode -eq 'QA')
 try {
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/android-build-support.ps1"
@@ -136,7 +136,9 @@ try {
         Set-Location -LiteralPath $root
     }
     Set-AndroidStage 'storeChecks'
-    & node scripts/verify-shop-currency.cjs
+    $sunnyShopFlags = @()
+    if ($env:SUNNY_LOCAL_QA_APK -eq '1') { $sunnyShopFlags += '--qa-apk' }
+    & node scripts/verify-shop-currency.cjs @sunnyShopFlags
     if ($LASTEXITCODE) { throw 'Shop currency preflight failed. Build stopped.' }
     & node scripts/check-store-ads.cjs
     if ($LASTEXITCODE) { throw 'Ad configuration preflight failed.' }
