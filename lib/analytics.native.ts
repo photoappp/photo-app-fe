@@ -10,7 +10,11 @@ export async function recordAnalyticsEvent(
   parameters?: EventParameters,
 ) {
   try {
-    await logEvent(getAnalytics(), name, parameters);
+    await logEvent(getAnalytics(), name, {
+      ...parameters,
+      build_type: __DEV__ || (Platform.OS === "android" &&
+        process.env.EXPO_PUBLIC_PICQLY_QA_APK === "true") ? "qa" : "production",
+    });
   } catch (error) {
     console.warn(`[Analytics] Could not record ${name}`, error);
   }

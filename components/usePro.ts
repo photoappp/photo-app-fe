@@ -1,10 +1,12 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import { requireOptionalNativeModule } from "expo-modules-core";
+import { recordAnalyticsEvent } from "@/lib/analytics";
 import { createProStore, type Store } from "@/lib/proStore";
 
 export const proStore = createProStore(
   requireOptionalNativeModule<Store>("PicQlyPro"),
+  (event) => { void recordAnalyticsEvent(event); },
 );
 export const usePro = () =>
   useSyncExternalStore(

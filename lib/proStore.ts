@@ -65,7 +65,7 @@ type State = {
   notice: "failed" | "cancelled" | "none" | "changedPrice" | null;
 };
 
-export function createProStore(store: Store | null) {
+export function createProStore(store: Store | null, report?: (event: string) => void) {
   let state: State = {
     initialCheckComplete: !store,
     owned: store?.cached() ?? false,
@@ -124,6 +124,8 @@ export function createProStore(store: Store | null) {
       void run("refresh");
       return;
     }
+    if (status === "cancelled") report?.("purchase_cancelled");
+    if (status === "failed") report?.("purchase_failed");
     submitted = status === "submitted";
     if (status === "owned")
       update({
@@ -171,6 +173,7 @@ export function createProStore(store: Store | null) {
     try {
       if (op === "buy" && displayed) {
         const revision = callbackRevision;
+        report?.("purchase_initiated");
         const outcome = await store.buy(displayed.key);
         trace(op, outcome, started);
         if (revision === callbackRevision) changed(outcome);
@@ -200,6 +203,7 @@ export function createProStore(store: Store | null) {
         // Keep its explicit reconciliation unless a transaction superseded it.
         if (superseded()) return;
         const owned = status === "owned" || status === "ownedUnfinished";
+        if (op === "restore" && owned) report?.("restore_completed");
         if (status === "submitted") submitted = true;
         else if (owned || status === "pending" || op === "restore")
           submitted = false;
@@ -236,6 +240,7 @@ export function createProStore(store: Store | null) {
       }
     } catch {
       trace(op, "dispatch-error", started);
+      if (op === "buy") report?.("purchase_failed");
       update({ known: false, notice: "failed" });
     } finally {
       joinRefresh = undefined;
@@ -273,6 +278,7 @@ export function createProStore(store: Store | null) {
     shop(open: boolean) {
       if (visible === open) return;
       visible = open;
+      if (open) report?.("shop_opened");
       session++;
       if (open && active && joinRefresh) joinRefresh();
       else if (open) void run("refresh");

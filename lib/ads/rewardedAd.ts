@@ -1,4 +1,5 @@
 import { getAdNetwork, subscribeAdNetwork } from "@/lib/ads/adNetwork";
+import { recordAnalyticsEvent } from "../analytics";
 import { earnedAccessDurationMs } from "./adBuildProfile";
 import { AppState, Platform } from "react-native";
 import {
@@ -247,6 +248,7 @@ function reconcile() {
 function handleLoadError(slot: Slot, attempt: Attempt, error: unknown) {
   if (slot.attempt !== attempt || slot.state !== "loading") return;
   trace(slot, "load-error", error);
+  if (attempt.consentRevision === consentRevision) void recordAnalyticsEvent("rewarded_ad_failed");
   if (attempt.consentRevision !== consentRevision) {
     failSlot(slot, "privacyChanged");
   } else {
@@ -313,6 +315,7 @@ function listenForReward(
       cancel();
       const now = Date.now();
       accessUntil = now + earnedAccessDurationMs;
+      void recordAnalyticsEvent("rewarded_ad_earned");
       console.info("[RewardedAd]", {
         event: "earned",
         attempt: id,
@@ -348,6 +351,7 @@ function issueLoad(slot: Slot) {
         failSlot(slot, "privacyChanged");
       } else {
         slot.state = "loaded";
+        void recordAnalyticsEvent("rewarded_ad_loaded");
         slot.demanded = false;
         slot.loadedAt = Date.now();
       }
@@ -406,6 +410,7 @@ function issueLoad(slot: Slot) {
   slot.retryAt = 0;
   trace(slot, "load");
   try {
+    void recordAnalyticsEvent("rewarded_ad_requested");
     ad.load();
   } catch (error) {
     handleLoadError(slot, attempt, error);
