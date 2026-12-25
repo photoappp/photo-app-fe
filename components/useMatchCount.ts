@@ -60,6 +60,24 @@ export function useMatchCount(
     };
   }, [request]);
   const count = result?.request === request ? result.count : "pending";
-  if (count === null) return "";
+  // Index updates can restart the query without changing the user's draft.
+  const pendingDraft = count === "pending" ? draft : null;
+  const showChecking = useDelayedCountStatus(pendingDraft);
+  if (!draft || count === null || (count === "pending" && !showChecking))
+    return "";
   return ` (${count === "pending" ? t("checkingPhotoCount") : count.toLocaleString()})`;
+}
+
+// Keep one deadline across updates for the same filter, including page loads.
+export function useDelayedCountStatus(pending: Draft | string | null) {
+  const [elapsedFor, setElapsedFor] = useState<typeof pending>(null);
+  useEffect(() => {
+    if (pending === null) {
+      setElapsedFor(null);
+      return;
+    }
+    const timer = setTimeout(() => setElapsedFor(pending), 1000);
+    return () => clearTimeout(timer);
+  }, [pending]);
+  return pending !== null && elapsedFor === pending;
 }

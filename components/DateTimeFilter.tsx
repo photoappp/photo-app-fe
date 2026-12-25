@@ -721,7 +721,7 @@ export default function DateTimeFilter({
       ? pendingRange
       : null,
   );
-  const viewLabel = searching ? t("searching") : t("viewResults") + countLabel;
+  const viewSuffix = searching ? ` (${t("searching")})` : countLabel;
 
   const runDateSearch = () => {
     if (
@@ -811,7 +811,8 @@ export default function DateTimeFilter({
               onPress={() => void applyDatePreset("all_times")}
             />
             <FilterActionButton
-              label={viewLabel}
+              label={t("viewResults")}
+              suffix={viewSuffix}
               primary
               disabled={isSearchDisabled}
               temporarilyBlocked={datePresetPending}
@@ -881,7 +882,8 @@ export default function DateTimeFilter({
               }}
             />
             <FilterActionButton
-              label={viewLabel}
+              label={t("viewResults")}
+              suffix={viewSuffix}
               primary
               disabled={isSearchDisabled}
               onPress={runTimeSearch}

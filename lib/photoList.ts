@@ -88,3 +88,15 @@ export function mergeDbPhotoPage(existing: Photo[], page: Photo[]): Photo[] {
   }
   return merged.concat(additions.slice(next));
 }
+
+// SQL counts can precede rendering and include rows removed by the grid filters.
+export function matchingFooterCount(state: {
+  visibleCount: number;
+  hasNextPage: boolean;
+  loading: boolean;
+  painting: boolean;
+}): number | null {
+  return state.loading || state.hasNextPage || state.painting
+    ? null
+    : state.visibleCount;
+}

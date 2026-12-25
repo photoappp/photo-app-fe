@@ -262,10 +262,9 @@ export default function LocationSelector(props: Props) {
               })}
             </View>
             <FilterActionButton
-              label={
-                searching
-                  ? t("searching")
-                  : t("viewResults") + (empty ? " (0)" : countLabel)
+              label={t("viewResults")}
+              suffix={
+                searching ? ` (${t("searching")})` : empty ? " (0)" : countLabel
               }
               primary
               disabled={blocked}

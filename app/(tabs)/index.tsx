@@ -2,7 +2,10 @@ import {
   readHomeFilters,
   saveHomeFilters,
 } from "@/components/home/homeFilterStorage";
-import type { CountMatches } from "@/components/useMatchCount";
+import {
+  type CountMatches,
+  useDelayedCountStatus,
+} from "@/components/useMatchCount";
 import { firstLaunchRangeStart } from "@/components/home/firstLaunchRangeStart";
 import { checkPhotoAccess } from "@/components/home/checkPhotoAccess";
 import {
@@ -149,6 +152,7 @@ import {
   mergeDbPhotoPage,
   sortPhotosForDisplay,
   visibleGridRange,
+  matchingFooterCount,
 } from "@/lib/photoList";
 import { recordPerfMetric } from "@/lib/services/perfMetrics";
 import {
@@ -243,7 +247,6 @@ type MediaKindCacheEntry = {
 };
 
 type MatchingPhotoCount = { filterKey: string; total: number | null };
-const COUNTING_PHOTOS_DELAY_MS = 500;
 /* 2026.11.04 현재 세그먼트 썸네일이 먼저 그려지도록 다른 세그먼트 미리 읽기는 잠시 뒤에 시작 by yen */
 const HOME_IDLE_DELAY_MS = 800;
 /* 2026.11.08 인덱싱 중 Photos/Screenshots가 비어 있을 때 DB를 다시 확인하는 간격 by yen */
@@ -301,14 +304,8 @@ export default function HomeScreen() {
   const [matchingPhotoCount, setMatchingPhotoCount] =
     useState<MatchingPhotoCount | null>(null);
   const matchingPhotoCountRef = useRef<MatchingPhotoCount | null>(null);
-  const [slowMatchingCountKey, setSlowMatchingCountKey] = useState<
-    string | null
-  >(null);
-  const matchingCountIndicatorMountedRef = useRef(false);
-  const matchingCountRequestRef = useRef<{
-    filterKey: string;
-    timer: ReturnType<typeof setTimeout>;
-  } | null>(null);
+  const [switchingKind, setSwitchingKind] = useState(false);
+  const [indexRefresh, setIndexRefresh] = useState<symbol | null>(null);
   /* 2026.05.06 썸네일 선노출 이후 위치 팔로업 작업의 중복 실행을 막기 위해 in-flight ref를 추가 by June */
   /* 2026.05.06 기본 화면 위치 팔로업이 겹쳐 돌며 state 갱신 순서가 꼬이지 않도록 단일 실행 가드를 두기 위해 추가 by June */
   const locationFollowUpInFlightRef = useRef(false);
@@ -496,56 +493,6 @@ export default function HomeScreen() {
     loadAllPhotosFromDbForDateTime,
     pageKeyFor,
   } = usePhotoCoverage(photosAllRef, matchingFilterKey);
-  const clearMatchingCountIndicator = useCallback(() => {
-    const request = matchingCountRequestRef.current;
-    if (!request) return;
-    clearTimeout(request.timer);
-    matchingCountRequestRef.current = null;
-    setSlowMatchingCountKey(null);
-  }, []);
-  const startMatchingCountIndicator = useCallback(
-    (filterKey: string) => {
-      if (
-        !matchingCountIndicatorMountedRef.current ||
-        filterKey !== matchingFilterKey(filterRef.current)
-      )
-        return;
-      const known = matchingPhotoCountRef.current;
-      if (known?.filterKey === filterKey && known.total !== null) return;
-      clearMatchingCountIndicator();
-      const request = {
-        filterKey,
-        timer: setTimeout(() => {
-          if (
-            matchingCountRequestRef.current === request &&
-            filterKey === matchingFilterKey(filterRef.current)
-          ) {
-            setSlowMatchingCountKey(filterKey);
-          }
-        }, COUNTING_PHOTOS_DELAY_MS),
-      };
-      matchingCountRequestRef.current = request;
-      return () => {
-        if (matchingCountRequestRef.current === request)
-          clearMatchingCountIndicator();
-      };
-    },
-    [clearMatchingCountIndicator, matchingFilterKey],
-  );
-  useEffect(() => {
-    const request = matchingCountRequestRef.current;
-    if (request && request.filterKey !== activeMatchingFilterKey) {
-      clearMatchingCountIndicator();
-    }
-  }, [activeMatchingFilterKey, clearMatchingCountIndicator]);
-  useEffect(() => {
-    matchingCountIndicatorMountedRef.current = true;
-    return () => {
-      matchingCountIndicatorMountedRef.current = false;
-      clearTimeout(matchingCountRequestRef.current?.timer);
-      matchingCountRequestRef.current = null;
-    };
-  }, []);
   const publishMatchingCount = useCallback(
     (f: FilterState, total: number | null) => {
       const filterKey = matchingFilterKey(f);
@@ -1700,9 +1647,25 @@ export default function HomeScreen() {
     };
   }, []);
 
+  // Only wait for the grid near the footer. Virtualized middle rows may never mount.
+  const footerPending = useRef(new Set<string>());
+  const [footerPainting, setFooterPainting] = useState(false);
+  React.useLayoutEffect(() => {
+    const pending = footerPending.current;
+    pending.clear();
+    if (!hasNextPage) {
+      for (const { uri } of photos.slice(-INITIAL_TARGET_COUNT)) {
+        if (uri && !thumbnailReadyUrisRef.current.has(uri)) pending.add(uri);
+      }
+    }
+    setFooterPainting(pending.size > 0);
+  }, [photos, hasNextPage]);
+
   const markThumbnailReady = useCallback((uri: string) => {
     if (!uri) return;
     thumbnailReadyUrisRef.current.add(uri);
+    const footer = footerPending.current;
+    if (footer.delete(uri) && !footer.size) setFooterPainting(false);
     const pending = pendingPaintUrisRef.current;
     if (pending.delete(uri) && pending.size === 0) {
       setHasPendingVisibleThumbnailPaint(false);
@@ -1815,7 +1778,6 @@ export default function HomeScreen() {
     ) => {
       /* 2026.04.22 DB 날짜/시간 조회 지연을 계측해 MediaLibrary fallback 대비 성능 차이를 수치화하기 위해 타이머를 추가 by June */
       const dbLoadStartedAt = Date.now();
-      const countFilterKey = matchingFilterKey(currentFilter);
       /* 2026.11.04 Screenshots 선택 중에는 장소 SQL 조건을 걸지 않음 by yen */
       currentFilter = withLocationIgnoredForScreenshots(currentFilter);
       if (currentFilter.noLocations) {
@@ -1915,11 +1877,6 @@ export default function HomeScreen() {
       let countQueryMs = 0;
       let pageQueryMs = 0;
       const readVersion = dataVersionRef.current;
-      const stopCountIndicator = shouldStopPrefetch
-        ? undefined
-        : startMatchingCountIndicator(countFilterKey);
-      // React Native's Promise polyfill calls the finally handler unconditionally.
-      const finishCountIndicator = () => stopCountIndicator?.();
       const totalCountPromise = countPhotoMetadataByDateTime({
         dateStartMs: queryDateStartMs,
         dateEndNextMs: queryDateEndNextMs,
@@ -1930,7 +1887,6 @@ export default function HomeScreen() {
         mediaKinds: currentFilter.mediaKinds,
       }).finally(() => {
         countQueryMs = Date.now() - queryStartedAt;
-        finishCountIndicator();
       });
 
       const pageStartedAt = Date.now();
@@ -1952,7 +1908,7 @@ export default function HomeScreen() {
       const [totalCount, rows] = await Promise.all([
         totalCountPromise,
         rowsPromise,
-      ]).finally(finishCountIndicator);
+      ]);
       const indexingMatchMetadata =
         ((distinguishesPhotosAndOthers(currentFilter) || hasLocationFilter) &&
           coordBackfillRunningRef.current) ||
@@ -2056,10 +2012,8 @@ export default function HomeScreen() {
     [
       locationSearchPhaseLabels.db,
       locationSearchPhaseLabels.sort,
-      matchingFilterKey,
       setLocationSearchPhaseText,
       showLocationSearchPhaseText,
-      startMatchingCountIndicator,
       buildDbPlaceFilter,
     ],
   );
@@ -3534,6 +3488,7 @@ export default function HomeScreen() {
 
       const startedAt = Date.now();
       let fallback = false;
+      setSwitchingKind(true);
       requestInFlightRef.current = true;
       /* 2026.11.15 조회 시작 시점의 데이터 버전 by yen */
       const readVersion = dataVersionRef.current;
@@ -3598,6 +3553,7 @@ export default function HomeScreen() {
         console.log("[MediaKind] switch query failed", error);
         fallback = true;
       } finally {
+        setSwitchingKind(false);
         requestInFlightRef.current = false;
         /* 2026.11.08 전환 조회 중에 들어온 필터 변경(Search/초기화)은 대기열에 쌓이는데, 다른 경로와 달리
            여기서 꺼내 실행하지 않아 검색이 사라졌다. 최신 필터로 재조회하므로 폴백 재조회는 생략 by yen */
@@ -3707,10 +3663,9 @@ export default function HomeScreen() {
       if (!force && !listLoadedWhileIndexingRef.current) return;
       const currentFilter = filterRef.current;
       if (locationSearchWorkflowStatus !== "idle") return;
-      const refreshCountOnly =
-        !afterDeletion && isAllMediaKinds(currentFilter.mediaKinds);
       if (
-        refreshCountOnly &&
+        !afterDeletion &&
+        isAllMediaKinds(currentFilter.mediaKinds) &&
         matchingPhotoCountRef.current?.filterKey !==
           matchingFilterKey(currentFilter)
       )
@@ -3720,6 +3675,8 @@ export default function HomeScreen() {
         return;
       }
       listLoadedWhileIndexingRef.current = false;
+      const refresh = Symbol();
+      setIndexRefresh(refresh);
       const switchToken = mediaKindSwitchTokenRef.current;
       const requestId = photoLoadRequestIdRef.current;
       /* 2026.11.15 조회 시작 시점의 데이터 버전 by yen */
@@ -3727,9 +3684,10 @@ export default function HomeScreen() {
       try {
         // A same-filter refresh must cover the loaded rows or native scrolling
         // clamps the offset to the end of the first page.
-        const refreshLimit = refreshCountOnly
-          ? FILTER_RESET_TARGET_COUNT
-          : Math.max(FILTER_RESET_TARGET_COUNT, photosRef.current.length);
+        const refreshLimit = Math.max(
+          FILTER_RESET_TARGET_COUNT,
+          photosRef.current.length,
+        );
         // Keyset paging uses values, so the cursor remains valid even if its
         // asset was deleted. Refill only the holes in a verified, current page.
         const retained = deletion?.retained;
@@ -3750,11 +3708,8 @@ export default function HomeScreen() {
           return;
         }
         if (!result.usedDb || !result.isIndexComplete) return;
-        if (refreshCountOnly) {
-          // Refresh the total without replacing the loaded pages or moving the scroll position.
-          publishMatchingCount(currentFilter, result.matchingTotalCount);
-          return;
-        }
+        // Keep the grid, cursor and count on the same index snapshot.
+        if (!afterDeletion && readVersion !== dataVersionRef.current) return;
         if (
           retained &&
           (readVersion !== dataVersionRef.current ||
@@ -3793,6 +3748,8 @@ export default function HomeScreen() {
       } catch (error) {
         console.log("[MediaKind] refresh after indexing failed", error);
         if (afterDeletion) throw error;
+      } finally {
+        setIndexRefresh((pending) => (pending === refresh ? null : pending));
       }
     },
     [
@@ -3802,7 +3759,6 @@ export default function HomeScreen() {
       locationSearchWorkflowStatus,
       matchingFilterKey,
       mediaKindCacheSignature,
-      publishMatchingCount,
       stopMediaKindIndexWait,
       tryLoadPhotosFromDbForDateTime,
     ],
@@ -4340,23 +4296,33 @@ export default function HomeScreen() {
     !mediaKindIndexWaiting;
   const isLoadingMorePhotos =
     showResultFooter && (appendLoading || backgroundLoading);
-  const matchingTotal =
-    showResultFooter &&
-    matchingPhotoCount?.filterKey === activeMatchingFilterKey &&
-    matchingPhotoCount.total !== null &&
-    matchingPhotoCount.total >= photos.length
-      ? matchingPhotoCount.total
-      : null;
-  const matchingSummary =
+  const matchingTotal = matchingFooterCount({
+    visibleCount: photos.length,
+    hasNextPage,
+    loading:
+      !didInitialLoad ||
+      !showResultFooter ||
+      refreshing ||
+      isLoadingMorePhotos ||
+      switchingKind ||
+      indexRefresh !== null ||
+      indexRefreshDeferred ||
+      matchingPhotoCount?.filterKey !== activeMatchingFilterKey ||
+      (matchingPhotoCount.total === null && listLoadedWhileIndexingRef.current),
+    painting: hasPendingVisibleThumbnailPaint || footerPainting,
+  });
+  const showProcessing = useDelayedCountStatus(
+    hasPhotoAccess === true && matchingTotal === null
+      ? activeMatchingFilterKey
+      : null,
+  );
+  const [matchingLabel, countUnit] = t("filteredPhotos").split("{count}");
+  const matchingValue =
     matchingTotal !== null
-      ? t("filteredPhotos").replace(
-          "{count}",
-          matchingTotal.toLocaleString(language),
-        )
-      : !photoPermissionDenied &&
-          slowMatchingCountKey === activeMatchingFilterKey
-        ? t("countingPhotos")
-        : null;
+      ? matchingTotal.toLocaleString(language) + countUnit
+      : showProcessing
+        ? t("checkingPhotoCount")
+        : "";
 
   const gridHeight = useRef(0);
   const selection = usePhotoSelection({
@@ -4738,7 +4704,7 @@ export default function HomeScreen() {
                 onEndReachedThreshold={GRID_END_THRESHOLD}
                 onEndReached={handleAutoLoadMoreOnScroll}
                 ListFooterComponent={
-                  isLoadingMorePhotos || matchingSummary !== null ? (
+                  hasPhotoAccess === true ? (
                     <View
                       accessibilityElementsHidden={selection.active}
                       importantForAccessibility={
@@ -4759,17 +4725,35 @@ export default function HomeScreen() {
                           </Text>
                         </View>
                       )}
-                      {matchingSummary !== null && (
+                      <View
+                        accessible
+                        accessibilityLabel={
+                          matchingTotal === null && showProcessing
+                            ? t("countingPhotos")
+                            : matchingLabel + matchingValue
+                        }
+                        style={[
+                          styles.matchingRow,
+                          isLoadingMorePhotos && styles.loadMoreProgressSpacing,
+                        ]}
+                      >
+                        <View style={styles.matchingSide} />
                         <Text
-                          style={[
-                            styles.loadMoreProgressText,
-                            isLoadingMorePhotos &&
-                              styles.loadMoreProgressSpacing,
-                          ]}
+                          numberOfLines={1}
+                          style={styles.loadMoreProgressText}
                         >
-                          {matchingSummary}
+                          {matchingLabel.trimEnd()}
                         </Text>
-                      )}
+                        <View style={styles.matchingSide}>
+                          <Text
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            style={styles.matchingValue}
+                          >
+                            {matchingValue}
+                          </Text>
+                        </View>
+                      </View>
                     </View>
                   ) : null
                 }
@@ -5212,6 +5196,18 @@ const styles = StyleSheet.create({
     marginTop: 4,
     fontSize: 12,
     color: "#374151",
+  },
+  matchingRow: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  matchingSide: { flex: 1, minWidth: 0 },
+  matchingValue: {
+    marginLeft: 4,
+    fontSize: 11.5,
+    color: "#374151",
+    fontVariant: ["tabular-nums"],
   },
   loadMoreProgressText: {
     fontSize: 11.5,

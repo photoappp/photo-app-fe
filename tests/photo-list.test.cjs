@@ -15,6 +15,23 @@ runInNewContext(
 
 // The first two images span [10, 70) and [74, 134) vertically.
 const grid = { padding: 8, margin: 2, rowHeight: 64, columns: 5 };
+test("footer waits for the filtered page and its thumbnails before showing a count", () => {
+  const page = {
+    visibleCount: 1,
+    loading: false,
+    hasNextPage: false,
+    painting: false,
+  };
+  const count = (changes) =>
+    photoList.matchingFooterCount({ ...page, ...changes });
+  assert.equal(count({ loading: true }), null);
+  assert.equal(count({ hasNextPage: true }), null);
+  assert.equal(count({ visibleCount: 10, painting: true }), null);
+  assert.equal(count({ visibleCount: 10 }), 10);
+  assert.equal(count({}), 1);
+  assert.equal(count({ visibleCount: 0, loading: true }), null);
+  assert.equal(count({ visibleCount: 0 }), 0);
+});
 function range(y, height) {
   return { ...photoList.visibleGridRange(y, height, grid) };
 }

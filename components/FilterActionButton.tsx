@@ -10,6 +10,7 @@ const blue = "#2454D6";
 
 export function FilterActionButton({
   label,
+  suffix = "",
   accessibilityLabel,
   onPress,
   selected,
@@ -18,6 +19,7 @@ export function FilterActionButton({
   temporarilyBlocked = false,
 }: {
   label: string;
+  suffix?: string;
   accessibilityLabel?: string;
   onPress: () => void;
   selected?: boolean;
@@ -28,7 +30,7 @@ export function FilterActionButton({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityLabel={accessibilityLabel ?? label + suffix}
       accessibilityState={{
         selected,
         disabled: disabled || temporarilyBlocked,
@@ -48,6 +50,7 @@ export function FilterActionButton({
             }
             style={styles.body}
           >
+            <View style={styles.side} />
             <Text
               style={[
                 styles.label,
@@ -57,6 +60,17 @@ export function FilterActionButton({
             >
               {label}
             </Text>
+            <View style={styles.side}>
+              {!!suffix && (
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  style={[styles.suffix, disabled && styles.disabledLabel]}
+                >
+                  {suffix.trim()}
+                </Text>
+              )}
+            </View>
           </LinearGradient>
         ) : (
           <View
@@ -126,6 +140,14 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   primaryLabel: { fontWeight: "700", color: "#FFEB3B" },
+  side: { flex: 1, minWidth: 0 },
+  suffix: {
+    marginLeft: 5,
+    fontSize: 14,
+    fontWeight: "600",
+    color: "#FFEB3B",
+    textAlign: "left",
+  },
   disabled: { backgroundColor: "#E7ECF5", borderColor: "#E7ECF5" },
   disabledCheck: { borderColor: "#475569" },
   disabledLabel: { color: "#475569" },
