@@ -114,6 +114,18 @@ test("coordinate workers preserve GPS, missing location and failed read distinct
     }).outputText,
     { exports: api, require: (id) => modules[id] },
   );
+  const first = api.readLocalAssetInfo("shared");
+  assert.equal(first, api.readLocalAssetInfo("shared"));
+  await first;
+  await api.readLocalAssetInfo("shared");
+  await assert.rejects(api.readLocalAssetInfo("error"));
+  await assert.rejects(api.readLocalAssetInfo("error"));
+  assert.deepEqual(calls.splice(0), [
+    ["shared", false],
+    ["shared", false],
+    ["error", false],
+    ["error", false],
+  ]);
   const result = await api.readCoordinateBatch(
     ["gps", "camera", "error", "screenshot", "deferred"],
     () => calls.length >= 4,
@@ -134,4 +146,143 @@ test("coordinate workers preserve GPS, missing location and failed read distinct
     ],
     errored: ["error"],
   });
+});
+
+test("location enrichment skips known missing GPS and resolves shared places once", async () => {
+  const api = {},
+    reads = [],
+    writes = [];
+  let lookups = 0;
+  const modules = {
+    "expo-media-library": {
+      getAssetInfoAsync: async (id, options) => {
+        reads.push([id, options.shouldDownloadFromNetwork]);
+        return { location: { latitude: 43.65, longitude: -79.38 } };
+      },
+    },
+    "@/lib/db/photoMetadataDb": {
+      updatePhotoCoordinatesByAssetIds: async (rows) =>
+        writes.push(rows.length),
+    },
+    "@/lib/geo/countryLookup": {
+      lookupCountryCode: () => {
+        lookups++;
+        return "CAN";
+      },
+    },
+    "@/lib/geo/countryNames": { countryDisplayName: () => "Canada" },
+    "@/lib/geo/cityLookup": { approxCityForCoords: () => "Toronto" },
+    "@/lib/services/perfMetrics": { recordPerfMetric: () => {} },
+  };
+  const source = readFileSync(
+    require.resolve("../lib/services/photoLocations.ts"),
+    "utf8",
+  );
+  runInNewContext(
+    ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    }).outputText,
+    { exports: api, require: (id) => modules[id] },
+  );
+  const photos = await api.enrichPhotoLocations(
+    [
+      { uri: "a", assetId: "a" },
+      { uri: "b", assetId: "b" },
+      { uri: "c", coordsChecked: true },
+    ],
+    () => {},
+  );
+  assert.deepEqual(reads, [
+    ["a", false],
+    ["b", false],
+  ]);
+  assert.deepEqual(writes, [2]);
+  assert.equal(lookups, 1);
+  assert.equal(photos[0].city, "Toronto");
+  assert.equal(photos[1].country, "Canada");
+  assert.equal(photos[2].city, null);
+});
+
+test("checkpoint sync prioritizes changes and completes deletion checks before committing", async () => {
+  const source = readFileSync(
+    require.resolve("../lib/services/photoMetadataSync.ts"),
+    "utf8",
+  );
+  const js = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText;
+  for (const mode of ["audit", "delta", "full"]) {
+    const api = {},
+      events = [];
+    const pages = [
+      {
+        assets: [{ id: "added", uri: "new" }],
+        ids: ["added"],
+        deleted: [],
+        done: false,
+      },
+      {
+        assets: [],
+        ids: mode === "delta" ? [] : ["old"],
+        deleted: mode === "delta" ? ["gone"] : [],
+        done: false,
+      },
+      { assets: [], ids: [], deleted: [], done: true },
+    ];
+    const modules = {
+      "@/lib/services/librarySync": {
+        librarySync: {
+          begin: async (saved) => {
+            assert.equal(saved, "before");
+            return { handle: "session", mode };
+          },
+          read: async () => pages.shift(),
+          finish: async () => "after",
+          close: async () => {},
+        },
+      },
+      "@/lib/services/perfMetrics": { recordPerfMetric: () => {} },
+      "@/lib/db/photoMetadataDb": {
+        initPhotoMetadataDb: async () => {},
+        ensureTakenMinutesMatchTimeZone: async () => ({ updated: false }),
+        getNativeSyncCheckpoint: async () => "before",
+        resetSyncStaging: async () => {},
+        updatePhotoSyncState: async (state) => {
+          if (!state.hasNextPage) events.push("done");
+        },
+        upsertPhotoMetadataRows: async (rows) => events.push(rows[0].assetId),
+        stageSyncSeenIds: async (ids) => events.push("seen:" + ids[0]),
+        markPhotoMetadataDeletedByAssetIds: async (ids) => {
+          events.push(ids[0]);
+          return 1;
+        },
+        markDeletedNotStaged: async () => {
+          events.push("audit");
+          return 1;
+        },
+        setNativeSyncCheckpoint: async (key) => events.push(key),
+      },
+    };
+    runInNewContext(js, { exports: api, require: (id) => modules[id] });
+    const read = () => api.syncPhotoMetadataInBackground({ maxPages: 1 });
+    assert.equal(await read(), mode === "full" ? undefined : "changes");
+    assert.equal(
+      await read(),
+      mode === "audit" ? "ids" : mode === "delta" ? "changes" : undefined,
+    );
+    assert.ok(!events.includes("after"));
+    await read();
+    assert.deepEqual(
+      events,
+      mode === "delta"
+        ? ["added", "gone", "after", "done"]
+        : ["added", "seen:added", "seen:old", "audit", "after", "done"],
+    );
+  }
 });

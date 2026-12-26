@@ -12,6 +12,9 @@ const DB_NAME = "picqly_metadata.db";
 const DB_SCHEMA_VERSION = 12;
 const MAP_COORDINATES =
   "latitude IS NOT NULL AND longitude IS NOT NULL AND NOT (latitude = 0 AND longitude = 0)";
+const PENDING_COORDS = `taken_at IS NOT NULL AND (
+  latitude IS NULL OR (latitude = 0 AND longitude = 0 AND camera_exif IS NULL)
+)`;
 const PENDING_PLACE = `${MAP_COORDINATES} AND place_checked = 0 AND
   (country_code IS NULL OR country_code = 'XX' OR (city IS NULL AND city_approx IS NULL))`;
 
@@ -383,6 +386,9 @@ export const initPhotoMetadataDb = async () => {
       );
     }
     await db.execAsync(`
+      CREATE INDEX IF NOT EXISTS idx_photo_pending_coords
+        ON photo_metadata(taken_at DESC, asset_id DESC)
+        WHERE is_deleted = 0 AND ${PENDING_COORDS};
       CREATE INDEX IF NOT EXISTS idx_photo_pending_places
         ON photo_metadata(taken_at DESC, asset_id DESC)
         WHERE is_deleted = 0 AND ${PENDING_PLACE};
@@ -1118,6 +1124,7 @@ export const markPhotoMetadataDeletedByAssetIds = async (
 export const getPhotosMissingCoords = async (
   limit: number,
   range?: PlaceDateTimeRange,
+  excludeScreenshots = false,
 ) => {
   const scope = buildPlaceRangeClause(range);
   await initPhotoMetadataDb();
@@ -1125,14 +1132,11 @@ export const getPhotosMissingCoords = async (
   const rows = await db.getAllAsync<{ assetId: string }>(
     `
     SELECT asset_id as assetId
-    FROM photo_metadata
+    FROM photo_metadata INDEXED BY idx_photo_pending_coords
     WHERE is_deleted = 0
+      ${excludeScreenshots ? "AND is_screenshot = 0" : ""}
       /* 2026.11.15 GPS 없음(0/0)으로 확인됐지만 카메라 EXIF를 아직 확인하지 않은 사진도 다시 읽음(Others 판별) by yen */
-      AND (
-        latitude IS NULL
-        OR (latitude = 0 AND longitude = 0 AND camera_exif IS NULL)
-      )
-      AND taken_at IS NOT NULL
+      AND ${PENDING_COORDS}
       ${scope.sql}
     ORDER BY taken_at DESC
     LIMIT ?

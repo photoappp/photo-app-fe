@@ -31,3 +31,22 @@ export function nextGridThumbnails(
   }
   return result;
 }
+
+// At most one adjacent row per scroll sample. Never fetch iCloud originals.
+export function directionalRow(
+  photos: Photo[],
+  start: number,
+  columns: number,
+  ready: ReadonlySet<string>,
+  local: ReadonlyMap<string, string>,
+) {
+  if (start < 0 || start >= photos.length) return [];
+  const row = photos
+    .slice(start, start + columns)
+    .filter((p) => !ready.has(p.uri))
+    .map((p) => {
+      const file = p.assetId && p.uri.startsWith("ph://") && local.get(p.uri);
+      return file && file.startsWith("file://") ? { ...p, uri: file } : p;
+    });
+  return nextGridThumbnails([], [row], columns);
+}

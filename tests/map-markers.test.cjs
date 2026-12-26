@@ -40,6 +40,12 @@ function loadMap() {
   };
   const map = {
     fitCalls: [],
+    eachLayer(visit) {
+      visit({});
+      for (const marker of cluster.layers)
+        if (!cluster.grouped.has(marker)) visit(marker);
+      if (cluster.grouped.size) visit(clusterParent);
+    },
     setView() {
       return this;
     },
@@ -105,7 +111,6 @@ function loadMap() {
         clearLayers: () => cluster.layers.clear(),
         refreshClusters() {},
         getBounds: () => ({ pad: () => "bounds" }),
-        getVisibleParent: (m) => (cluster.grouped.has(m) ? clusterParent : m),
       };
     },
   };
@@ -318,4 +323,45 @@ test("thumbnail batches touch only known changed markers and survive GPS updates
   const next = markers.buildMapPhotos(coords, sent);
   assert.equal(next.get("a").markerUri, "thumb");
   assert.equal(next.get("a").latitude, 4);
+});
+
+test("only mounted map markers are considered for thumbnail requests", () => {
+  const { window, map, cluster, flushTimers, messages } = loadMap();
+  window.setCoordinates({
+    reset: true,
+    fit: true,
+    removed: [],
+    changed: Array.from({ length: 500 }, (_, i) => ({
+      sourceUri: String(i),
+      latitude: 1,
+      longitude: 2,
+      takenAt: i,
+    })),
+  });
+  const one = [...cluster.layers].at(-1);
+  map.eachLayer = (visit) => {
+    visit(one);
+    visit(one);
+    visit({ getLatLng: () => ({}), getAllChildMarkers: () => [] });
+  };
+  flushTimers();
+  assert.deepEqual(messages, [
+    { type: "thumbnail_request", sourceUris: ["499"] },
+  ]);
+});
+test("marker cache retains recently used thumbnails within count and data limits", () => {
+  const cache = new markers.MarkerThumbnailCache();
+  for (let i = 0; i < 128; i++) cache.set(String(i), "small");
+  cache.get("0");
+  cache.set("new", "next");
+  assert.equal(cache.get("1"), undefined);
+  assert.equal(cache.get("0"), "small");
+  const large = "a".repeat(1024 * 1024);
+  cache.set("a", large);
+  cache.set("b", large);
+  assert.equal(cache.get("0"), undefined);
+  assert.equal(cache.get("a"), large);
+  cache.delete("b");
+  cache.set("c", large);
+  assert.equal(cache.get("a"), large);
 });

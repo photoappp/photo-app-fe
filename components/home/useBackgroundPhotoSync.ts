@@ -53,6 +53,7 @@ type SyncInputs = {
   didInitialLoad: boolean;
   hasPhotoAccess: boolean | null;
   filterRef: RefObject<FilterState>;
+  photosRef: RefObject<readonly unknown[]>;
   requestInFlightRef: RefObject<boolean>;
   foregroundBusyRef: RefObject<boolean>;
   activePlaceJob: RefObject<unknown>;
@@ -71,6 +72,7 @@ export function useBackgroundPhotoSync({
   didInitialLoad,
   hasPhotoAccess,
   filterRef,
+  photosRef,
   requestInFlightRef,
   foregroundBusyRef,
   activePlaceJob,
@@ -91,6 +93,46 @@ export function useBackgroundPhotoSync({
      (사진당 평생 1회) 이후 모든 검색의 예상/실제 비용에서 복구 항을 제거 by Claude */
   /* 2026.10.12 실행 중 여부로 관리 — 완료 후 새 사진이 들어오면 다음 패스에서 다시 돌 수 있어야 함 by Claude */
 
+  const shouldYield = useCallback(
+    () =>
+      AppState.currentState !== "active" ||
+      requestInFlightRef.current ||
+      foregroundBusyRef.current ||
+      recentHomeInteraction(),
+    [foregroundBusyRef, requestInFlightRef, recentHomeInteraction],
+  );
+
+  const classifyBatch = useCallback(
+    async (assetIds: string[]) => {
+      const { resolved, noLocation, errored } = await readCoordinateBatch(
+        assetIds,
+        () => backgroundMetadataSyncCancelledRef.current || shouldYield(),
+      );
+      // Only confirmed missing GPS gets the zero sentinel. Errors stay unresolved.
+      const writes = [
+        ...resolved,
+        ...noLocation.map(({ assetId, cameraExif }) => ({
+          assetId,
+          latitude: 0,
+          longitude: 0,
+          cameraExif,
+        })),
+      ];
+      if (writes.length && !backgroundMetadataSyncCancelledRef.current) {
+        await updatePhotoCoordinatesByAssetIds(writes);
+        invalidateMediaKindCache();
+        if (resolved.length)
+          await updatePhotoPlacesByAssetIds(resolved.map(resolveIndexedPlace));
+      }
+      return {
+        written: writes.length,
+        resolved: resolved.length,
+        errors: errored.length,
+      };
+    },
+    [invalidateMediaKindCache, shouldYield],
+  );
+
   const startCoordBackfill = useCallback(
     (onDone: () => void) => {
       if (coordBackfillRunningRef.current) {
@@ -108,20 +150,26 @@ export function useBackgroundPhotoSync({
         let exhaustedRange = "";
         try {
           while (!backgroundMetadataSyncCancelledRef.current) {
-            if (requestInFlightRef.current || recentHomeInteraction()) {
+            if (shouldYield()) {
               await sleep(COORD_BACKFILL_BUSY_RETRY_MS);
               continue;
             }
             let assetIds: string[] = [];
             try {
               const range = activePlaceRange(filterRef.current);
-              const rangeKey = JSON.stringify(range);
+              const classify = distinguishesPhotosAndOthers(filterRef.current);
+              const rangeKey = JSON.stringify([range, classify]);
               if (rangeKey !== exhaustedRange) {
                 assetIds = await getPhotosMissingCoords(
                   COORD_BACKFILL_BATCH,
                   range,
+                  classify,
                 );
-                if (!assetIds.length) exhaustedRange = rangeKey;
+                if (!assetIds.length) {
+                  exhaustedRange = rangeKey;
+                  if (classify && batchCount > 0)
+                    refreshMediaKindAfterIndexRef.current(true);
+                }
               }
               if (!assetIds.length)
                 assetIds = await getPhotosMissingCoords(COORD_BACKFILL_BATCH);
@@ -133,49 +181,21 @@ export function useBackgroundPhotoSync({
               continue;
             }
             if (assetIds.length === 0) break;
-            const { resolved, noLocation, errored } = await readCoordinateBatch(
-              assetIds,
-              () =>
-                backgroundMetadataSyncCancelledRef.current ||
-                requestInFlightRef.current ||
-                recentHomeInteraction(),
-            );
-
-            if (backgroundMetadataSyncCancelledRef.current) break;
-
-            const writes = [
-              ...resolved,
-              /* GPS 없음이 확인된 사진은 0/0으로 표시(= 조회 완료) — 재조회 대상에서 제외 by Claude */
-              ...noLocation.map(({ assetId, cameraExif }) => ({
-                assetId,
-                latitude: 0,
-                longitude: 0,
-                cameraExif,
-              })),
-            ];
-            if (writes.length > 0) {
-              try {
-                await updatePhotoCoordinatesByAssetIds(writes);
-                /* 2026.11.15 Photos/Others 판별이 바뀌었으므로 세그먼트 캐시 비움 by yen */
-                invalidateMediaKindCache();
-                errorStreak = 0;
-                /* 2026.11.11 읽은 좌표는 바로 오프라인 국가/도시(lib/geo)로 변환해 저장 — 전체 GPS가 끝날 때까지
-                   위치 목록이 비어 있지 않도록 최신 사진부터 국가가 채워짐 by yen */
-                if (resolved.length > 0) {
-                  await updatePhotoPlacesByAssetIds(
-                    resolved.map(resolveIndexedPlace),
-                  );
-                }
-              } catch (err) {
-                errorStreak += 1;
-                console.log("coord backfill write error:", err);
-                if (errorStreak >= COORD_BACKFILL_MAX_ERROR_STREAK) break;
-              }
-            } else if (errored.length === assetIds.length) {
-              /* 배치 전체가 오류면 일시적 장애로 보고 스트릭 종료 조건 적용 by Claude */
+            let resolvedCount = 0;
+            try {
+              const batch = await classifyBatch(assetIds);
+              resolvedCount = batch.resolved;
+              if (batch.written) errorStreak = 0;
+              else if (batch.errors === assetIds.length) errorStreak += 1;
+            } catch (err) {
               errorStreak += 1;
-              if (errorStreak >= COORD_BACKFILL_MAX_ERROR_STREAK) break;
+              console.log("coord backfill write error:", err);
             }
+            if (
+              backgroundMetadataSyncCancelledRef.current ||
+              errorStreak >= COORD_BACKFILL_MAX_ERROR_STREAK
+            )
+              break;
 
             batchCount += 1;
             /* 2026.10.12 COUNT 2건을 매 배치마다 돌리지 않도록 10배치마다 예상치 갱신 by Claude */
@@ -183,7 +203,7 @@ export function useBackgroundPhotoSync({
               void refreshSearchWorkEstimate(filterRef.current);
             }
             // Publish newly resolved places without waiting for the entire GPS pass.
-            if (resolved.length > 0 || batchCount % 5 === 0) {
+            if (resolvedCount > 0 || batchCount % 5 === 0) {
               refreshDbPlaceOptionsRef.current();
             }
             await sleep(COORD_BACKFILL_IDLE_DELAY_MS);
@@ -210,12 +230,11 @@ export function useBackgroundPhotoSync({
     /* 2026.11.15 캐시 무효화 추가 by yen */
     [
       coordBackfillRunningRef,
-      requestInFlightRef,
       filterRef,
       refreshDbPlaceOptionsRef,
       refreshMediaKindAfterIndexRef,
-      invalidateMediaKindCache,
-      recentHomeInteraction,
+      classifyBatch,
+      shouldYield,
       refreshSearchWorkEstimate,
     ],
   );
@@ -236,11 +255,7 @@ export function useBackgroundPhotoSync({
         let errorStreak = 0;
         try {
           while (!backgroundMetadataSyncCancelledRef.current) {
-            if (
-              activePlaceJob.current ||
-              requestInFlightRef.current ||
-              recentHomeInteraction()
-            ) {
+            if (activePlaceJob.current || shouldYield()) {
               await sleep(PLACE_BACKFILL_BUSY_RETRY_MS);
               continue;
             }
@@ -256,12 +271,7 @@ export function useBackgroundPhotoSync({
             }
             if (pending.length === 0) break;
             if (backgroundMetadataSyncCancelledRef.current) break;
-            if (
-              activePlaceJob.current ||
-              requestInFlightRef.current ||
-              recentHomeInteraction()
-            )
-              continue;
+            if (activePlaceJob.current || shouldYield()) continue;
 
             /* 2026.10.19 좌표 → 국가코드/도시를 모두 오프라인 데이터로만 채운다
              (지오코드 캐시 조회 제거 — 정밀/근사 이름이 섞이지 않게 함) by Claude */
@@ -284,12 +294,7 @@ export function useBackgroundPhotoSync({
         }
       })();
     },
-    [
-      recentHomeInteraction,
-      placeBackfillRunningRef,
-      activePlaceJob,
-      requestInFlightRef,
-    ],
+    [shouldYield, placeBackfillRunningRef, activePlaceJob],
   );
 
   /* 2026.09.02 첫 페인트 이후 사진 메타데이터 인덱스를 백그라운드에서 완성하는 폴라이트 드레인 루프.
@@ -320,19 +325,17 @@ export function useBackgroundPhotoSync({
         let errorStreak = 0;
         /* 2026.11.08 인덱싱이 실제로 끝났을 때만 목록 새로 고침 by yen */
         let indexCompleted = false;
+        let lastPriorityId: string | undefined;
         while (!backgroundMetadataSyncCancelledRef.current) {
           /* 2026.09.02 사용자 요청이 진행 중이면 동기화를 양보해 6월 장애(초기 로드 경합) 재발을 방지 by Claude */
           /* 2026.10.18 썸네일이 그려지는 중에도 양보 — 사진 API 경합으로 첫 화면이 밀리는 것을 방지 by Claude */
-          if (
-            requestInFlightRef.current ||
-            foregroundBusyRef.current ||
-            recentHomeInteraction()
-          ) {
+          if (shouldYield()) {
             await sleep(BACKGROUND_SYNC_BUSY_RETRY_MS);
             continue;
           }
+          let idleDelay = BACKGROUND_SYNC_IDLE_DELAY_MS;
           try {
-            await syncPhotoMetadataInBackground({
+            const progress = await syncPhotoMetadataInBackground({
               /* 2026.10.18 호출당 3페이지(900장)는 양보 지점이 너무 드물어 사용자 입력이 뒤에 밀림 —
                  1페이지로 줄여 pause 체크 빈도를 3배로 by Claude */
               maxPages: 1,
@@ -340,6 +343,10 @@ export function useBackgroundPhotoSync({
             });
             /* 2026.11.15 새로 들어온/바뀐 사진이 세그먼트 캐시에 빠지지 않도록 비움 by yen */
             invalidateMediaKindCache();
+            // Shorter waits only for checkpoint-based work. Keep the normal
+            // full scan budget and recheck foreground priority on every page.
+            if (progress === "ids") idleDelay = 50;
+            else if (progress === "changes") idleDelay = 250;
             errorStreak = 0;
           } catch (err) {
             errorStreak += 1;
@@ -353,7 +360,40 @@ export function useBackgroundPhotoSync({
             indexCompleted = true;
             break;
           }
-          await sleep(BACKGROUND_SYNC_IDLE_DELAY_MS);
+          // Others cannot yield a first hit from the basic index alone. Use
+          // one small batch in the gap between pages, never a parallel drain.
+          const selected = filterRef.current;
+          const idleSince = Date.now();
+          if (
+            selected.mediaKinds.includes("others") &&
+            !selected.mediaKinds.includes("photos") &&
+            !photosRef.current.length &&
+            !coordBackfillRunningRef.current &&
+            !backgroundMetadataSyncCancelledRef.current &&
+            !shouldYield()
+          ) {
+            try {
+              const ids = await getPhotosMissingCoords(
+                8,
+                activePlaceRange(selected),
+                true,
+              );
+              if (
+                ids.length &&
+                ids[0] !== lastPriorityId &&
+                !shouldYield() &&
+                selected === filterRef.current
+              ) {
+                lastPriorityId = ids[0];
+                const batch = await classifyBatch(ids);
+                if (batch.errors)
+                  console.warn("Priority classification errors", batch.errors);
+              }
+            } catch (error) {
+              console.error("Priority classification failed", error);
+            }
+          }
+          await sleep(Math.max(0, idleDelay - (Date.now() - idleSince)));
         }
         if (indexCompleted && !backgroundMetadataSyncCancelledRef.current) {
           refreshMediaKindAfterIndexRef.current();
@@ -394,10 +434,11 @@ export function useBackgroundPhotoSync({
   }, [
     /* 2026.11.15 캐시 무효화 추가 by yen */
     invalidateMediaKindCache,
-    recentHomeInteraction,
+    shouldYield,
     filterRef,
-    foregroundBusyRef,
-    requestInFlightRef,
+    photosRef,
+    coordBackfillRunningRef,
+    classifyBatch,
     refreshMediaKindAfterIndexRef,
     refreshDbPlaceOptionsRef,
     startCoordBackfill,
@@ -419,17 +460,21 @@ export function useBackgroundPhotoSync({
   useEffect(() => {
     if (!didInitialLoad || hasPhotoAccess !== true) return;
     startBackgroundMetadataSync();
-    void refreshSearchWorkEstimate(filterRef.current);
-    void resolveFirstPageCities();
-    void refreshDbPlaceOptions();
+    // Home owns the initial estimate and place list. Resolve cities after paint.
+    let timer: ReturnType<typeof setTimeout>;
+    const whenIdle = () => {
+      if (shouldYield())
+        timer = setTimeout(whenIdle, BACKGROUND_SYNC_BUSY_RETRY_MS);
+      else void resolveFirstPageCities();
+    };
+    timer = setTimeout(whenIdle, BACKGROUND_SYNC_BUSY_RETRY_MS);
+    return () => clearTimeout(timer);
   }, [
-    filterRef,
     didInitialLoad,
     hasPhotoAccess,
     startBackgroundMetadataSync,
-    refreshSearchWorkEstimate,
+    shouldYield,
     resolveFirstPageCities,
-    refreshDbPlaceOptions,
   ]);
 
   useEffect(() => {

@@ -19,19 +19,33 @@ export function createDetailWindow(
     string,
     { result: Promise<string>; localOnly: boolean }
   >();
+  const completed = new Set<string>();
   const read = (uri: string, localOnly: boolean, active: () => boolean) => {
     const entry = pending.get(uri);
-    if (entry && (localOnly || !entry.localOnly)) return entry.result;
+    if (entry && (localOnly || !entry.localOnly)) {
+      if (completed.delete(uri)) completed.add(uri);
+      return entry.result;
+    }
+    completed.delete(uri);
     const result = entry
       ? entry.result.then((file) =>
           file === uri && active() ? resolve(uri, false) : file,
         )
       : resolve(uri, localOnly);
     pending.set(uri, { result, localOnly });
+    const forget = () => {
+      if (pending.get(uri)?.result === result) pending.delete(uri);
+    };
     void result.then((file) => {
-      if (file === uri && pending.get(uri)?.result === result)
-        pending.delete(uri);
-    });
+      if (pending.get(uri)?.result !== result) return;
+      if (file === uri) return forget();
+      completed.add(uri);
+      if (completed.size > 64) {
+        const oldest = completed.values().next().value!;
+        completed.delete(oldest);
+        pending.delete(oldest);
+      }
+    }, forget);
     return result;
   };
   return async (

@@ -29,7 +29,13 @@ function createHarness(duration = 60000, initialUntil = 0) {
   const exports = {};
   const adEvents = { OPENED: "opened", CLOSED: "closed", ERROR: "error" };
   const rewardedEvents = { LOADED: "loaded", EARNED_REWARD: "earned" };
+  const analytics = [];
   const dependencies = {
+    "../analytics": {
+      async recordAnalyticsEvent(name) {
+        analytics.push(name);
+      },
+    },
     "./adBuildProfile": { earnedAccessDurationMs: duration },
     "expo-network": {
       NetworkStateType: { UNKNOWN: "unknown" },
@@ -130,6 +136,7 @@ function createHarness(duration = 60000, initialUntil = 0) {
     },
   });
   return {
+    analytics,
     ads,
     rewards,
     shows,
@@ -234,6 +241,7 @@ test("close never grants a reward, and duplicate late reward stays with the orig
   lateReward();
   lateReward();
   assert.deepEqual(h.rewards, [h.shows[0]]);
+  assert.equal(h.analytics.filter((e) => e === "rewarded_ad_earned").length, 1);
   h.ads[1].emit("earned");
   assert.deepEqual(h.rewards, h.shows);
 });

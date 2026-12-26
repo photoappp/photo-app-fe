@@ -305,18 +305,20 @@ export function createMapSource(cartoApiKey: string | undefined) {
           function requestVisibleThumbnails() {
             const mapBounds = map.getBounds().pad(0.1);
             const center = map.latLngToContainerPoint(map.getCenter());
-            const visibleParents = new Set();
+            const requested = new Set();
             const candidates = [];
-            markersByUri.forEach((marker) => {
-              const parent = clusterLayer.getVisibleParent(marker);
-              if (!parent || visibleParents.has(parent)) return;
-              visibleParents.add(parent);
+            // Leaflet mounts visible markers and cluster icons on the map.
+            map.eachLayer((parent) => {
+              if (typeof parent.getLatLng !== 'function' ||
+                  (!parent.getAllChildMarkers && !parent.options?.photo)) return;
               if (!mapBounds.contains(parent.getLatLng())) return;
               const representative = parent.getAllChildMarkers
                 ? newestMarker(parent.getAllChildMarkers())
-                : marker;
-              const photo = representative.options.photo;
-              if (hasThumbnail(photo)) return;
+                : parent;
+              const photo = representative?.options.photo;
+              if (!photo || markersByUri.get(photo.sourceUri) !== representative ||
+                  hasThumbnail(photo) || requested.has(photo.sourceUri)) return;
+              requested.add(photo.sourceUri);
               candidates.push({
                 sourceUri: photo.sourceUri,
                 distance: map.latLngToContainerPoint(parent.getLatLng()).distanceTo(center),

@@ -34,10 +34,38 @@ export type MapPhoto = {
   markerUri: string | null;
 };
 
+// Only evict reusable data URLs. Active markers keep their original image.
+export class MarkerThumbnailCache {
+  private entries = new Map<string, string>();
+  private chars = 0;
+  get(key: string) {
+    const value = this.entries.get(key);
+    if (value !== undefined) {
+      this.entries.delete(key);
+      this.entries.set(key, value);
+    }
+    return value;
+  }
+  delete(key: string) {
+    const value = this.entries.get(key);
+    if (value === undefined) return;
+    this.entries.delete(key);
+    this.chars -= value.length;
+  }
+  set(key: string, value: string) {
+    this.delete(key);
+    if (value.length > 2 * 1024 * 1024) return;
+    this.entries.set(key, value);
+    this.chars += value.length;
+    while (this.entries.size > 128 || this.chars > 2 * 1024 * 1024)
+      this.delete(this.entries.keys().next().value!);
+  }
+}
+
 export function buildMapPhotos(
   coordinates: readonly MapCoordinate[],
   previous?: ReadonlyMap<string, MapPhoto> | null,
-  cache?: ReadonlyMap<string, string>,
+  cache?: Pick<ReadonlyMap<string, string>, "get">,
 ): Map<string, MapPhoto> {
   const photos = new Map<string, MapPhoto>();
   for (const coord of coordinates) {

@@ -1,5 +1,34 @@
 import type { Photo } from "@/types/Photo";
 
+// Location enrichment must not replace a whole grid when the lookup
+// returns the same coordinates and labels as the previous pass.
+export function mergePhotoPlaces(photos: Photo[], updates: Photo[]): Photo[] {
+  if (!photos.length || !updates.length) return photos;
+  const byUri = new Map<string, Photo>();
+  for (const update of updates) byUri.set(update.uri, update);
+  let result = photos;
+  for (let i = 0; i < photos.length; i++) {
+    const photo = photos[i];
+    const update = byUri.get(photo.uri);
+    if (!update) continue;
+    const location = update.location ?? photo.location;
+    const city = update.city ?? photo.city;
+    const cityApprox = update.cityApprox ?? photo.cityApprox;
+    const country = update.country ?? photo.country;
+    if (
+      location?.latitude === photo.location?.latitude &&
+      location?.longitude === photo.location?.longitude &&
+      city === photo.city &&
+      cityApprox === photo.cityApprox &&
+      country === photo.country
+    )
+      continue;
+    if (result === photos) result = photos.slice();
+    result[i] = { ...photo, location, city, cityApprox, country };
+  }
+  return result;
+}
+
 // Include partially visible thumbnails, but never a row showing only its margin.
 export function visibleGridRange(
   y: number,

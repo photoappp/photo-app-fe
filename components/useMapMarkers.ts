@@ -8,6 +8,7 @@ import { getAssetIdFromPhUri } from "@/lib/photoAssetId";
 import {
   FALLBACK_MARKER_URI,
   buildMapPhotos,
+  MarkerThumbnailCache,
   diffMapPhotos,
   patchMarkerThumbnails,
   type MapPhoto,
@@ -36,23 +37,30 @@ export function useMapMarkers(
   // Home replaces the photo array on every map query and deletion.
   const lastImages = useRef<Photo[] | null>(null);
   /* 2026.05.26 sourceUri별로 변환된 markerUri를 캐싱해 모달 재오픈/리렌더 시 재인코딩 비용을 제거 by yen */
-  const markerCacheRef = useRef<Map<string, string>>(new Map());
+  const markerCacheRef = useRef(new MarkerThumbnailCache());
   const viewportRequestTokenRef = useRef(0);
   const webViewRef = useRef<WebView | null>(null);
   const hasAutoFitMapRef = useRef(false);
-  const imageByUri = useMemo(
-    () => new Map(images.map((img) => [String(img.uri ?? ""), img])),
-    [images],
-  );
+  const imageByUri = useMemo(() => {
+    const index = new Map<string, Photo>();
+    for (const img of images) index.set(String(img.uri ?? ""), img);
+    return index;
+  }, [images]);
 
   /* 2026.12.18 마커를 누르면 지도는 사진 주소만 보내므로 날짜·도시 등은 좌표 목록에서 찾음 by yen */
-  const coordinateByUri = useMemo(
-    () =>
-      new Map(
-        coordinates.map((coord) => [String(coord.sourceUri), coord] as const),
-      ),
-    [coordinates],
-  );
+  const { coordinateByUri, highlightedCountryCodes } = useMemo(() => {
+    const coordinateByUri = new Map<string, (typeof coordinates)[number]>();
+    const codes = new Set<string>();
+    for (const coord of coordinates) {
+      coordinateByUri.set(String(coord.sourceUri), coord);
+      if (coord.countryCode && coord.countryCode !== "XX")
+        codes.add(coord.countryCode);
+    }
+    return {
+      coordinateByUri,
+      highlightedCountryCodes: [...codes].sort().join(","),
+    };
+  }, [coordinates]);
   /* 썸네일이 생길 때마다 진행 중인 썸네일 생성이 다시 시작되지 않도록 최신 목록은 ref로 읽음 */
   const sentMarkers = useRef<Map<string, MapPhoto> | null>(null);
   const updateCoordinatesIfChanged = useCallback((merged: any[]) => {
@@ -139,27 +147,26 @@ export function useMapMarkers(
       setCoordinatesReady(false);
       try {
         /* 2026.05.28 좌표는 썸네일 변환을 기다리지 않고 placeholder로 먼저 세팅해 지도 마커를 안정적으로 선표시 by June */
-        const baseCoordinates = images
-          .filter((img) => img.location)
-          .map((img) => {
-            const latitude = Number(img.location!.latitude);
-            const longitude = Number(img.location!.longitude);
-            if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-              return null;
-            }
-            const sourceUri = String(img.uri ?? "");
-            return {
-              sourceUri,
-              latitude,
-              longitude,
-              city: img.city,
-              country: img.country,
-              countryCode:
-                img.countryCode || lookupCountryCode(latitude, longitude),
-              takenAt: img.takenAt ?? null,
-            };
-          })
-          .filter(Boolean);
+        const baseCoordinates = [];
+        for (const img of images) {
+          if (!img.location) continue;
+          const latitude = Number(img.location.latitude);
+          const longitude = Number(img.location.longitude);
+          if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+            continue;
+          }
+          const sourceUri = String(img.uri ?? "");
+          baseCoordinates.push({
+            sourceUri,
+            latitude,
+            longitude,
+            city: img.city,
+            country: img.country,
+            countryCode:
+              img.countryCode || lookupCountryCode(latitude, longitude),
+            takenAt: img.takenAt ?? null,
+          });
+        }
 
         if (cancelled) return;
 
@@ -266,7 +273,6 @@ export function useMapMarkers(
             if (!photo.markerUri || photo.markerUri === FALLBACK_MARKER_URI)
               continue;
             cache.set(photo.sourceUri, photo.markerUri);
-            if (cache.size > 128) cache.delete(cache.keys().next().value!);
           }
           const payload = JSON.stringify({
             changed,
@@ -319,14 +325,6 @@ export function useMapMarkers(
     sentMarkers.current = mapPhotos;
     if (fit) hasAutoFitMapRef.current = true;
   }, [coordinatesReady, coordinates, visible, webViewLoaded]);
-
-  const highlightedCountryCodes = useMemo(() => {
-    const codes = new Set<string>();
-    for (const { countryCode } of coordinates) {
-      if (countryCode && countryCode !== "XX") codes.add(countryCode);
-    }
-    return [...codes].sort().join(",");
-  }, [coordinates]);
 
   useEffect(() => {
     const webView = webViewRef.current;

@@ -129,3 +129,28 @@ test("slide guard releases pending taps and cancels them on blur or unmount", ()
   assert.equal(run, undefined);
   assert.deepEqual(opened, ["date"]);
 });
+
+test("scroll preparation only reads the adjacent local row and keeps iOS keys", () => {
+  const { directionalRow, gridSource } = load("gridThumbnail");
+  const photos = [
+    "file://a",
+    "content://b",
+    "ph://c",
+    "ph://d",
+    "file://e",
+  ].map((uri, i) => ({ uri, assetId: String(i) }));
+  const row = (start) =>
+    directionalRow(
+      photos,
+      start,
+      2,
+      new Set(["file://a"]),
+      new Map([["ph://c", "file://c"]]),
+    );
+  assert.equal(row(-2).length, 0);
+  assert.equal(row(0)[0].uri, "content://b");
+  assert.equal(row(2).length, 1);
+  assert.equal(row(2)[0].uri, "file://c");
+  assert.equal(gridSource(row(2)[0]).cacheKey, gridSource(photos[2]).cacheKey);
+  assert.equal(row(4).length, 1);
+});

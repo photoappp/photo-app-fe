@@ -10,6 +10,20 @@ import { recordPerfMetric } from "@/lib/services/perfMetrics";
    경쟁하므로 동시성을 낮추고 배치 간 간격을 넓힘 — 백그라운드 총 시간보다 전경 반응성 우선 by Claude */
 /* 2026.11.11 PicQly-T와 동일하게 4개 동시, 배치 사이 대기 없이 연속 처리(렌더 양보만) by yen */
 const COORD_BACKFILL_CONCURRENCY = 4;
+
+// Share only overlapping local reads. Changes and permission updates must be
+// visible to the next request, and viewer downloads have different semantics.
+const localReads = new Map<string, Promise<MediaLibrary.AssetInfo>>();
+export function readLocalAssetInfo(id: string) {
+  const pending = localReads.get(id);
+  if (pending) return pending;
+  const read = MediaLibrary.getAssetInfoAsync(id, {
+    shouldDownloadFromNetwork: false,
+  }).finally(() => localReads.delete(id));
+  localReads.set(id, read);
+  return read;
+}
+
 /* 2026.11.15 getAssetInfoAsync의 exif에서 카메라 정보(Make/Model) 여부를 1/0으로 판별.
    Android는 평면 맵(Make/Model), iOS는 {TIFF} 사전 안에 있음.
    exif 자체를 못 읽은 경우(iCloud 원본 미다운로드 등)는 사진으로 두기 위해 1로 처리 by yen */
@@ -57,9 +71,7 @@ export async function readCoordinateBatch(
         const assetId = assetIds[cursor];
         cursor += 1;
         try {
-          const info = await MediaLibrary.getAssetInfoAsync(assetId, {
-            shouldDownloadFromNetwork: false,
-          });
+          const info = await readLocalAssetInfo(assetId);
           const lat = Number(info?.location?.latitude);
           const lon = Number(info?.location?.longitude);
           /* 2026.11.15 같은 조회 결과에서 카메라 EXIF(Make/Model) 여부 판별 — 추가 파일 읽기 없음 by yen */
@@ -136,13 +148,7 @@ export async function enrichPhotoLocations(
             // 2026-05-12: location이 비어 있으면 ph:// URI로 좌표를 보강해 위치 필터 적용 시 모든 사진이 사라지는 버그 수정 by yen
             const targetAssetId = img.assetId ?? getAssetIdFromPhUri(img.uri);
             /* 2026.10.04 위치 메타만 필요하므로 iCloud 원본 다운로드 방지 by Claude */
-            const info = targetAssetId
-              ? await MediaLibrary.getAssetInfoAsync(targetAssetId, {
-                  shouldDownloadFromNetwork: false,
-                })
-              : await MediaLibrary.getAssetInfoAsync(img.uri as any, {
-                  shouldDownloadFromNetwork: false,
-                });
+            const info = await readLocalAssetInfo(targetAssetId ?? img.uri);
             if (info?.location) {
               const latitude = Number(info.location.latitude);
               const longitude = Number(info.location.longitude);
@@ -176,8 +182,10 @@ export async function enrichPhotoLocations(
   /* 2단계: geo-key로 그룹핑 — 여행 사진 수백 장이 보통 5~8개 키로 수렴 */
   const keyByIndex: (string | null)[] = new Array(images.length).fill(null);
   const coordByKey = new Map<string, Coord>();
+  let photosWithCoords = 0;
   resolvedCoords.forEach((coord, index) => {
     if (!coord) return;
+    photosWithCoords++;
     const key = `${coord.latitude.toFixed(precision)},${coord.longitude.toFixed(precision)}`;
     keyByIndex[index] = key;
     if (!coordByKey.has(key)) coordByKey.set(key, coord);
@@ -185,35 +193,19 @@ export async function enrichPhotoLocations(
 
   /* 2026.10.04 국가는 오프라인 폴리곤 판별을 우선 사용(µs, 오프라인 동작) — 과거 캐시/지오코더의
        상이한 국가 표기가 섞이지 않도록 키 단위로 먼저 계산해 모든 경로에서 덮어씀 by Claude */
-  const polygonCountryByKey = new Map<string, string | null>();
-  /* 2026.10.12 같은 레이캐스트 1회로 국가명과 근사 도시를 함께 계산 by Claude */
-  const approxCityByKey = new Map<string, string | null>();
+  const placeByKey = new Map<string, Place>();
+  let polygonResolved = 0;
   for (const [key, coord] of coordByKey) {
     const code = lookupCountryCode(coord.latitude, coord.longitude);
-    polygonCountryByKey.set(key, code ? countryDisplayName(code) : null);
-    approxCityByKey.set(
-      key,
-      code ? approxCityForCoords(coord.latitude, coord.longitude, code) : null,
-    );
-  }
-
-  /* 2026.10.19 지오코드 캐시(과거 온라인 조회 결과)는 더 이상 사용하지 않는다.
-       일부 사진만 정밀 현지화 이름('수원시')을 갖고 나머지는 근사 이름('Suwon')을 갖게 되어
-       같은 장소가 목록에 두 번 나오던 문제가 생기므로, 도시는 오프라인 테이블로 통일 by Claude */
-  const placeByKey = new Map<string, Place>();
-  const dbCacheHits = 0;
-
-  /* 2026.10.19 4단계: 도시/국가를 오프라인 데이터로만 채운다.
-       (온라인 역지오코딩·캐시 업서트·작업 큐 적재는 모두 제거 — PicQly-T와 동일) by Claude */
-  for (const [key] of coordByKey) {
-    if (placeByKey.has(key)) continue;
+    const country = code ? countryDisplayName(code) : null;
+    if (country) polygonResolved++;
     placeByKey.set(key, {
-      country: polygonCountryByKey.get(key) ?? null,
-      city: approxCityByKey.get(key) ?? null,
+      country,
+      city: code
+        ? approxCityForCoords(coord.latitude, coord.longitude, code)
+        : null,
     });
   }
-
-  const photosWithCoords = resolvedCoords.filter(Boolean).length;
 
   /* 5단계: 키 결과를 사진에 매핑(순수 JS) */
   const updated = images.map((img, index) => {
@@ -227,7 +219,7 @@ export async function enrichPhotoLocations(
     return {
       ...img,
       location: coord,
-      cityApprox: approxCityByKey.get(key) ?? img.cityApprox,
+      cityApprox: place.city ?? img.cityApprox,
       ...place,
     };
   });
@@ -242,9 +234,8 @@ export async function enrichPhotoLocations(
       context: {
         inputCount: images.length,
         memoryCacheHits: Math.max(0, photosWithCoords - coordByKey.size),
-        dbCacheHits,
-        polygonResolved: [...polygonCountryByKey.values()].filter(Boolean)
-          .length,
+        dbCacheHits: 0,
+        polygonResolved,
       },
       logEvery: 2,
     },

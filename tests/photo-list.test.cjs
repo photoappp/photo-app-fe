@@ -119,3 +119,23 @@ test("only a verified deletion on the same indexed page can reuse rows", () => {
     );
   }
 });
+
+test("place refresh reuses unchanged grids and replaces only changed photos", () => {
+  const photos = [
+    { uri: "a", location: { latitude: 45, longitude: -70 }, country: "Canada" },
+    { uri: "b", city: "Seoul" },
+  ];
+  const same = photoList.mergePhotoPlaces(photos, [
+    { ...photos[0], location: { ...photos[0].location } },
+    { uri: "b", city: null },
+  ]);
+  assert.equal(same, photos);
+  const next = photoList.mergePhotoPlaces(photos, [
+    { uri: "a", city: "Toronto" },
+  ]);
+  assert.notEqual(next, photos);
+  assert.equal(next[1], photos[1]);
+  assert.equal(next[0].city, "Toronto");
+  assert.equal(next[0].location, photos[0].location);
+  assert.equal(photos[0].city, undefined);
+});

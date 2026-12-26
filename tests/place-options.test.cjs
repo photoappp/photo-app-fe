@@ -660,3 +660,116 @@ test("invalid stored filters are reported without overwriting the storage entry"
     assert.equal(store.get(key), raw);
   }
 });
+
+test("category classification only waits on in-range non-screenshots", async () => {
+  for (const platform of ["android", "ios"]) {
+    const { raw, db } = openTestDb(new DatabaseSync(":memory:"), platform);
+    await db.initPhotoMetadataDb();
+    const period = range(
+      localMs(2026, 12, 1, 0),
+      localMs(2026, 12, 2, 0),
+      540,
+      1020,
+    );
+    for (const hour of [10, 11, 12, 20])
+      insertPhoto(raw, { takenAt: localMs(2026, 12, 1, hour) });
+    raw.exec("UPDATE photo_metadata SET is_screenshot=(rowid=1)");
+    const pending = () => db.getPhotosMissingCoords(4, period, true);
+    const count = (kind) =>
+      db.countPhotoMetadataByDateTime({ ...period, mediaKinds: [kind] });
+    assert.equal((await pending()).length, 2);
+    assert.equal(await count("screenshots"), 1);
+    assert.equal(await count("others"), 0);
+    await db.updatePhotoCoordinatesByAssetIds(
+      (await pending()).map((assetId, cameraExif) => ({
+        assetId,
+        latitude: 0,
+        longitude: 0,
+        cameraExif,
+      })),
+    );
+    assert.equal((await pending()).length, 0);
+    assert.equal((await db.getPhotosMissingCoords(4)).length, 2);
+    for (const kind of ["others", "photos", "screenshots"])
+      assert.equal(await count(kind), 1);
+    raw.close();
+  }
+});
+
+test("index wait publishes zero or first matches, ignores stale reads and bounds a stuck query", async () => {
+  let now = 0,
+    tick,
+    stops = 0,
+    reads = 0;
+  const api = {};
+  runInNewContext(transpile("../lib/mediaIndexWait.ts"), {
+    exports: api,
+    Date: { now: () => now },
+    setInterval: (fn) => {
+      tick = fn;
+      return 1;
+    },
+    clearInterval: () => stops++,
+  });
+  const results = [],
+    errors = [];
+  let generation = 0;
+  const start = (read) => {
+    const token = ++generation;
+    return api.watchMediaIndex({
+      current: () => token === generation,
+      read,
+      apply: (value) => results.push(value),
+      fail: (e) => errors.push(e.message),
+    });
+  };
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  let late;
+  start(
+    () =>
+      new Promise((resolve) => {
+        late = resolve;
+      }),
+  );
+  start(async () => ({ progress: "done", result: 0 }));
+  late({ progress: "old", result: 99 });
+  await flush();
+  assert.deepEqual(results, [0]);
+  start(async () => ({
+    progress: String(++reads),
+    result: reads === 3 ? 1 : undefined,
+  }));
+  await flush();
+  for (const time of [45000, 90000]) {
+    now = time;
+    tick();
+    await flush();
+  }
+  assert.deepEqual(results, [0, 1]);
+  start(
+    () =>
+      new Promise((resolve) => {
+        late = resolve;
+      }),
+  );
+  now += 60000;
+  tick();
+  late({ progress: "late", result: 3 });
+  await flush();
+  assert.deepEqual(results, [0, 1]);
+  start(async () => {
+    throw new Error("DB error");
+  });
+  await flush();
+  start(async () => ({ progress: "unchanged" }));
+  await flush();
+  now += 61000;
+  tick();
+  await flush();
+  assert.deepEqual(errors, [
+    "Photo index stalled",
+    "DB error",
+    "Photo index stalled",
+  ]);
+  assert.equal(stops, 5);
+});

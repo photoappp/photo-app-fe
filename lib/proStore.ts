@@ -65,7 +65,10 @@ type State = {
   notice: "failed" | "cancelled" | "none" | "changedPrice" | null;
 };
 
-export function createProStore(store: Store | null, report?: (event: string) => void) {
+export function createProStore(
+  store: Store | null,
+  report?: (event: string) => void,
+) {
   let state: State = {
     initialCheckComplete: !store,
     owned: store?.cached() ?? false,

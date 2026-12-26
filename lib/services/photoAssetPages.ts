@@ -1,3 +1,4 @@
+import { readLocalAssetInfo } from "@/lib/services/photoLocations";
 import * as MediaLibrary from "expo-media-library";
 import { Platform } from "react-native";
 import type { Photo } from "@/types/Photo";
@@ -71,9 +72,7 @@ export const hydrateAssetsToPhotos = async (
       if (!location && shouldEnrichOnAndroid) {
         try {
           /* 2026.10.04 위치 메타만 필요하므로 iCloud 원본 다운로드 방지 by Claude */
-          const info = await MediaLibrary.getAssetInfoAsync(asset.id, {
-            shouldDownloadFromNetwork: false,
-          });
+          const info = await readLocalAssetInfo(asset.id);
           if (info?.location) {
             const lat = Number(info.location.latitude);
             const lon = Number(info.location.longitude);

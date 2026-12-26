@@ -322,3 +322,32 @@ test("home and map use the same PhotoKit identifier with suffixes and queries", 
   assert.equal(parse("ph://"), null);
   assert.equal(parse("content://asset"), null);
 });
+
+test("viewer trims completed lookups and reuses recent results", async () => {
+  const calls = [];
+  const items = Array.from({ length: 70 }, (_, i) => ({
+    sourceUri: "content://" + i,
+  }));
+  const show = load("photoViewer").createDetailWindow(items, async (uri) => {
+    calls.push(uri);
+    return "file://" + uri;
+  });
+  for (let i = 0; i < 70; i++)
+    await show(
+      i,
+      () => true,
+      () => {},
+    );
+  await show(
+    69,
+    () => true,
+    () => {},
+  );
+  await show(
+    0,
+    () => true,
+    () => {},
+  );
+  assert.equal(calls.length, 71);
+  assert.equal(calls.at(-1), items[0].sourceUri);
+});

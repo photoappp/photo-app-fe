@@ -31,6 +31,9 @@ function load(name, modules = {}) {
       },
     },
     "expo-media-library": { addListener: listen },
+    "@/lib/db/photoMetadataDb": {
+      isAllMediaKinds: (kinds) => kinds.length === 3,
+    },
     ...modules,
   };
   const api = {};
@@ -383,4 +386,218 @@ test("restoring No Locations keeps the first page empty without reading unfilter
   );
   assert.equal(page.initialBase.length, 0);
   assert.equal(page.nextHasPage, false);
+});
+
+test("restored category with no matches uses a completed empty DB page", async () => {
+  const { hook } = load("usePhotoPageReaders");
+  const pages = hook(
+    async () => ({
+      usedDb: true,
+      photos: [],
+      dbHasMore: false,
+      isIndexComplete: true,
+      totalCount: 0,
+      matchingTotalCount: 0,
+      nextAfter: null,
+    }),
+    null,
+    () => assert.fail("unexpected library read"),
+    {},
+  );
+  for (const kind of ["others", "photos", "screenshots"]) {
+    const page = await pages.readInitialPage({ mediaKinds: [kind] }, 30);
+    assert.equal(page.source, "db");
+    assert.equal(page.nextHasPage, false);
+    assert.equal(page.initialBase.length, 0);
+  }
+});
+
+test("only Others needs early EXIF classification between library pages", async () => {
+  for (const kind of ["photos", "screenshots", "others"]) {
+    const writes = [],
+      scopes = [];
+    const { hook, timers, dispose } = load("useBackgroundPhotoSync", {
+      "@/lib/photoFilters": { dayStartMs: () => 100, dayEndNextMs: () => 200 },
+      "@/lib/services/photoMetadataSync": {
+        syncPhotoMetadataInBackground: async () => {},
+      },
+      "@/lib/db/photoMetadataDb": {
+        getPhotoSyncState: async () => ({ hasNextPage: true }),
+        getPhotosMissingCoords: async (limit, scope, exclude) => {
+          scopes.push([
+            limit,
+            scope.dateStartMs,
+            scope.dateEndNextMs,
+            scope.timeStart,
+            scope.timeEnd,
+            exclude,
+          ]);
+          return ["one"];
+        },
+        updatePhotoCoordinatesByAssetIds: async (rows) => writes.push(...rows),
+      },
+      "@/lib/services/photoLocations": {
+        readCoordinateBatch: async (ids) => ({
+          resolved: [],
+          noLocation: [{ assetId: ids[0], cameraExif: 0 }],
+          errored: [],
+        }),
+      },
+    });
+    const noop = () => {};
+    hook({
+      didInitialLoad: true,
+      hasPhotoAccess: true,
+      filterRef: {
+        current: { mediaKinds: [kind], timeStart: 20, timeEnd: 30 },
+      },
+      photosRef: { current: [] },
+      coordBackfillRunningRef: { current: false },
+      refreshSearchWorkEstimate: noop,
+      resolveFirstPageCities: noop,
+      refreshDbPlaceOptions: noop,
+      invalidateMediaKindCache: noop,
+      requestInFlightRef: { current: false },
+      foregroundBusyRef: { current: false },
+      recentHomeInteraction: () => false,
+    });
+    [...timers].find((t) => t.ms === 3000).callback();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(
+      scopes,
+      kind === "others" ? [[8, 100, 200, 20, 30, true]] : [],
+    );
+    assert.equal(writes.length, kind === "others" ? 1 : 0);
+    if (writes.length) assert.equal(writes[0].cameraExif, 0);
+    dispose();
+  }
+});
+
+test("viewer reuses original sources and preserves local iOS previews", () => {
+  for (const os of ["ios", "android"]) {
+    let items;
+    const { hook } = load("useViewerPlayback", {
+      "react-native": { Platform: { OS: os } },
+      "@/lib/photoViewer": {
+        createDetailWindow: (sources) => {
+          items = sources;
+          return () => {};
+        },
+      },
+    });
+    const original = hook({
+      viewerPhotoUris: ["a", "b"],
+      displayUriMap: {},
+      viewerVisible: false,
+    });
+    assert.equal(original.viewerImages, items);
+    const preview = hook({
+      viewerPhotoUris: ["a", "b"],
+      displayUriMap: os === "ios" ? { a: "file://a" } : {},
+      viewerVisible: false,
+    });
+    assert.equal(preview.viewerImages[0].uri, os === "ios" ? "file://a" : "a");
+    assert.equal(preview.viewerImages[1], items[1]);
+    assert.equal(items[0].uri, "a");
+  }
+});
+
+test("startup defers city enrichment during thumbnail paint and interactions without duplicate reads", () => {
+  const { hook, timers, dispose } = load("useBackgroundPhotoSync");
+  const busy = { current: true };
+  let touches = true,
+    cities = 0,
+    reads = 0;
+  hook({
+    didInitialLoad: true,
+    hasPhotoAccess: true,
+    filterRef: { current: {} },
+    requestInFlightRef: { current: false },
+    foregroundBusyRef: busy,
+    recentHomeInteraction: () => touches,
+    refreshSearchWorkEstimate: () => reads++,
+    refreshDbPlaceOptions: () => reads++,
+    resolveFirstPageCities: () => cities++,
+  });
+  const tick = () =>
+    [...timers]
+      .filter((t) => t.ms === 1000)
+      .at(-1)
+      .callback();
+  tick();
+  busy.current = false;
+  tick();
+  assert.equal(cities, 0);
+  touches = false;
+  tick();
+  assert.equal(cities, 1);
+  assert.equal(reads, 0);
+  dispose();
+});
+
+test("superseded filter stops after native page read before hydration", async () => {
+  let stale = false;
+  const { hook } = load("usePhotoPageReaders", {
+    "@/lib/photoFilters": { dayStartMs: () => 1, dayEndNextMs: () => 2 },
+    "@/lib/services/photoAssetPages": {
+      fetchAssetsPage: async () => {
+        stale = true;
+        return { assets: [] };
+      },
+      hydrateAssetsToPhotos: () => assert.fail("unexpected hydration"),
+    },
+  });
+  const pages = hook(null, null, async () => {}, {});
+  await assert.rejects(
+    pages.collectPhotosForTarget({
+      mode: "filter-reset",
+      currentFilter: {},
+      targetCount: 5,
+      assertCurrent() {
+        if (stale) throw Error("stale");
+      },
+    }),
+    /stale/,
+  );
+});
+
+test("incremental pages yield to active touches before reading another page", async () => {
+  for (const [progress, budget] of [
+    ["ids", 50],
+    ["changes", 250],
+    [undefined, 1500],
+  ]) {
+    let reads = 0,
+      busy = false;
+    const { hook, timers, dispose } = load("useBackgroundPhotoSync", {
+      "@/lib/services/photoMetadataSync": {
+        syncPhotoMetadataInBackground: async () => {
+          reads++;
+          return progress;
+        },
+      },
+      "@/lib/db/photoMetadataDb": {
+        getPhotoSyncState: async () => ({ hasNextPage: true }),
+      },
+    });
+    hook({
+      didInitialLoad: true,
+      hasPhotoAccess: true,
+      filterRef: { current: { mediaKinds: ["photos"] } },
+      requestInFlightRef: { current: false },
+      foregroundBusyRef: { current: false },
+      recentHomeInteraction: () => busy,
+      invalidateMediaKindCache: () => {},
+    });
+    [...timers].find((t) => t.ms === 3000).callback();
+    await new Promise((resolve) => setImmediate(resolve));
+    const next = [...timers].at(-1);
+    assert.ok(next.ms >= 0 && next.ms <= budget);
+    busy = true;
+    next.callback();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(reads, 1);
+    assert.equal([...timers].at(-1).ms, 1000);
+    dispose();
+  }
 });

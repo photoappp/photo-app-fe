@@ -1,3 +1,4 @@
+import { readLocalAssetInfo } from "@/lib/services/photoLocations";
 import * as MediaLibrary from "expo-media-library";
 /* 2026.11.04 스크린샷 판별 플랫폼 분기 by yen */
 import { Platform } from "react-native";
@@ -29,7 +30,8 @@ const SYNC_PAGE_SIZE = 300;
 const LOCATION_ENRICH_PER_PAGE = 80;
 
 /* 2026.04.15 동기화 중복 실행을 막아 같은 시점 다중 동기화로 인한 성능 저하를 방지하기 위해 추가 by June */
-let inFlightSync: Promise<void> | null = null;
+type SyncProgress = "changes" | "ids";
+let inFlightSync: Promise<void | SyncProgress> | null = null;
 
 /* 2026.04.15 Asset timestamp 우선순위를 통일해 DB 저장 시 일관된 정렬 기준을 확보하기 위해 추가 by June */
 const getAssetTakenAt = (asset: MediaLibrary.Asset) => {
@@ -165,7 +167,7 @@ const closeNativeSession = async () => {
 
 const runNativeSync = async (
   maxPages: number,
-): Promise<"done" | "progress" | "unavailable"> => {
+): Promise<"done" | "progress" | "unavailable" | SyncProgress> => {
   if (!librarySync) return "unavailable";
 
   const startedAt = Date.now();
@@ -239,6 +241,9 @@ const runNativeSync = async (
       }
     }
 
+    if (nativeSession.mode === "audit" && !upserted && !deleted) return "ids";
+    if (nativeSession.mode === "delta" || nativeSession.mode === "audit")
+      return "changes";
     return "progress";
   } catch (err) {
     console.log("native sync error:", err);
@@ -289,6 +294,8 @@ export const syncPhotoMetadataInBackground = async (params?: {
     /* 2026.10.19 네이티브 모듈이 있으면 최초 전수 패스부터 증분까지 모두 네이티브로 처리.
        모듈이 없거나 실패한 경우에만 아래 JS 경로로 폴백 by Claude */
     const nativeResult = await runNativeSync(params?.maxPages ?? 1);
+    if (nativeResult === "changes" || nativeResult === "ids")
+      return nativeResult;
     if (nativeResult !== "unavailable") return;
 
     const maxPages = params?.maxPages ?? 3;
@@ -367,9 +374,7 @@ export const syncPhotoMetadataInBackground = async (params?: {
           ) {
             try {
               /* 2026.10.04 위치 메타만 필요하므로 iCloud 원본 다운로드를 차단해 인덱싱 지연/데이터 사용을 방지 by Claude */
-              const info = await MediaLibrary.getAssetInfoAsync(asset.id, {
-                shouldDownloadFromNetwork: false,
-              });
+              const info = await readLocalAssetInfo(asset.id);
               location = readLocation(info.location);
             } catch {
               // 상세조회 실패 시 해당 자산은 기본 row로 유지

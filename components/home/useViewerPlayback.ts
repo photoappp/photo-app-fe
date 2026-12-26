@@ -1,3 +1,4 @@
+import { readLocalAssetInfo } from "@/lib/services/photoLocations";
 import { getAssetIdFromPhUri } from "@/lib/photoAssetId";
 import {
   useEffect,
@@ -44,24 +45,34 @@ export function useViewerPlayback({
     Record<string, ViewerSource>
   >({});
   const items = useMemo(
-    () => viewerPhotoUris.map((sourceUri) => ({ sourceUri })),
+    () => viewerPhotoUris.map((sourceUri) => ({ sourceUri, uri: sourceUri })),
     [viewerPhotoUris],
   );
-  const previews = useMemo(
-    () =>
-      items.map(({ sourceUri }) => ({
-        sourceUri,
-        uri: displayUriMap[sourceUri] ?? sourceUri,
-      })),
-    [displayUriMap, items],
-  );
-  const viewerImages = useMemo(
-    () =>
-      previews.map(
-        (preview) => viewerDetailUriMap[preview.sourceUri] ?? preview,
-      ),
-    [previews, viewerDetailUriMap],
-  );
+  // Keep the original list on Android and until the first local iOS URI
+  // resolves. Never replace unaffected preview objects on a swipe.
+  const previews = useMemo(() => {
+    if (Platform.OS !== "ios") return items;
+    let next = items;
+    for (let i = 0; i < items.length; i++) {
+      const { sourceUri } = items[i];
+      const uri = displayUriMap[sourceUri];
+      if (!uri || uri === sourceUri) continue;
+      if (next === items) next = items.slice();
+      next[i] = { sourceUri, uri };
+    }
+    return next;
+  }, [displayUriMap, items]);
+  const viewerImages = useMemo(() => {
+    if (Platform.OS !== "ios") return previews;
+    let next = previews;
+    for (let i = 0; i < previews.length; i++) {
+      const detail = viewerDetailUriMap[previews[i].sourceUri];
+      if (!detail || detail.uri === previews[i].uri) continue;
+      if (next === previews) next = previews.slice();
+      next[i] = detail;
+    }
+    return next;
+  }, [previews, viewerDetailUriMap]);
 
   /* 2026.04.15 iOS에서 ph:// URI를 file://(localUri)로 정규화해 RCTImageURLLoaders 충돌 에러를 회피하기 위해 추가 by June */
   const resolveDisplayUri = useCallback(
@@ -75,9 +86,11 @@ export function useViewerPlayback({
       try {
         const assetId = getAssetIdFromPhUri(uri);
         if (!assetId) return uri;
-        const info = await MediaLibrary.getAssetInfoAsync(assetId, {
-          shouldDownloadFromNetwork: !localOnly,
-        });
+        const info = localOnly
+          ? await readLocalAssetInfo(assetId)
+          : await MediaLibrary.getAssetInfoAsync(assetId, {
+              shouldDownloadFromNetwork: true,
+            });
         const resolved = info?.localUri ?? "";
         if (!resolved.startsWith("file://")) {
           return uri;

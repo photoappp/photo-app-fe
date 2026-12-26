@@ -6,7 +6,9 @@ import { createProStore, type Store } from "@/lib/proStore";
 
 export const proStore = createProStore(
   requireOptionalNativeModule<Store>("PicQlyPro"),
-  (event) => { void recordAnalyticsEvent(event); },
+  (event) => {
+    void recordAnalyticsEvent(event);
+  },
 );
 export const usePro = () =>
   useSyncExternalStore(

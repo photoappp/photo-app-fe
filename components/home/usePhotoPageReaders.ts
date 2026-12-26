@@ -1,7 +1,10 @@
 import { useCallback } from "react";
 import type { TranslationKey } from "@/constants/Translations";
 import type { Photo } from "@/types/Photo";
-import type { PhotoPageCursor } from "@/lib/db/photoMetadataDb";
+import {
+  isAllMediaKinds,
+  type PhotoPageCursor,
+} from "@/lib/db/photoMetadataDb";
 import {
   type FilterState,
   dayStartMs,
@@ -42,7 +45,9 @@ export function usePhotoPageReaders(
       targetCount,
       startCursor = null,
       mode,
+      assertCurrent,
     }: {
+      assertCurrent?: () => void;
       currentFilter: FilterState;
       targetCount: number;
       startCursor?: string | null;
@@ -52,6 +57,7 @@ export function usePhotoPageReaders(
       /* 2026.04.22 MediaLibrary 기반 수집 경로의 전체 지연을 계측해 DB 경로 대비 잔여 병목을 비교하기 위해 타이머를 추가 by June */
       const collectStartedAt = Date.now();
       const pageStartedAt = Date.now();
+      assertCurrent?.();
       const result = await fetchAssetsPage({
         after: startCursor,
         first: targetCount,
@@ -59,6 +65,7 @@ export function usePhotoPageReaders(
         createdBefore: dayEndNextMs(currentFilter.dateEnd),
       });
 
+      assertCurrent?.();
       const totalCount = result.totalCount ?? 0;
       const assets = result.assets ?? [];
       const dateTimeMatched = assets.filter((asset) =>
@@ -69,10 +76,12 @@ export function usePhotoPageReaders(
        Android에서 country/city 필터링이 실제로 동작 by yen */
       const needsLocation = shouldUseGeocoding(currentFilter);
       await showLocationSearchPhaseText(locationSearchPhaseLabels.enrich);
+      assertCurrent?.();
       let photosChunk = await hydrateAssetsToPhotos(dateTimeMatched, {
         enrichLocationOnAndroid: needsLocation,
       });
 
+      assertCurrent?.();
       if (needsLocation) {
         photosChunk = await imagesWithLocation(photosChunk);
       }
@@ -120,6 +129,8 @@ export function usePhotoPageReaders(
       if (
         initialDbResult.usedDb &&
         (initialDbResult.photos.length > 0 ||
+          (initialDbResult.isIndexComplete &&
+            !isAllMediaKinds(currentFilter.mediaKinds)) ||
           (currentFilter.noLocations &&
             currentFilter.mediaKinds.includes("photos")))
       ) {

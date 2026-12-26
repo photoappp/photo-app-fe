@@ -248,7 +248,8 @@ function reconcile() {
 function handleLoadError(slot: Slot, attempt: Attempt, error: unknown) {
   if (slot.attempt !== attempt || slot.state !== "loading") return;
   trace(slot, "load-error", error);
-  if (attempt.consentRevision === consentRevision) void recordAnalyticsEvent("rewarded_ad_failed");
+  if (attempt.consentRevision === consentRevision)
+    void recordAnalyticsEvent("rewarded_ad_failed");
   if (attempt.consentRevision !== consentRevision) {
     failSlot(slot, "privacyChanged");
   } else {
