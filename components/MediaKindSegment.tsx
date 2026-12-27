@@ -4,7 +4,7 @@ import { useI18n } from "@/components/context/useI18n";
 import { ALL_MEDIA_KINDS, type MediaKind } from "@/lib/db/photoMetadataDb";
 /* 2026.11.30 선택된 버튼의 파랑→보라 그라데이션 복원 by yen */
 import { LinearGradient } from "expo-linear-gradient";
-import { useState } from "react";
+import { memo, useState } from "react";
 import {
   PixelRatio,
   Platform,
@@ -38,7 +38,7 @@ const SEGMENT_GAP = 2;
 const ROW_PADDING = 4;
 const ROW_BORDER = 1;
 
-export default function MediaKindSegment({ value, onChange, disabled }: Props) {
+function MediaKindSegment({ value, onChange, disabled }: Props) {
   const { t, language } = useI18n();
   const [rowWidth, setRowWidth] = useState(0);
   const [screenshotWidth, setScreenshotWidth] = useState(0);
@@ -182,6 +182,8 @@ export default function MediaKindSegment({ value, onChange, disabled }: Props) {
     </View>
   );
 }
+
+export default memo(MediaKindSegment);
 
 const styles = StyleSheet.create({
   container: {

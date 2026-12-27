@@ -127,7 +127,7 @@ export default function RewardPopup({
               <View style={styles.giftCircle}>
                 <Ionicons name="gift" size={36} color="#FFFFFF" />
               </View>
-              <Text style={styles.title}>
+              <Text style={styles.title} textBreakStrategy="balanced">
                 {isLocation ? t("locationRewardTitle") : t("rewardPopupTitle")}
               </Text>
             </LinearGradient>

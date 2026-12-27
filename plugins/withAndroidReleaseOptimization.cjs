@@ -66,6 +66,9 @@ module.exports = function withAndroidReleaseOptimization(config) {
         implementation("com.google.android.gms:play-services-auth:21.5.1") {
             because("Avoid invalid constructor stack maps in Play services Auth 21.5.0 during R8 optimization")
         }
+        implementation("com.google.android.gms:play-services-ads:25.4.0") {
+            because("Include Mobile Ads 25.4 bug fixes and performance improvements")
+        }
     }`,
     }).contents;
     return mod;

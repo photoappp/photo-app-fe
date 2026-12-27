@@ -138,7 +138,11 @@ try {
     Set-AndroidStage 'storeChecks'
     $sunnyShopFlags = @()
     if ($env:SUNNY_LOCAL_QA_APK -eq '1') { $sunnyShopFlags += '--qa-apk' }
-    & node scripts/verify-shop-currency.cjs @sunnyShopFlags
+    $expoPlatform = $env:EAS_BUILD_PLATFORM
+    try {
+        if ($qa) { $env:EAS_BUILD_PLATFORM = $savedEnvironment.EAS_BUILD_PLATFORM }
+        & node scripts/verify-shop-currency.cjs @sunnyShopFlags
+    } finally { $env:EAS_BUILD_PLATFORM = $expoPlatform }
     if ($LASTEXITCODE) { throw 'Shop currency preflight failed. Build stopped.' }
     & node scripts/check-store-ads.cjs
     if ($LASTEXITCODE) { throw 'Ad configuration preflight failed.' }

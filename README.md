@@ -63,6 +63,7 @@ Device checks are still pending. Swipe rapidly in both directions from the grid 
 - The photo map shades countries that contain a geotagged photo in the current map results. The WebView loads Leaflet 1.9.4 and Leaflet.markercluster 1.5.3 from unpkg. Nearby photos group within a 72-pixel radius below zoom 15 and a 20-pixel radius at higher zooms, including zoom 15. Photos at the same coordinates can remain grouped even at maximum zoom. The shading uses bundled, simplified Natural Earth boundaries and stays below the photo markers. To regenerate `lib/geo/countries/map-outlines.json`, use Shapely 2.1.2 and run `python scripts/prepare-country-map-outlines.py <geojson>` with the source pinned in `lib/geo/countries/manifest.json`.
 - The app resolves its language before displaying the main screen. A valid saved choice takes precedence. With no saved choice, the app uses the device language or English for unsupported locales. Chinese detection checks the script subtag (`Hans` or `Hant`) before the region. An invalid or unreadable saved choice opens a recovery screen. **Continue with device language** applies to the current session and preserves the stored value.
 - The native splash stays visible for 1.5 seconds after language resolution. Startup uses the system text font.
+- On Android tablets with a smallest width of at least 600 dp, `plugins/withTabletSplash.cjs` generates a padded 864 × 864 splash bitmap from `assets/images/ios-icon.png` using `@expo/image-utils`. The logo occupies 132 dp inside the Android mask. On API 31 and later, these tablets keep Expo's startup gate and let Android dismiss the splash directly so it cannot reappear over Home.
 - The bundled catalog in [`constants/Translations.ts`](constants/Translations.ts) is the runtime source for English, Korean, Japanese, French, Spanish, Simplified Chinese, and Traditional Chinese. Keep the `Translations` tab in the [PicQly Data translation sheet](https://docs.google.com/spreadsheets/d/18jwCJssy7EI0TFb8hn6jKU2ywxJqrQTXZ19z1BSzMeo/edit#gid=0) in sync with the catalog.
 
 ## Home and filters
@@ -217,6 +218,8 @@ On December 12, 2026 both PicQly banner units showed **Google optimized** refres
 
 ### Windows local Android builds
 
+For the local QA Shop currency check, the wrapper temporarily restores the caller's original `EAS_BUILD_PLATFORM` so the check can identify a standalone QA APK. It restores the Android build environment immediately afterward, including on failure. Release checks remain in place.
+
 Expo prebuild selects Android Gradle Plugin 8.12.1 for the release lint model and registers the Foojay toolchain resolver. Gradle stays on 8.14.3. After patch-package, `plugins/androidGradleCompat.cjs` updates the affected Groovy property assignments and uses the React Native Gradle plugin's version of `react-android` for the Firebase and AdMob modules. The preparation stamp includes these module scripts. Recheck these changes when upgrading Expo, React Native or Invertase.
 
 AGP 8.12.1 reads Android repository XML through version 3. If Android Studio installed API 36 with XML 4, prepare a separate SDK once in the primary checkout with Android command-line tools 20.0. The following assumes `cmdline-tools/latest/source.properties` reports 20.0 and the Android SDK license has already been accepted. Use the installed 20.0 directory if it has a different name.
@@ -351,6 +354,15 @@ For a local check without uploading, run `python scripts/verify-apple-sdk.py art
 The web reward simulation requires `EXPO_PUBLIC_CODEX_SIDE_PREVIEW=1` and a loopback address. In a compatible development preview it simulates ad completion in the visible tab and keeps the unlock in memory until expiry or reload. This flag does not resolve the native imports described under Local development.
 
 ## Checks
+
+### Android 1.0.12 (48) on SUAAT S3, December 26–27, 2026
+
+- The media category control skips renders when its props and context stay unchanged. Android balances line breaks in the reward title without changing its wording. Home defers background batches during the Android ad handoff and presentation. The Android build requests Google Mobile Ads 25.4.0.
+- Android is set to 1.0.12 (48) in `app.json`. The S3 QA builds, including `b33ce9a6` (SHA-256 prefix), used official test ads, UMP and a temporary two-minute reward. The standard QA profile grants one minute and production grants two hours.
+- On Android 14, both Location and Map opened after the rewarded test ad closed. Access expired after two minutes. Both entry recordings still contained six dark frames with the Google Test Ad badge before the video appeared. Capture intervals varied. No black frames were observed on return. The tablet had no matching geotagged photos for the final map check.
+- The dark frames occurred after Android reported Google's AdActivity on screen, while the VP9 decoder surface was being prepared. Separate single captures without video recording showed the creative on both paths but cannot rule out an earlier flash. The cause of the delay remains unconfirmed.
+- Expo lint, Prettier, TypeScript with unused-symbol checks and all 123 Node tests passed. The splash test checks the tablet and API conditions and repeated plugin application. Release AAB verification, Play delivery and purchase and restore checks on the Play-signed build remain pending.
+- Cleanup removed only the intermediate splash QA APKs `be0ccd76` and `5a6351f6`. The original baseline, SDK comparison build, latest QA APK and build records were retained.
 
 ### Android toolchain maintenance, December 24, 2026
 

@@ -43,6 +43,7 @@ type PendingAccess = {
 
 interface RewardGateContextType {
   finishShopTransition: () => void;
+  isAdTransitionActive: () => boolean;
   locationUnlockedUntil: number;
   showSettingsBanner: boolean;
   requestAccess: (
@@ -123,6 +124,13 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   const pending = useRef<PendingAccess | null>(null);
   const waitingForCommit = useRef(false);
   const presentationInFlight = useRef(false);
+  // Read at each background batch boundary without rendering the grid on SDK events.
+  const isAdTransitionActive = useCallback(
+    () =>
+      Platform.OS === "android" &&
+      (waitingForCommit.current || presentationInFlight.current),
+    [],
+  );
   const cancelAfterDismissal = useRef<(() => void) | undefined>(undefined);
 
   const restoreEarnedAccess = useCallback(() => {
@@ -382,6 +390,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
   const value = useMemo<RewardGateContextType>(
     () => ({
       finishShopTransition,
+      isAdTransitionActive,
       locationUnlockedUntil: owned ? Infinity : (unlockedUntil ?? 0),
       showSettingsBanner: initialCheckComplete && !owned && unlockedUntil === 0,
       requestAccess,
@@ -392,6 +401,7 @@ export function RewardGateProvider({ children }: { children: ReactNode }) {
       owned,
       initialCheckComplete,
       finishShopTransition,
+      isAdTransitionActive,
     ],
   );
 

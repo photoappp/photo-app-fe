@@ -371,10 +371,6 @@ export default function HomeScreen() {
   const markHomeInteraction = useCallback(() => {
     lastHomeInteractionAtRef.current = Date.now();
   }, []);
-  const recentHomeInteraction = useCallback(
-    () => Date.now() - lastHomeInteractionAtRef.current < HOME_IDLE_DELAY_MS,
-    [],
-  );
   /* 2026.04.22 날짜/시간 DB 경로에서도 스크롤 append를 지원하기 위해 현재 DB 페이지네이션 오프셋/활성 상태를 ref로 관리하도록 추가 by June */
   const dbDateTimePagingRef = useRef<{
     enabled: boolean;
@@ -563,7 +559,14 @@ export default function HomeScreen() {
   const {
     locationUnlockedUntil: earnedLocationUnlockedUntil,
     requestAccess: requestRewardAccess,
+    isAdTransitionActive,
   } = useRewardGate();
+  const recentHomeInteraction = useCallback(
+    () =>
+      isAdTransitionActive() ||
+      Date.now() - lastHomeInteractionAtRef.current < HOME_IDLE_DELAY_MS,
+    [isAdTransitionActive],
+  );
   const rewardRoute = useRef<AbortController | null>(null);
   useFocusEffect(
     useCallback(() => {

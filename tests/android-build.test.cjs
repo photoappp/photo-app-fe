@@ -4,6 +4,25 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 
 const windows = { skip: process.platform !== "win32" };
+test("tablet splash exits once after Expo installs its startup gate", async () => {
+  const plugin = require("../plugins/withTabletSplash.cjs");
+  const apply = plugin({}).mods.android.mainActivity;
+  const contents = [
+    "    SplashScreenManager.registerOnActivity(this)",
+    "    super.onCreate(null)",
+    "    hideAppNavigationBars()",
+  ].join("\n");
+  const result = await apply({ modResults: { language: "kt", contents } });
+  const first = result.modResults.contents;
+  assert.ok(first.startsWith(contents));
+  assert.match(
+    first,
+    /SDK_INT >= 31 && resources.configuration.smallestScreenWidthDp >= 600/,
+  );
+  assert.equal(first.split("clearOnExitAnimationListener()").length, 2);
+  assert.equal((await apply(result)).modResults.contents, first);
+});
+
 test("Android Gradle compatibility changes survive repeated preparation", async () => {
   const {
     assignments,
