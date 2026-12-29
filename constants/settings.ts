@@ -153,17 +153,17 @@ export const APPS_LIST = [
   {
     name: "Triple Sum",
     image: require("@/assets/images/triple_sum.png"),
-    url: "https://triplesum2.onelink.me/PbA7/qp9p2cf2",
+    url: "https://triplesum2.onelink.me/PbA7/qp9p2cf2?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "Subway Master",
     image: require("@/assets/images/subway_master.png"),
-    url: "https://subwaymaster.onelink.me/UbwX/nvm85ss4",
+    url: "https://subwaymaster.onelink.me/UbwX/nvm85ss4?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "Sky Peacemaker",
     image: require("@/assets/images/sky_peacemaker.png"),
-    url: "https://skypeacemaker.onelink.me/YQxG/8s9sx66i",
+    url: "https://skypeacemaker.onelink.me/YQxG/8s9sx66i?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "World Movie Trailer",
@@ -173,61 +173,61 @@ export const APPS_LIST = [
   {
     name: "World Book Ranking",
     image: require("@/assets/images/world_book_ranking.png"),
-    url: "https://worldbookranking.onelink.me/so3H/gftf32rq",
+    url: "https://worldbookranking.onelink.me/so3H/gftf32rq?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "Simply Multi Timer",
     image: require("@/assets/images/simply_multi_timer.png"),
-    url: "https://simplymultitimer.onelink.me/6kU2/v7i9ke1m",
+    url: "https://simplymultitimer.onelink.me/6kU2/v7i9ke1m?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "Watermelon Checker",
     image: require("@/assets/images/watermelon_checker.jpg"),
-    url: "https://watermelonchecker.onelink.me/zF1F/obulncrt",
+    url: "https://watermelonchecker.onelink.me/zF1F/obulncrt?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "LED POP",
     image: require("@/assets/images/led_pop.png"),
-    url: "https://ledpop.onelink.me/ZM1Z/2myfwcif",
+    url: "https://ledpop.onelink.me/ZM1Z/2myfwcif?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "Wisdom Qclock",
     image: require("@/assets/images/wisdom_qclock.png"),
-    url: "https://wisdomqclock.onelink.me/SVr2/b7gs4og1",
+    url: "https://wisdomqclock.onelink.me/SVr2/b7gs4og1?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "Dual Flashlight",
     image: require("@/assets/images/dual_flashlight.png"),
-    url: "https://dualflashlight.onelink.me/7gkq/qpbc8y65",
+    url: "https://dualflashlight.onelink.me/7gkq/qpbc8y65?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "Histree",
     image: require("@/assets/images/histree.png"),
-    url: "https://histree.onelink.me/c9TM/bfbeczqo",
+    url: "https://histree.onelink.me/c9TM/bfbeczqo?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "Scanatory",
     image: require("@/assets/images/scanatory.png"),
-    url: "https://scanatory.onelink.me/zzpK/2tr21jtp",
+    url: "https://scanatory.onelink.me/zzpK/2tr21jtp?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "Play Memo",
     image: require("@/assets/images/play_memo.png"),
-    url: "https://playmemo.onelink.me/LdOZ/6bbfoohf",
+    url: "https://playmemo.onelink.me/LdOZ/6bbfoohf?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "Find Four",
     image: require("@/assets/images/find_four.png"),
-    url: "https://findfour.onelink.me/vurA/0tfteiuf",
+    url: "https://findfour.onelink.me/vurA/0tfteiuf?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "decibella2",
     image: require("@/assets/images/decibella2.png"),
-    url: "https://decibella2.onelink.me/T5UV/x5q1f7vs",
+    url: "https://decibella2.onelink.me/T5UV/x5q1f7vs?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
   {
     name: "decibella",
     image: require("@/assets/images/decibella.png"),
-    url: "https://decibella.onelink.me/Ve6i/vydwhkh4",
+    url: "https://decibella.onelink.me/Ve6i/vydwhkh4?utm_source=picqly&utm_medium=referral&utm_campaign=sunny_portfolio&utm_content=catalog",
   },
 ];
