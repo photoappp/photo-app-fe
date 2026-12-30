@@ -1,0 +1,5 @@
+{
+  "minimum": {
+    "constants/settings.ts": 15
+  }
+}
